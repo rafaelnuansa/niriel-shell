@@ -8,6 +8,8 @@ use std::process::{Command, Stdio};
 mod tray;
 #[path = "../icons.rs"]
 mod icons;
+#[path = "../traymenu.rs"]
+mod traymenu;
 /// set a module label, swapping icon glyphs for Material Symbols when chosen
 fn put(l: &gtk::Label, s: &str) {
     let img = l.parent().and_then(|p| p.downcast::<gtk::Box>().ok()).and_then(|b| b.children().into_iter().next()).and_then(|w| w.downcast::<gtk::Image>().ok());
@@ -106,6 +108,49 @@ fn mem_pct() -> (f64, f64, f64) {
 }
 
 
+/// Our own tray context menu: a glass card under the bar (same look as the dropdown panels), with submenus and checkmarks.
+fn show_tray_menu(anchor: &gtk::EventBox, key: String, entries: Vec<traymenu::Entry>) {
+    let st: Value = serde_json::from_str(&std::fs::read_to_string(format!("{}/.config/nirisettings/settings.json", home())).unwrap_or_default()).unwrap_or(Value::Null);
+    let (light, acc) = (st["scheme"].as_str() == Some("light"), st["accent"].as_str().unwrap_or("#6750a4").to_string());
+    let (bg, fg, dim, line) = if light { ("rgba(254,247,255,0.93)", "#1d1b20", "rgba(29,27,32,0.55)", "rgba(0,0,0,0.10)") } else { ("rgba(32,30,36,0.90)", "#e6e0e9", "rgba(230,224,233,0.55)", "rgba(255,255,255,0.10)") };
+    let css = gtk::CssProvider::new(); let _ = css.load_from_data(format!("window {{ background: transparent; }} #tmenu {{ background: {bg}; border-radius: 24px; border: 1px solid {line}; padding: 8px; }} #tmenu * {{ color: {fg}; font-size: 13px; text-shadow: none; }}
+        #tmenu button {{ background: transparent; border: none; box-shadow: none; border-radius: 12px; padding: 7px 12px; min-height: 0; }} #tmenu button:hover {{ background: {acc}; }} #tmenu button:hover * {{ color: #ffffff; }} #tmenu button:disabled label {{ color: {dim}; }}
+        #tmenu separator {{ background: {line}; min-height: 1px; margin: 5px 8px; }} #tmenu .check {{ color: {acc}; font-weight: bold; }} #tmenu button:hover .check {{ color: #ffffff; }} #tmenu .arrow {{ color: {dim}; }}").as_bytes());
+    let scr = gdk::Screen::default().unwrap(); gtk::StyleContext::add_provider_for_screen(&scr, &css, gtk::STYLE_PROVIDER_PRIORITY_USER + 2);
+    let (cx, bar_h) = { let w = anchor.toplevel().and_then(|t| t.downcast::<gtk::Window>().ok()); let (x, _) = anchor.translate_coordinates(&w.clone().unwrap(), 0, 0).unwrap_or((0, 0)); (x + anchor.allocated_width() / 2, w.map(|w| w.allocated_height()).unwrap_or(28)) };
+    let catcher = gtk::Window::new(gtk::WindowType::Toplevel); catcher.init_layer_shell(); catcher.set_namespace("wbpanel-catcher"); catcher.set_layer(gtk_layer_shell::Layer::Overlay);
+    for e in [gtk_layer_shell::Edge::Top, gtk_layer_shell::Edge::Bottom, gtk_layer_shell::Edge::Left, gtk_layer_shell::Edge::Right] { catcher.set_anchor(e, true); } catcher.set_exclusive_zone(-1);
+    let win = gtk::Window::new(gtk::WindowType::Toplevel); win.init_layer_shell(); win.set_namespace("wbpanel"); win.set_layer(gtk_layer_shell::Layer::Overlay); win.set_keyboard_mode(gtk_layer_shell::KeyboardMode::OnDemand);
+    win.set_anchor(gtk_layer_shell::Edge::Top, true); win.set_anchor(gtk_layer_shell::Edge::Left, true); win.set_layer_shell_margin(gtk_layer_shell::Edge::Top, bar_h + 4);
+    for w in [&catcher, &win] { if let Some(v) = gtk::prelude::WidgetExt::screen(w).and_then(|s| s.rgba_visual()) { w.set_visual(Some(&v)); } w.set_app_paintable(true); }
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 0); card.set_widget_name("tmenu"); card.set_size_request(230, -1); win.add(&card);
+    let close = { let (c, w, css, scr) = (catcher.clone(), win.clone(), css.clone(), scr.clone()); move || { gtk::StyleContext::remove_provider_for_screen(&scr, &css); w.close(); c.close(); } };
+    fn fill(card: &gtk::Box, items: std::rc::Rc<Vec<traymenu::Entry>>, parent: Option<std::rc::Rc<Vec<traymenu::Entry>>>, key: &str, close: std::rc::Rc<dyn Fn()>) {
+        for c in card.children() { card.remove(&c); }
+        if let Some(p) = &parent { let b = gtk::Button::with_label("‹  Back"); b.set_relief(gtk::ReliefStyle::None); let (card_c, p, key_c, close_c) = (card.clone(), p.clone(), key.to_string(), close.clone()); b.connect_clicked(move |_| { fill(&card_c, p.clone(), None, &key_c, close_c.clone()); card_c.show_all(); }); card.pack_start(&b, false, false, 0); card.pack_start(&gtk::Separator::new(gtk::Orientation::Horizontal), false, false, 0); }
+        let mut last_sep = true;
+        for (i, e) in items.iter().enumerate() {
+            if e.sep { if !last_sep && i + 1 < items.len() { card.pack_start(&gtk::Separator::new(gtk::Orientation::Horizontal), false, false, 0); last_sep = true; } continue; } last_sep = false;
+            let b = gtk::Button::new(); b.set_relief(gtk::ReliefStyle::None); b.set_sensitive(e.enabled);
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let mark = gtk::Label::new(Some(if e.check == Some(true) { "✓" } else { "" })); mark.set_width_chars(2); mark.style_context().add_class("check"); if e.check.is_some() { row.pack_start(&mark, false, false, 0); }
+            if !e.icon.is_empty() && gtk::IconTheme::default().map(|t| t.has_icon(&e.icon)).unwrap_or(false) { row.pack_start(&gtk::Image::from_icon_name(Some(&e.icon), gtk::IconSize::Menu), false, false, 0); }
+            let l = gtk::Label::new(Some(&e.label)); l.set_xalign(0.0); row.pack_start(&l, true, true, 0);
+            if !e.kids.is_empty() { let a = gtk::Label::new(Some("›")); a.style_context().add_class("arrow"); row.pack_end(&a, false, false, 0); }
+            b.add(&row); card.pack_start(&b, false, false, 0);
+            let (id, key2, close2, card2, me, items2) = (e.id, key.to_string(), close.clone(), card.clone(), items.clone(), items.clone());
+            if e.kids.is_empty() { b.connect_clicked(move |_| { let k = key2.clone(); std::thread::spawn(move || traymenu::click(&k, id)); close2(); }); }
+            else { b.connect_clicked(move |_| { let sub = std::rc::Rc::new(me.iter().find(|x| x.id == id).map(|x| clone_entries(&x.kids)).unwrap_or_default()); fill(&card2, sub, Some(items2.clone()), &key2, close2.clone()); card2.show_all(); }); }
+        }
+    }
+    fn clone_entries(v: &[traymenu::Entry]) -> Vec<traymenu::Entry> { v.iter().map(|e| traymenu::Entry { id: e.id, label: e.label.clone(), enabled: e.enabled, sep: e.sep, check: e.check, icon: e.icon.clone(), kids: clone_entries(&e.kids) }).collect() }
+    let close: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(close);
+    fill(&card, std::rc::Rc::new(entries), None, &key, close.clone());
+    { let c = close.clone(); catcher.add_events(gdk::EventMask::BUTTON_PRESS_MASK); catcher.connect_button_press_event(move |_, _| { c(); glib::Propagation::Stop }); }
+    { let c = close.clone(); win.connect_key_press_event(move |_, e| { if e.keyval() == gdk::keys::constants::Escape { c(); } glib::Propagation::Proceed }); }
+    catcher.show_all(); win.show_all();
+    let wd = win.clone(); glib::idle_add_local_once(move || { let (w, _) = wd.size(); let sw = gdk::Display::default().and_then(|d| d.monitor(0)).map(|m| m.geometry().width()).unwrap_or(1920); wd.set_layer_shell_margin(gtk_layer_shell::Edge::Left, (cx - w / 2).clamp(6, (sw - w - 6).max(6))); });
+}
 fn tray_widget(cfg: &Value) -> gtk::Widget {
     let conf = cfg.get("tray").cloned().unwrap_or(Value::Null);
     let ignore: Vec<String> = conf["ignore-list"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
@@ -120,7 +165,14 @@ fn tray_widget(cfg: &Value) -> gtk::Widget {
                     let mut rgba = Vec::with_capacity(d.len()); for c in d.chunks_exact(4) { rgba.extend_from_slice(&[c[1], c[2], c[3], c[0]]); } // ARGB -> RGBA
                     gdk_pixbuf::Pixbuf::from_bytes(&glib::Bytes::from_owned(rgba), gdk_pixbuf::Colorspace::Rgb, true, 8, *w, *h, w * 4).scale_simple(18, 18, gdk_pixbuf::InterpType::Bilinear) }));
                 img.set_from_pixbuf(pb.as_ref()); let eb = gtk::EventBox::new(); eb.add(&img); eb.set_tooltip_text(Some(&it.title)); eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
-                let (tx2, key) = (tx.clone(), it.key.clone()); eb.connect_button_press_event(move |_, e| { let (x, y) = e.root(); let _ = tx2.send(tray::Cmd::Click(key.clone(), e.button(), x as i32, y as i32)); glib::Propagation::Stop });
+                let (tx2, key) = (tx.clone(), it.key.clone()); eb.connect_button_press_event(move |eb, e| { let (x, y) = e.root();
+                    if e.button() == 3 { let (key, tx3, ebc) = (key.clone(), tx2.clone(), eb.clone()); let (rtx, rrx) = std::sync::mpsc::channel(); let k2 = key.clone(); std::thread::spawn(move || { let _ = rtx.send(traymenu::fetch(&k2)); });
+                        glib::timeout_add_local(std::time::Duration::from_millis(40), move || match rrx.try_recv() {
+                            Ok(Some(v)) if !v.is_empty() => { show_tray_menu(&ebc, key.clone(), v); glib::ControlFlow::Break }
+                            Ok(_) => { let _ = tx3.send(tray::Cmd::Click(key.clone(), 3, x as i32, y as i32)); glib::ControlFlow::Break } // no dbusmenu: let the app draw its own
+                            Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue, Err(_) => glib::ControlFlow::Break }); }
+                    else { let _ = tx2.send(tray::Cmd::Click(key.clone(), e.button(), x as i32, y as i32)); }
+                    glib::Propagation::Stop });
                 bx2.pack_start(&eb, false, false, 0); eb.show_all(); items.push((it.key, eb)); }
             tray::Ev::Remove(k) => { if let Some(i) = items.iter().position(|x| x.0 == k) { bx2.remove(&items[i].1); items.remove(i); } } } }
         glib::ControlFlow::Continue });
@@ -239,7 +291,8 @@ fn main() {
     let css = gtk::CssProvider::new();
     if css.load_from_path(&format!("{}/.config/waybar/style.css", home())).is_ok() { gtk::StyleContext::add_provider_for_screen(&gdk::Screen::default().unwrap(), &css, gtk::STYLE_PROVIDER_PRIORITY_USER); }
     { let acc = std::fs::read_to_string(format!("{}/.config/nirisettings/settings.json", home())).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["accent"].as_str().map(String::from)).unwrap_or("#6750a4".into());
-      let p = gtk::CssProvider::new(); let _ = p.load_from_data(format!("eventbox.active {{ background: {acc}; border-radius: 12px; }} eventbox.active label, eventbox.active image {{ color: #ffffff; }}").as_bytes());
+      let p = gtk::CssProvider::new(); let _ = p.load_from_data(format!("#tray {{ background: rgba(128,128,128,0.14); border-radius: 14px; padding: 2px 6px; }} #tray eventbox {{ padding: 2px 4px; border-radius: 10px; transition: background 150ms; }} #tray eventbox:hover {{ background: {acc}; }} #tray image {{ opacity: 0.95; }}
+        eventbox.active {{ background: {acc}; border-radius: 12px; }} eventbox.active label, eventbox.active image {{ color: #ffffff; }}").as_bytes());
       gtk::StyleContext::add_provider_for_screen(&gdk::Screen::default().unwrap(), &p, gtk::STYLE_PROVIDER_PRIORITY_USER + 1); }
     let win = gtk::Window::new(gtk::WindowType::Toplevel); win.set_widget_name("waybar"); win.set_decorated(false);
     win.init_layer_shell(); win.set_namespace("waybar"); win.set_layer(gtk_layer_shell::Layer::Top);

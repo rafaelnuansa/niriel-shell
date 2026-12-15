@@ -13,7 +13,7 @@ impl Live {
     pub fn new(title: &str, desc: Option<&str>) -> Rc<Self> { let g = adw::PreferencesGroup::builder().title(title).build(); if let Some(d) = desc { g.set_description(Some(d)); } Rc::new(Live { grp: g, rows: RefCell::new(vec![]) }) }
     pub fn set(&self, rows: Vec<gtk::Widget>) { for r in self.rows.borrow_mut().drain(..) { self.grp.remove(&r); } for r in &rows { self.grp.add(r); } *self.rows.borrow_mut() = rows; }
 }
-fn bg<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static, then: impl FnOnce(T) + 'static) { gtk::glib::spawn_future_local(async move { if let Ok(v) = gtk::gio::spawn_blocking(job).await { then(v); } }); }
+pub fn bg<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static, then: impl FnOnce(T) + 'static) { gtk::glib::spawn_future_local(async move { if let Ok(v) = gtk::gio::spawn_blocking(job).await { then(v); } }); }
 fn busy(msg: &str) -> gtk::Widget { w(&ar(msg, None)) }
 
 /// nmcli -t output: fields split on ':' with '\:' as an escaped colon.

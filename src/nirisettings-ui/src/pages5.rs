@@ -68,24 +68,70 @@ fn idle_get(k: &str, d: f64) -> f64 { json_file(&app_file())["idle"][k].as_f64()
 fn idle_set(k: &'static str, v: f64) { let mut j = json_file(&app_file()); j["idle"][k] = serde_json::json!(v as i64); json_set(&app_file(), "idle", j["idle"].clone()); }
 fn restart_idle() { run(&["pkill", "-x", "swayidle"]); spawn(&["niri-idle"]); }
 // ---------- Login screen (SDDM) ----------
-fn sddm_install() {
+/// writes the login theme (QML + colours + wallpaper copy) into the cache and returns that folder
+fn sddm_prepare() -> String {
     let (st, dir) = (json_file(&app_file()), format!("{}/.cache/niri-rust/sddm/niri-rust", home())); let _ = std::fs::create_dir_all(&dir);
     let light = st["scheme"].as_str() == Some("light"); let acc = st["accent"].as_str().unwrap_or("#6750a4").to_string(); let wp = wallpaper(); let has_bg = !wp.is_empty() && std::fs::copy(&wp, format!("{dir}/bg.jpg")).is_ok();
     let radius = ini_get(&format!("{}/.config/fuzzel/fuzzel.ini", home()), "border", "radius", "18");
     let (bg, fg) = if light { ("#fef7ff", "#1d1b20") } else { ("#141218", "#e6e0e9") };
     let _ = std::fs::write(format!("{dir}/Main.qml"), include_str!("../../../sddm/niri-rust/Main.qml")); let _ = std::fs::write(format!("{dir}/metadata.desktop"), include_str!("../../../sddm/niri-rust/metadata.desktop"));
     let _ = std::fs::write(format!("{dir}/theme.conf"), format!("[General]\nbg={bg}\nfg={fg}\naccent={acc}\nradius={radius}\nscrim={}\ncardAlpha=0.78\nbackground={}\n", if light { "0.25" } else { "0.35" }, if has_bg { "bg.jpg" } else { "" }));
+    dir
+}
+fn sddm_install() {
+    let dir = sddm_prepare();
     // runs as root through polkit: asks for the administrator password in the system dialog
     let cmd = format!("rm -rf /usr/share/sddm/themes/niri-rust && mkdir -p /usr/share/sddm/themes /etc/sddm.conf.d && cp -r '{dir}' /usr/share/sddm/themes/niri-rust && printf '[Theme]\\nCurrent=niri-rust\\n' > /etc/sddm.conf.d/zz-niri-rust.conf");
     spawn(&["pkexec", "sh", "-c", &cmd]); toast("Waiting for administrator approval…");
 }
+fn rgba(h: &str) -> (f64, f64, f64) { let c = gtk::gdk::RGBA::parse(h).unwrap_or(gtk::gdk::RGBA::BLACK); (c.red() as f64, c.green() as f64, c.blue() as f64) }
+/// 16:9 rounded frame around a preview
+fn row_of(c: &impl IsA<gtk::Widget>) -> gtk::Widget { adw::PreferencesRow::builder().child(c).activatable(false).selectable(false).build().upcast() }
+fn frame(child: &impl IsA<gtk::Widget>) -> gtk::Widget {
+    let f = gtk::Box::builder().halign(gtk::Align::Start).width_request(480).height_request(270).margin_top(10).margin_bottom(10).margin_start(12).overflow(gtk::Overflow::Hidden).css_classes(["card"]).build();
+    child.set_hexpand(true); child.set_vexpand(true); f.append(child); row_of(&f)
+}
+/// mock of the swaylock screen, drawn from the same colours lock_write() hands to swaylock
+fn lock_preview() -> (gtk::Widget, gtk::Picture) {
+    let st = json_file(&app_file()); let light = st["scheme"].as_str() == Some("light"); let acc = st["accent"].as_str().unwrap_or("#6750a4").to_string(); let accl = if light { acc.clone() } else { mix(&acc, "#ffffff", 0.6) };
+    let bgc = if light { "#fef7ff" } else { "#141218" }; let wp = wallpaper();
+    let pic = gtk::Picture::new(); pic.set_content_fit(gtk::ContentFit::Cover); if !wp.is_empty() { pic.set_filename(Some(&wp)); } pic.set_visible(st["lock_wallpaper"].as_bool().unwrap_or(true) && !wp.is_empty());
+    let area = gtk::DrawingArea::new(); area.set_content_width(10); area.set_content_height(10);
+    area.set_draw_func(move |_, cr, w, h| {
+        let (w, h) = (w as f64, h as f64); let (r, g, b) = rgba(bgc); let (ar, ag, ab) = rgba(&accl); let (cx, cy, rad) = (w / 2.0, h / 2.0, h * 0.2);
+        cr.set_source_rgba(r, g, b, 0.0); let _ = cr.paint();
+        cr.arc(cx, cy, rad, 0.0, std::f64::consts::TAU); cr.set_source_rgba(r, g, b, 0.8); let _ = cr.fill_preserve(); cr.set_source_rgba(ar, ag, ab, 1.0); cr.set_line_width(h * 0.03); let _ = cr.stroke();
+        cr.arc(cx, cy, rad, -0.6, 0.5); cr.set_source_rgba(1.0, 1.0, 1.0, 0.9); cr.set_line_width(h * 0.03); let _ = cr.stroke();
+    });
+    let ov = gtk::Overlay::new(); let base = gtk::Box::new(gtk::Orientation::Vertical, 0); base.set_hexpand(true); base.set_vexpand(true);
+    let (r, g, b) = rgba(bgc); let css = gtk::CssProvider::new(); css.load_from_data(&format!(".lockbase {{ background: rgb({},{},{}); }}", (r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)); base.add_css_class("lockbase");
+    gtk::style_context_add_provider_for_display(&gtk::gdk::Display::default().unwrap(), &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    ov.set_child(Some(&base)); ov.add_overlay(&pic); ov.add_overlay(&area); (frame(&ov), pic)
+}
+/// the real login greeter, run in SDDM's test mode and grabbed with grim (the screen is covered for a few seconds)
+fn login_capture(pic: gtk::Picture, status: gtk::Label) {
+    let dir = sddm_prepare(); let out = format!("{}/.cache/niri-rust/sddm-preview.png", home()); status.set_text("Capturing… the screen shows the login for a few seconds");
+    let out2 = out.clone();
+    crate::pages4::bg(move || {
+        let name = serde_json::from_str::<serde_json::Value>(&run(&["niri", "msg", "--json", "focused-output"])).ok().and_then(|v| v["name"].as_str().map(String::from)).unwrap_or_default();
+        let Ok(mut c) = std::process::Command::new("sddm-greeter-qt6").args(["--test-mode", "--theme", &dir]).env("QT_QPA_PLATFORM", "wayland").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() else { return false };
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        let ok = std::process::Command::new("grim").args(if name.is_empty() { vec!["-t", "png", &out] } else { vec!["-o", &name, "-t", "png", &out] }).status().map(|s| s.success()).unwrap_or(false);
+        let _ = c.kill(); let _ = c.wait(); ok
+    }, move |ok| { if ok { pic.set_filename(Some(&out2)); pic.set_visible(true); status.set_text("Captured just now"); } else { status.set_text("Could not capture (needs sddm-greeter-qt6 and grim)"); } });
+}
 pub fn lock_page() -> gtk::Widget {
     let mins = |title: &'static str, sub: &'static str, key: &'static str, d: f64| w(&spin_row(title, Some(sub), 0.0, 120.0, 1.0, 0, idle_get(key, d), move |v| { idle_set(key, v); restart_idle(); changed(); }));
-    let wall = switch_row("Show the wallpaper", Some("Off = plain theme colour"), json_file(&app_file())["lock_wallpaper"].as_bool().unwrap_or(true), |on| { json_set(&app_file(), "lock_wallpaper", serde_json::json!(on)); lock_write(); changed(); });
+    let (lock_pv, lock_pic) = lock_preview(); let has_wp = !wallpaper().is_empty();
+    let wall = switch_row("Show the wallpaper", Some("Off = plain theme colour"), json_file(&app_file())["lock_wallpaper"].as_bool().unwrap_or(true), move |on| { json_set(&app_file(), "lock_wallpaper", serde_json::json!(on)); lock_write(); lock_pic.set_visible(on && has_wp); changed(); });
+    let login_pic = gtk::Picture::new(); login_pic.set_content_fit(gtk::ContentFit::Cover); let shot = format!("{}/.cache/niri-rust/sddm-preview.png", home()); let have = std::path::Path::new(&shot).exists(); if have { login_pic.set_filename(Some(&shot)); }
+    let status = gtk::Label::builder().label(if have { "Last capture" } else { "No capture yet, press Capture" }).xalign(0.0).margin_start(12).margin_bottom(8).css_classes(["dim-label"]).build();
+    let login_pv = frame(&login_pic); let (lp, st2) = (login_pic.clone(), status.clone());
     lock_write();
     page(&[group("When idle", Some("Minutes of no activity, 0 = never"), &[&mins("Lock the screen", "Ask for your password", "lock", 5.0), &mins("Turn the screen off", "Saves battery, wakes on any key", "screen_off", 10.0), &mins("Suspend", "Sleep the whole computer", "suspend", 0.0)]),
-        group("Lock screen", Some("Colours follow the theme and accent"), &[&w(&wall), &w(&action_row("Lock now", Some("See how it looks"), "Lock", || spawn(&["swaylock", "-f"])))]),
+        group("Lock screen", Some("Colours follow the theme and accent"), &[&lock_pv, &w(&wall), &w(&action_row("Lock now", Some("See how it looks"), "Lock", || spawn(&["swaylock", "-f"])))]),
         group("Login screen", Some("SDDM, the screen you see after boot. Uses your scheme, accent and wallpaper."), &[
+            &login_pv, &row_of(&status), &w(&action_row("Capture the login screen", Some("Runs the real login screen for a few seconds and takes a screenshot"), "Capture", move || login_capture(lp.clone(), st2.clone()))),
             &w(&action_row("Install or update the login theme", Some("Asks for your administrator password"), "Install", sddm_install)),
             &w(&action_row("Go back to the previous login theme", None, "Restore", || { spawn(&["pkexec", "rm", "-f", "/etc/sddm.conf.d/zz-niri-rust.conf"]); toast("Waiting for administrator approval…"); }))]),
         group("Idle service", None, &[&w(&action_row("Restart idle service", Some("If locking or sleeping does not trigger"), "Restart", || { restart_idle(); toast("Idle service restarted"); }))])])
