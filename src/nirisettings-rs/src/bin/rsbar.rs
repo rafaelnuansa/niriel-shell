@@ -70,7 +70,7 @@ fn module_box(id: &str, conf: &Value) -> (gtk::EventBox, gtk::Label) {
     if !base.starts_with("custom/spacer") && base != "custom/sep" { lbl.set_margin_start(8); lbl.set_margin_end(8); }
     let hb = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     let img = gtk::Image::new(); img.set_no_show_all(true); img.set_margin_start(8); img.set_pixel_size(16); img.set_widget_name("baricon"); hb.pack_start(&img, false, false, 0);
-    if icons::themed() { lbl.set_margin_start(4); }
+    if icons::themed() && !base.starts_with("custom/spacer") && base != "custom/sep" { lbl.set_margin_start(4); lbl.set_margin_end(0); hb.set_margin_end(8); } else if icons::themed() { img.set_margin_start(0); }
     hb.pack_start(&lbl, false, false, 0); eb.add(&hb);
     eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::SCROLL_MASK);
     let conf2 = conf.clone();
