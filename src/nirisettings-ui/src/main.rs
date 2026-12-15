@@ -26,7 +26,8 @@ const CSS: &str = "
 .sidebar-list row:selected { background: @accent_bg_color; color: #ffffff; }
 .sidebar-list row:selected label { color: #ffffff; }
 .sec-head { font-size: 11px; font-weight: bold; opacity: 0.55; margin: 14px 10px 4px 10px; }
-.tile-icon { min-width: 26px; min-height: 26px; border-radius: 7px; background: #8e8e93; }
+.tile-icon { min-width: 28px; min-height: 28px; border-radius: 8px; background: #8e8e93; }
+.tile-icon label { color: #ffffff; }
 .tile-icon image { color: #ffffff; }
 .sec-0a84ff { background: #0a84ff; } .sec-bf5af2 { background: #bf5af2; } .sec-ff9f0a { background: #ff9f0a; } .sec-8e8e93 { background: #8e8e93; }
 .page-title { font-size: 26px; font-weight: 800; margin: 14px 24px 0 24px; }
@@ -68,6 +69,12 @@ fn snapshot() -> Vec<(String, Option<String>)> { managed().into_iter().map(|(p, 
 fn put(path: &str, text: Option<&str>) { match text { Some(t) => { let _ = std::fs::write(path, t); } None => { let _ = std::fs::remove_file(path); } } }
 
 type Build = fn() -> gtk::Widget;
+/// Material Symbols name for a page, so every sidebar icon has the same weight and size
+fn symbol(key: &str) -> &'static str {
+    match key { "network" => "wifi", "bluetooth" => "bluetooth", "display" => "desktop_windows", "sound" => "volume_up", "power" => "battery_full", "input" => "mouse", "appearance" => "palette", "wallpaper" => "wallpaper",
+        "glass" => "blur_on", "fonts" => "text_fields", "icons" => "category", "layout" => "grid_view", "bar" => "dock_to_bottom", "dock" => "apps", "launcher" => "search", "notify" => "notifications",
+        "behavior" => "tune", "shortcuts" => "keyboard", "startup" => "play_circle", "datetime" => "schedule", "lock" => "lock", "system" => "settings", _ => "info" }
+}
 /// sidebar section and its macOS-style tile colour for a page key
 fn section(key: &str) -> (&'static str, &'static str) {
     match key {
@@ -125,7 +132,7 @@ fn main() {
         // pages are built when first opened, so start-up stays light
         let built = std::rc::Rc::new(std::cell::RefCell::new(std::collections::HashSet::<&str>::new()));
         for (key, name, icon, _) in PAGES {
-            let h = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).margin_start(6).margin_end(12).build(); let tile = gtk::Box::builder().halign(gtk::Align::Center).valign(gtk::Align::Center).build(); tile.add_css_class("tile-icon"); tile.add_css_class(&format!("sec-{}", section(key).1.trim_start_matches('#'))); let im = gtk::Image::from_icon_name(icon); im.set_pixel_size(16); tile.append(&im); h.append(&tile); h.append(&gtk::Label::builder().label(*name).xalign(0.0).build());
+            let h = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).margin_start(6).margin_end(12).build(); let tile = gtk::Box::builder().halign(gtk::Align::Center).valign(gtk::Align::Center).width_request(28).height_request(28).build(); tile.add_css_class("tile-icon"); tile.add_css_class(&format!("sec-{}", section(key).1.trim_start_matches('#'))); let _ = icon; let im = gtk::Label::new(None); im.set_markup(&format!("<span font_family=\"Material Symbols Rounded\" size=\"13pt\">{}</span>", symbol(key))); im.set_halign(gtk::Align::Center); im.set_valign(gtk::Align::Center); im.set_hexpand(false); tile.set_hexpand(false); tile.append(&im); h.append(&tile); h.append(&gtk::Label::builder().label(*name).xalign(0.0).build());
             let row = gtk::ListBoxRow::builder().child(&h).build(); row.set_widget_name(key); side.append(&row);
         }
         side.set_header_func(|row, before| { let sec = section(&row.widget_name()).0; if before.map(|b| section(&b.widget_name()).0 != sec).unwrap_or(true) { let l = gtk::Label::builder().label(sec).xalign(0.0).build(); l.add_css_class("sec-head"); row.set_header(Some(&l)); } else { row.set_header(gtk::Widget::NONE); } });

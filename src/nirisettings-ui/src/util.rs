@@ -164,7 +164,13 @@ pub fn combo_row(title: &str, sub: Option<&str>, labels: &[&str], sel: u32, f: i
 pub fn group(title: &str, desc: Option<&str>, rows: &[&gtk::Widget]) -> adw::PreferencesGroup {
     let g = adw::PreferencesGroup::builder().title(title).build(); if let Some(d) = desc { g.set_description(Some(d)); } for r in rows { g.add(*r); } g
 }
-pub fn page(groups: &[adw::PreferencesGroup]) -> gtk::Widget { let p = adw::PreferencesPage::new(); for g in groups { p.add(g); } p.upcast() }
+/// full-width scrolling page (macOS-like: content grows with the window, up to a wide cap) instead of the narrow PreferencesPage column
+pub fn page(groups: &[adw::PreferencesGroup]) -> gtk::Widget {
+    let v = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(24).margin_top(12).margin_bottom(28).margin_start(24).margin_end(24).build();
+    for g in groups { v.append(g); }
+    let c = adw::Clamp::builder().maximum_size(1400).tightening_threshold(1000).child(&v).build();
+    gtk::ScrolledWindow::builder().child(&c).hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build().upcast()
+}
 pub fn w<T: IsA<gtk::Widget>>(x: &T) -> gtk::Widget { x.clone().upcast() }
 
 // KDL-backed rows
