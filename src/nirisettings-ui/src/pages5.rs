@@ -31,9 +31,11 @@ pub fn datetime_page() -> gtk::Widget {
     let cal_set = |k: &'static str, v: serde_json::Value| { let mut o = json_file(&app_file()); if !o["calendar"].is_object() { o["calendar"] = serde_json::json!({}); } o["calendar"][k] = v; let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&o).unwrap_or_default()); changed(); };
     let sizes = ["small", "medium", "large", "xl", "xxl"]; let csz = cal_get("size"); let csz = csz.as_str().unwrap_or("large").to_string();
     let c1 = crate::previews::style_picker("Calendar size", &["Small", "Medium", "Large", "Extra large", "Huge"], sizes.iter().position(|x| *x == csz).unwrap_or(2), crate::previews::cal_size, move |i| cal_set("size", serde_json::json!(sizes[i])));
+    let styles = ["round", "square", "outline", "line", "card"]; let cst = cal_get("style"); let cst = cst.as_str().unwrap_or("round").to_string();
+    let c0 = crate::previews::style_picker("Calendar style", &["Round", "Square", "Outline", "Underline", "Cards"], styles.iter().position(|x| *x == cst).unwrap_or(0), crate::previews::cal_style, move |i| cal_set("style", serde_json::json!(styles[i])));
     let ws0 = cal_get("week_start"); let c2 = combo_row("Week starts on", None, &["Monday", "Sunday"], if ws0.as_str() == Some("sun") { 1 } else { 0 }, move |i| cal_set("week_start", serde_json::json!(if i == 1 { "sun" } else { "mon" })));
     let c3 = switch_row("Show week numbers", None, cal_get("week_numbers").as_bool().unwrap_or(false), move |on| cal_set("week_numbers", serde_json::json!(on)));
-    page(&[group("Date and time", Some(&now), &[&w(&tz), &w(&ntp), &w(&clock_note)]), group("Calendar", Some("Opens when you click the clock"), &[&c1, &w(&c2), &w(&c3)]), group("Language and region", None, &[&w(&lang)]),
+    page(&[group("Date and time", Some(&now), &[&w(&tz), &w(&ntp), &w(&clock_note)]), group("Calendar", Some("Opens when you click the clock"), &[&c1, &c0, &w(&c2), &w(&c3)]), group("Language and region", None, &[&w(&lang)]),
         group("Add a language", Some("Generates the locale, then pick it above (reopen this page)"), &[&add("Indonesian", "id_ID"), &add("English (UK)", "en_GB"), &add("Japanese", "ja_JP"), &add("German", "de_DE"), &add("Arabic", "ar_SA")])])
 }
 

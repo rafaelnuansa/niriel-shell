@@ -99,10 +99,13 @@ if __name__ == "__main__":
     d = data()
     if sys.argv[1:] == ["json"]: print(json.dumps(d))
     else:
-        fmt = conf().get("bar_label", "tokens"); parts = []; worst = 0
+        fmt = conf().get("bar_label", "percent"); parts = []; worst = 0
+        hide = {x.get("id") for x in conf().get("providers", []) if x.get("bar") is False}
         for p in d["providers"]:
+            if p["id"] in hide: continue
             if "text" in p: parts.append(p["text"]); continue
             r = ratio(p); worst = max(worst, r)
+            if not r and not p.get("today"): continue  # nothing used and no limit: keep it off the bar
             pct = f"{r * 100:.0f}%" if r else short(p["today"])  # no limit set: fall back to tokens
             parts.append({"percent": pct, "both": f"{short(p['today'])} {pct}" if r else pct}.get(fmt, short(p["today"])))
         icon = "\U000F06A9"

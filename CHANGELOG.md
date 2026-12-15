@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.0
+- Calendar styles with previews: Round, Square, Outline, Underline, Cards.
+- AI usage on the bar shows the percentage by default; "AI usage shows" in Top bar > Widget options picks percent, tokens, both or icon only; each provider can be hidden from the bar; providers with no usage and no limit stay off the bar.
+
 ## 2.5.0
 - AI usage: optional "Use my Claude subscription usage" (off by default) shows the real 5-hour and weekly percent and reset time from Anthropic, using Claude Code's login token (sent only to api.anthropic.com). Manual limits stay as the fallback. Codex has no live source yet.
 

@@ -250,3 +250,15 @@ pub fn cal_size(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
     for rr_ in 0..5 { for c in 0..7 { let (x, y) = (x0 + c as f64 * cell + cell / 2.0, y0 + rr_ as f64 * cell + cell / 2.0);
         if rr_ == 2 && c == 3 { cr.arc(x, y, cell * 0.46, 0.0, TAU); fill(cr, ac, 1.0); } else { cr.arc(x, y, r * 0.55, 0.0, TAU); fill(cr, fg, 0.5); } } }
 }
+
+/// Calendar style: how today and the days are drawn (round, square, outline, underline, cards)
+pub fn cal_style(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
+    rr(cr, 0.0, 0.0, w, h, 8.0); fill(cr, fg, 0.07); let cell = 14.0; let (x0, y0) = ((w - cell * 7.0) / 2.0, (h - cell * 4.0) / 2.0);
+    for r in 0..4 { for c in 0..7 { let (x, y) = (x0 + c as f64 * cell, y0 + r as f64 * cell); let today = r == 1 && c == 3;
+        if i == 4 && !today { rr(cr, x + 1.0, y + 1.0, cell - 2.0, cell - 2.0, 4.0); fill(cr, fg, 0.12); }
+        if today { match i { 0 => { cr.arc(x + cell / 2.0, y + cell / 2.0, cell * 0.42, 0.0, TAU); fill(cr, ac, 1.0); } 1 | 4 => { rr(cr, x + 1.0, y + 1.0, cell - 2.0, cell - 2.0, 4.0); fill(cr, ac, 1.0); }
+            2 => { cr.arc(x + cell / 2.0, y + cell / 2.0, cell * 0.4, 0.0, TAU); cr.set_line_width(1.6); cr.set_source_rgba(ac.red() as f64, ac.green() as f64, ac.blue() as f64, 1.0); let _ = cr.stroke(); }
+            _ => { rr(cr, x + 2.0, y + cell - 3.0, cell - 4.0, 2.0, 1.0); fill(cr, ac, 1.0); } } }
+        cr.arc(x + cell / 2.0, y + cell / 2.0 - if today && i == 3 { 1.0 } else { 0.0 }, 1.5, 0.0, TAU); fill(cr, fg, if today && matches!(i, 0 | 1 | 4) { 0.0 } else { 0.55 });
+        if today && matches!(i, 0 | 1 | 4) { cr.arc(x + cell / 2.0, y + cell / 2.0, 1.5, 0.0, TAU); cr.set_source_rgb(1.0, 1.0, 1.0); let _ = cr.fill(); } } }
+}

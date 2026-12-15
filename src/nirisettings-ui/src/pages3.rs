@@ -252,7 +252,7 @@ fn option_groups() -> Vec<adw::PreferencesGroup> {
     let edit = action_row("Edit the bar on the bar", Some("Click a widget on the bar to move, remove or re-icon it. Use + Add and Done on the bar"), "Start", move || { let _ = std::fs::create_dir_all(std::path::Path::new(&marker).parent().unwrap()); let _ = std::fs::write(&marker, "1"); restart_bar(); });
     let mut v = vec![group("Edit mode", None, &[&w(&edit)])]; v.extend(bar_font_groups());
     let (wl, wh) = widget_look_pickers(); let pop = popup_group();
-    v.extend([icon_group(), tray_group(), group("Style", Some("Light and dark follow Appearance. Floating also needs the margins, they are set for you"), &[&style]), group("Widget look", Some("How each widget on the bar is drawn"), &[&wl]), group("Hover effect", Some("What a widget does when the pointer is over it"), &[&wh, &w(&wrad())])]); v.extend(pop); v.extend([group("Widget options", None, &[&w(&clock), &w(&cpu), &w(&mem), &batt, &w(&bsign), &w(&btint), &w(&dsz)]), group("Click actions", Some("What each widget opens when you click it"), &rows.iter().collect::<Vec<_>>())]); v
+    v.extend([icon_group(), tray_group(), group("Style", Some("Light and dark follow Appearance. Floating also needs the margins, they are set for you"), &[&style]), group("Widget look", Some("How each widget on the bar is drawn"), &[&wl]), group("Hover effect", Some("What a widget does when the pointer is over it"), &[&wh, &w(&wrad())])]); v.extend(pop); v.extend([group("Widget options", None, &[&w(&clock), &w(&cpu), &w(&mem), &ai_label_row(), &batt, &w(&bsign), &w(&btint), &w(&dsz)]), group("Click actions", Some("What each widget opens when you click it"), &rows.iter().collect::<Vec<_>>())]); v
 }
 
 pub fn bar_page() -> gtk::Widget {
@@ -321,16 +321,22 @@ fn widget_look_pickers() -> (gtk::Widget, gtk::Widget) {
 fn wrad() -> adw::SpinRow { spin_row("Widget corner roundness", Some("In pixels, for Chips and Outlined"), 0.0, 20.0, 1.0, 0, json_file(&app_file())["widget_radius"].as_f64().unwrap_or(10.0), |v| { json_set(&app_file(), "widget_radius", serde_json::json!(v as i64)); wl_write(); }) }
 // ----- dropdown (popup) style, read by wbpanel every time a popup opens -----
 /// AI usage widget: which providers it reads, an optional 5-hour limit and any number of custom commands
+/// The text next to the robot on the bar: tokens, percent of the limit, both, or nothing
+fn ai_label_row() -> gtk::Widget {
+    let ai = json_file(&app_file())["ai"].clone();
+    const BL: [(&str, &str); 4] = [("percent", "Percent of the limit"), ("tokens", "Tokens today"), ("both", "Tokens and percent"), ("icon", "Icon only (hide the text)")];
+    w(&combo_row("AI usage shows", Some("Percent uses the subscription or the limits set below; amber at 75%, red at 90%"), &BL.map(|b| b.1), BL.iter().position(|b| Some(b.0) == ai["bar_label"].as_str()).unwrap_or(0) as u32, |i| { let mut j = json_file(&app_file()); if !j["ai"].is_object() { j["ai"] = serde_json::json!({}); } j["ai"]["bar_label"] = serde_json::json!(BL[i as usize].0); let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&j).unwrap_or_default()); toast("Saved"); }))
+}
 fn ai_groups() -> Vec<adw::PreferencesGroup> {
     let ai = json_file(&app_file())["ai"].clone();
     let provs = || -> Vec<serde_json::Value> { json_file(&app_file())["ai"]["providers"].as_array().cloned().unwrap_or_else(|| vec![serde_json::json!({"id": "claude"})]) };
     let put = |p: Vec<serde_json::Value>| { let mut j = json_file(&app_file()); if !j["ai"].is_object() { j["ai"] = serde_json::json!({}); } j["ai"]["providers"] = serde_json::json!(p); let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&j).unwrap_or_default()); let _ = std::fs::remove_file(format!("/run/user/{}/wbai.json", std::fs::metadata("/proc/self").map(|m| std::os::unix::fs::MetadataExt::uid(&m)).unwrap_or(1000))); toast("Saved"); };
     let (mut rows, mut crows, mut lrows): (Vec<gtk::Widget>, Vec<gtk::Widget>, Vec<gtk::Widget>) = (vec![], vec![], vec![]);
-    const BL: [(&str, &str); 4] = [("tokens", "Tokens today"), ("percent", "Percent of the limit"), ("both", "Tokens and percent"), ("icon", "Icon only")];
-    rows.push(w(&combo_row("Label on the bar", Some("Percent needs a limit below; it turns amber at 75% and red at 90%"), &BL.map(|b| b.1), BL.iter().position(|b| Some(b.0) == ai["bar_label"].as_str()).unwrap_or(0) as u32, |i| { let mut j = json_file(&app_file()); if !j["ai"].is_object() { j["ai"] = serde_json::json!({}); } j["ai"]["bar_label"] = serde_json::json!(BL[i as usize].0); let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&j).unwrap_or_default()); toast("Saved"); })));
     rows.push(w(&switch_row("Use my Claude subscription usage", Some("Shows the real 5-hour and weekly percent from Anthropic instead of manual limits. Reads Claude Code's login token and sends it only to api.anthropic.com (an unofficial endpoint that may change). Codex has no equivalent yet"), ai["live"].as_bool().unwrap_or(false), |v| { let mut j = json_file(&app_file()); if !j["ai"].is_object() { j["ai"] = serde_json::json!({}); } j["ai"]["live"] = serde_json::json!(v); let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&j).unwrap_or_default()); toast("Saved"); })));
     for (id, name) in [("claude", "Claude Code"), ("codex", "Codex")] {
         let on = ai["providers"].as_array().map(|a| a.iter().any(|p| p["id"] == id)).unwrap_or(id == "claude");
+        let shown = ai["providers"].as_array().and_then(|a| a.iter().find(|p| p["id"] == id)).map(|p| p["bar"] != false).unwrap_or(true);
+        rows.push(w(&switch_row(&format!("Show {name} on the bar"), Some("Off keeps it in the popup only"), shown, move |v| { let mut l = provs(); if let Some(p) = l.iter_mut().find(|p| p["id"] == id) { p["bar"] = serde_json::json!(v); } put(l); })));
         rows.push(w(&switch_row(name, Some("Read from the local session logs"), on, move |v| { let mut l = provs(); l.retain(|p| p["id"] != id); if v { l.insert(0, serde_json::json!({"id": id})); } put(l); })));
     }
     for (n, p) in provs().into_iter().enumerate().filter(|(_, p)| p["id"] == "custom") {

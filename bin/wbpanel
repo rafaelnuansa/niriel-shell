@@ -42,6 +42,10 @@ button.calday:hover { background: @@TINTH@@; }
 button.calday.other label { color: @@FG2@@; opacity: 0.45; }
 button.calday.today { background: @@ONBG@@; }
 button.calday.today label { color: #ffffff; font-weight: bold; }
+button.calday.cs-square { border-radius: 10px; }
+button.calday.cs-outline.today { background: transparent; box-shadow: inset 0 0 0 2px @@ONBG@@; } button.calday.cs-outline.today label { color: @@FG@@; }
+button.calday.cs-line { border-radius: 0; } button.calday.cs-line.today { background: transparent; box-shadow: inset 0 -3px @@ONBG@@; } button.calday.cs-line.today label { color: @@FG@@; }
+button.calday.cs-card { border-radius: 12px; background: @@TINT@@; margin: 1px; } button.calday.cs-card:hover { background: @@TINTH@@; } button.calday.cs-card.today { background: @@ONBG@@; } button.calday.cs-card.other { background: transparent; }
 .bigpct { font-size: 30px; font-weight: 800; }
 .big { font-size: 34px; font-weight: bold; }
 button { background: @@TINT@@; border: none; border-radius: @@RB@@px; padding: 8px 14px; min-height: 0; min-width: 0; }
@@ -177,7 +181,7 @@ def clock():
     import datetime, calendar
     try: cc = json.load(open(f"{HOME}/.config/nirisettings/settings.json")).get("calendar", {})
     except (OSError, ValueError): cc = {}
-    size = cc.get("size", "large"); wk0 = 6 if cc.get("week_start") == "sun" else 0; wnum = bool(cc.get("week_numbers", False))
+    size = cc.get("size", "large"); wk0 = 6 if cc.get("week_start") == "sun" else 0; wnum = bool(cc.get("week_numbers", False)); cstyle = cc.get("style", "round")
     cell = {"small": 34, "medium": 44, "large": 54, "xl": 68, "xxl": 84}.get(size, 54); cls = {"small": "cal-s", "medium": "cal-m", "large": "cal-l", "xl": "cal-xl", "xxl": "cal-xxl"}.get(size, "cal-l")
     now = datetime.datetime.now(); today = now.date(); state = {"y": today.year, "m": today.month}
     cal = calendar.Calendar(wk0)
@@ -193,7 +197,7 @@ def clock():
         for r, week in enumerate(cal.monthdatescalendar(state["y"], state["m"])):
             if wnum: w = label(str(week[0].isocalendar()[1]), "sub", 0.5); grid.attach(w, 0, r + 1, 1, 1)
             for i, d in enumerate(week):
-                b = Gtk.Button(label=str(d.day)); sc = b.get_style_context(); sc.add_class("calday"); sc.add_class(cls); b.set_size_request(cell, cell); b.set_can_focus(False)
+                b = Gtk.Button(label=str(d.day)); sc = b.get_style_context(); sc.add_class("calday"); sc.add_class(cls); sc.add_class("cs-" + cstyle); b.set_size_request(cell, cell); b.set_can_focus(False)
                 if d.month != state["m"]: sc.add_class("other")
                 if d == today: sc.add_class("today")
                 grid.attach(b, i + off, r + 1, 1, 1)
@@ -221,7 +225,7 @@ def ai(close):
         try: os.remove(wb.CACHE)
         except OSError: pass
         close(); subprocess.Popen(["sh", "-c", "sleep 0.25; wbpanel ai"], start_new_session=True)
-    provs = [{k: v for k, v in p.items() if k in ("id", "name", "cmd")} for p in wb.conf().get("providers", [{"id": "claude"}])]
+    provs = [{k: v for k, v in p.items() if k in ("id", "name", "cmd", "bar")} for p in wb.conf().get("providers", [{"id": "claude"}])]
     kids = [label("\U000F06A9  AI usage", "title")]
     for i, p in enumerate(d["providers"]):
         nm = label(p["name"], "rtitle"); nm.set_hexpand(True); rm = chip("Remove", (lambda i=i: save([x for j, x in enumerate(provs) if j != i]))); rm.set_halign(Gtk.Align.END); head = hbox(nm, rm, homog=False)
