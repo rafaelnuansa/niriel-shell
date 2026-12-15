@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.8.1
+- Sound settings: per-app volume, mute and output device for every app that is playing, and a list of apps using the microphone; the list follows apps as they start and stop.
+
 ## 2.8.0
 - On-screen display (volume, brightness, keyboard backlight) has five looks with previews: macOS pill, macOS square, Material pill, Material card, minimal; plus position, duration and per-kind on/off (Notifications page).
 - Volume popup: test buttons removed; every output and input device is listed and selectable, with their ports.
