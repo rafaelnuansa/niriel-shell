@@ -338,8 +338,14 @@ fn ai_group() -> adw::PreferencesGroup {
     let add = gtk::Button::with_label("Add"); add.add_css_class("suggested-action"); add.set_valign(gtk::Align::Center); cmd.add_suffix(&add);
     { let (n2, c2) = (name.clone(), cmd.clone()); add.connect_clicked(move |_| { let (n, c) = (n2.text().to_string(), c2.text().to_string()); if c.trim().is_empty() { return; } let mut l = provs(); l.push(serde_json::json!({"id": "custom", "name": n, "cmd": c})); put(l); n2.set_text(""); c2.set_text(""); }); }
     rows.push(w(&name)); rows.push(w(&cmd));
-    let lim = spin_row("5-hour limit (thousand tokens)", Some("0 = no meter"), 0.0, 100000.0, 100.0, 0, ai["limit"].as_f64().unwrap_or(0.0) / 1000.0, |v| { let mut j = json_file(&app_file()); if !j["ai"].is_object() { j["ai"] = serde_json::json!({}); } j["ai"]["limit"] = serde_json::json!((v * 1000.0) as i64); let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&j).unwrap_or_default()); toast("Saved"); });
-    rows.push(w(&lim));
+    for (id, name) in [("claude", "Claude Code"), ("codex", "Codex")] {
+        let ex = adw::ExpanderRow::builder().title(format!("{name} limits")).subtitle("Thousand tokens per window, 0 = no meter").build();
+        for (k, label) in [("day", "Daily"), ("h5", "Every 5 hours"), ("week", "Weekly"), ("month", "Monthly")] {
+            let cur = ai["limits"][id][k].as_f64().unwrap_or(0.0) / 1000.0;
+            ex.add_row(&spin_row(label, None, 0.0, 1000000.0, 100.0, 0, cur, move |v| { let mut j = json_file(&app_file()); if !j["ai"].is_object() { j["ai"] = serde_json::json!({}); } if !j["ai"]["limits"][id].is_object() { j["ai"]["limits"][id] = serde_json::json!({}); } j["ai"]["limits"][id][k] = serde_json::json!((v * 1000.0) as i64); let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&j).unwrap_or_default()); toast("Saved"); }));
+        }
+        rows.push(w(&ex));
+    }
     group("AI usage widget", Some("Add \"AI usage\" in Bar layout. Providers can also be added or removed in its popup"), &rows.iter().collect::<Vec<_>>())
 }
 fn popup_group() -> Vec<adw::PreferencesGroup> {

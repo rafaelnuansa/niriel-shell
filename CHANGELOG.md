@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.0
+- AI usage: daily, 5-hour, weekly and monthly figures with a meter for every limit you set per provider (Settings > Top bar > AI usage); robot icon.
+- Control center: XS is now a half-column, icon-only tile (S one column, M two, L three, XL full row); Keep awake state read correctly.
+
 ## 2.3.1
 - Resources and AI usage now appear in Settings > Top bar > widget list (they were only in the on-bar editor).
 

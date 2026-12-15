@@ -212,28 +212,29 @@ def ai(close):
     import importlib.machinery, importlib.util
     ld = importlib.machinery.SourceFileLoader("wbai", next(p for p in (f"{HOME}/.local/bin/wbai", os.path.join(os.path.dirname(os.path.realpath(__file__)), "wbai")) if os.path.exists(p)))
     wb = importlib.util.module_from_spec(importlib.util.spec_from_loader("wbai", ld)); ld.exec_module(wb)
-    d = wb.data(); lim = int(d.get("limit") or 0)
-    def save(provs, limit=None):
+    d = wb.data()
+    def save(provs):
         try: j = json.load(open(wb.SET))
         except (OSError, ValueError): j = {}
-        a = j.setdefault("ai", {}); a["providers"] = provs
-        if limit is not None: a["limit"] = limit
-        json.dump(j, open(wb.SET, "w"), indent=2)
+        j.setdefault("ai", {})["providers"] = provs; json.dump(j, open(wb.SET, "w"), indent=2)
         try: os.remove(wb.CACHE)
         except OSError: pass
         close(); subprocess.Popen(["sh", "-c", "sleep 0.25; wbpanel ai"], start_new_session=True)
     provs = [{k: v for k, v in p.items() if k in ("id", "name", "cmd")} for p in wb.conf().get("providers", [{"id": "claude"}])]
-    kids = [label("󰧑  AI usage", "title")]
+    kids = [label("\U000F06A9  AI usage", "title")]
     for i, p in enumerate(d["providers"]):
         nm = label(p["name"], "rtitle"); nm.set_hexpand(True); rm = chip("Remove", (lambda i=i: save([x for j, x in enumerate(provs) if j != i]))); rm.set_halign(Gtk.Align.END); head = hbox(nm, rm, homog=False)
         if "text" in p: kids += [head, label(p["text"] or "no output", "sub")]; continue
-        bar = Gtk.LevelBar(); bar.set_min_value(0); bar.set_max_value(max(lim, 1)); bar.set_value(min(p["h5"], lim) if lim else 0); bar.set_visible(bool(lim))
-        kids += [head, label(f"Today  {wb.short(p['today'])} tokens · {p['msgs']} replies", "sub"), label(f"Last 5 h  {wb.short(p['h5'])}" + (f" of {wb.short(lim)}" if lim else ""), "sub"), bar, label(f"7 days  {wb.short(p['week'])}", "sub")]
+        kids += [head, label(f"{p['msgs']} replies today", "sub")]
+        for key, name in (("today", "Today"), ("h5", "Last 5 h"), ("week", "7 days"), ("month", "30 days")):
+            lim = int(p.get("limits", {}).get({"today": "day"}.get(key, key), 0) or 0)  # limits: day, h5, week, month (tokens, 0 = none)
+            row = hbox(label(name, "sub"), label(wb.short(p.get(key, 0)) + (f" / {wb.short(lim)}" if lim else ""), "sub", 1.0), homog=True); kids.append(row)
+            if lim:
+                bar = Gtk.LevelBar(); bar.set_min_value(0); bar.set_max_value(lim); bar.set_value(min(p.get(key, 0), lim)); kids.append(bar)
     have = {p.get("id") for p in provs}
     adds = [chip(f"+ {n}", (lambda k=k: save(provs + [{"id": k}]))) for k, n in (("claude", "Claude Code"), ("codex", "Codex")) if k not in have]
     adds.append(chip("+ Command…", lambda: (close(), spawn("nirisettings", "bar"))))
-    kids += [Gtk.Separator(), hbox(*adds, homog=False)]
-    kids.append(hbox(chip("Limit −", lambda: save(provs, max(0, lim - 500000))), label(f"5 h limit: {wb.short(lim) if lim else 'off'}", "sub", 0.5), chip("Limit +", lambda: save(provs, lim + 500000)), homog=False))
+    kids += [Gtk.Separator(), hbox(*adds, homog=False), label("Limits are set in Settings > Top bar > AI usage", "sub")]
     return box(*kids, spacing=8)
 
 def volume(close):

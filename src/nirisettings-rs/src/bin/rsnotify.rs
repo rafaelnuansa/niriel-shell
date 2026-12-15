@@ -182,7 +182,7 @@ pub const TILES: &[(&str, &str, &str, bool)] = &[("wifi", "\u{F05A9}", "Wi-Fi", 
     ("screenshot", "\u{F0100}", "Screenshot", false), ("colorpicker", "\u{F0208}", "Colour picker", false), ("lock", "\u{F033E}", "Lock", false), ("settings", "\u{F0493}", "Settings", false), ("power", "\u{F0425}", "Power", false)];
 fn tile_on(ui: &Ui, id: &str) -> bool { match id {
     "wifi" => sh("nmcli -t -f WIFI g").trim() == "enabled", "airplane" => sh("nmcli -t -f WIFI g").trim() == "disabled", "bluetooth" => sh("bluetoothctl show").contains("Powered: yes"), "dnd" => ui.dnd.get(),
-    "night" => !sh("pgrep -x wlsunset").is_empty(), "dark" => settings()["scheme"].as_str() != Some("light"), "caffeine" => !sh("pgrep -f niriel-caffeine").is_empty(), "profile" => sh("powerprofilesctl get") == "performance", _ => false } }
+    "night" => !sh("pgrep -x wlsunset").is_empty(), "dark" => settings()["scheme"].as_str() != Some("light"), "caffeine" => sh("systemd-inhibit --list --no-legend").contains("niriel-caffeine"), "profile" => sh("powerprofilesctl get") == "performance", _ => false } }
 fn tile_click(ui: &Rc<Ui>, id: &str, on: bool) { match id {
     "wifi" => spawn(&format!("nmcli radio wifi {}", if on { "off" } else { "on" })), "airplane" => spawn(if on { "nmcli radio wifi on; bluetoothctl power on" } else { "nmcli radio wifi off; bluetoothctl power off" }),
     "bluetooth" => spawn(&format!("bluetoothctl power {}", if on { "off" } else { "on" })), "dnd" => ui.dnd.set(!on),
@@ -232,11 +232,11 @@ fn build_cc(ui: &Rc<Ui>) {
     let cols = match cfg["cols"].as_i64() { Some(c) if c > 0 => c.clamp(2, 6) as i32, _ => ((width - 40) / 115).clamp(2, 6) }; let items = cc_items(); // 0 or unset: columns follow the panel width
     let mut grid: Option<(gtk::Grid, i32, i32)> = None; // consecutive tiles share one grid
     for (id, size) in items.iter().cloned() {
-        let span = match size.as_str() { "m" => 2, "l" => 3, "xl" => cols, _ => 1 }.min(cols);
+        let units = cols * 2; let span = match size.as_str() { "xs" => 1, "m" => 4, "l" => 6, "xl" => units, _ => 2 }.min(units); // two grid units per column: XS is half a column, icon only
         if let Some(t) = TILES.iter().find(|t| t.0 == id) {
             let g = grid.get_or_insert_with(|| { let g = gtk::Grid::new(); g.set_column_spacing(10); g.set_row_spacing(10); g.set_column_homogeneous(true); (g, 0, 0) });
-            if g.1 + span > cols { g.1 = 0; g.2 += 1; }
-            let b = tile(t.1, t.2, span > 1); b.style_context().add_class(&format!("sz-{size}")); g.0.attach(&b, g.1, g.2, span, 1); g.1 += span; if g.1 >= cols { g.1 = 0; g.2 += 1; }
+            if g.1 + span > units { g.1 = 0; g.2 += 1; }
+            let b = tile(t.1, t.2, span > 2, size == "xs"); b.style_context().add_class(&format!("sz-{size}")); g.0.attach(&b, g.1, g.2, span, 1); g.1 += span; if g.1 >= units { g.1 = 0; g.2 += 1; }
             widget_menu(ui, &b, t.0);
             let (u, tid, sw) = (ui.clone(), t.0, t.3);
             if sw { set_tile(&b, tile_on(ui, tid)); let b2 = b.clone(); ui.updaters.borrow_mut().push(Rc::new({ let (u2, b3) = (ui.clone(), b.clone()); move || set_tile(&b3, tile_on(&u2, tid)) })); b.connect_clicked(move |b| { let on = b.style_context().has_class("on"); tile_click(&u, tid, on); set_tile(b, !on);
@@ -278,9 +278,9 @@ fn build_cc(ui: &Rc<Ui>) {
         ui.cc.pack_start(&add, false, false, 0); }
     ui.cc.show_all();
 }
-fn tile(glyph: &str, label: &str, wide: bool) -> gtk::Button {
+fn tile(glyph: &str, label: &str, wide: bool, icon_only: bool) -> gtk::Button {
     let b = gtk::Button::new(); b.style_context().add_class("tile"); let bx = gtk::Box::new(if wide { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical }, if wide { 10 } else { 4 }); if wide { bx.set_halign(gtk::Align::Start); }
-    let g = gtk::Label::new(None); g.set_markup(&icons::markup(glyph)); g.style_context().add_class("glyph"); let l = gtk::Label::new(Some(label)); bx.pack_start(&g, false, false, 0); bx.pack_start(&l, false, false, 0); b.add(&bx); b
+    let g = gtk::Label::new(None); g.set_markup(&icons::markup(glyph)); g.style_context().add_class("glyph"); let l = gtk::Label::new(Some(label)); bx.pack_start(&g, false, false, 0); bx.pack_start(&l, false, false, 0); b.add(&bx); if icon_only { l.set_no_show_all(true); l.hide(); b.set_tooltip_text(Some(label)); } b
 }
 fn slider(glyph: &str) -> (gtk::Box, gtk::Scale) {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12); row.style_context().add_class("slider-row");

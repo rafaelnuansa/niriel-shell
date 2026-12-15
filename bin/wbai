@@ -15,7 +15,7 @@ def ts(s):
 def claude(now):
     seen, ev = set(), []
     for f in glob.glob(f"{HOME}/.claude/projects/*/*.jsonl"):
-        if now - os.path.getmtime(f) > 8 * 86400: continue
+        if now - os.path.getmtime(f) > 33 * 86400: continue
         for line in open(f, errors="ignore"):
             if '"usage"' not in line: continue
             try: d = json.loads(line)
@@ -30,7 +30,7 @@ def claude(now):
 def codex(now):
     ev = []
     for f in glob.glob(f"{HOME}/.codex/sessions/**/*.jsonl", recursive=True):
-        if now - os.path.getmtime(f) > 8 * 86400: continue
+        if now - os.path.getmtime(f) > 33 * 86400: continue
         last = 0
         for line in open(f, errors="ignore"):
             if "token_count" not in line: continue
@@ -47,12 +47,13 @@ def collect():
         pid = p.get("id")
         if pid in ("claude", "codex"):
             ev = (claude if pid == "claude" else codex)(now)
-            out.append({"id": pid, "name": NAMES[pid], "today": sum(e[1] for e in ev if e[0] >= day), "h5": sum(e[1] for e in ev if e[0] >= now - 5 * 3600), "week": sum(e[1] for e in ev if e[0] >= now - 7 * 86400), "msgs": sum(1 for e in ev if e[0] >= day)})
+            f = lambda since: sum(e[1] for e in ev if e[0] >= since)
+            out.append({"id": pid, "name": NAMES[pid], "today": f(day), "h5": f(now - 5 * 3600), "week": f(now - 7 * 86400), "month": f(now - 30 * 86400), "msgs": sum(1 for e in ev if e[0] >= day), "limits": conf().get("limits", {}).get(pid, {})})
         elif pid == "custom" and p.get("cmd"):
             try: txt = subprocess.run(p["cmd"], shell=True, capture_output=True, text=True, timeout=8).stdout.strip().split("\n")[0]
             except (OSError, subprocess.SubprocessError): txt = "error"
             out.append({"id": "custom", "name": p.get("name") or "Custom", "text": txt})
-    return {"t": now, "providers": out, "limit": conf().get("limit", 0)}
+    return {"t": now, "providers": out}
 
 def data():
     try:
@@ -71,4 +72,4 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["json"]: print(json.dumps(d))
     else:
         parts = [(p["text"] if "text" in p else short(p["today"])) for p in d["providers"]]
-        print("󰧑 " + "  ".join(parts) if parts else "󰧑")
+        print("\U000F06A9 " + "  ".join(parts) if parts else "\U000F06A9")
