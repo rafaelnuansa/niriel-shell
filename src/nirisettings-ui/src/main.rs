@@ -6,32 +6,38 @@ use util::*;
 
 const PALETTE_DARK: &str = "
 @define-color accent_bg_color #6750a4; @define-color accent_fg_color #ffffff; @define-color accent_color #d0bcff;
-@define-color window_bg_color #141218; @define-color window_fg_color #e6e0e9;
-@define-color view_bg_color #1c1b20; @define-color card_bg_color #2b2930; @define-color card_fg_color #e6e0e9;
-@define-color headerbar_bg_color #141218; @define-color headerbar_fg_color #e6e0e9; @define-color headerbar_border_color transparent;
-@define-color sidebar_bg_color #1c1b20; @define-color popover_bg_color #2b2930;
-@define-color ns_sel #4a4458; @define-color ns_sel_fg #eaddff; @define-color ns_chip #36343b; @define-color ns_col #2b2930; @define-color ns_ring #d0bcff; @define-color ns_hover #36343b;
+@define-color window_bg_color #1e1e20; @define-color window_fg_color #f2f2f7;
+@define-color view_bg_color #1e1e20; @define-color card_bg_color #2a2a2d; @define-color card_fg_color #f2f2f7;
+@define-color headerbar_bg_color #1e1e20; @define-color headerbar_fg_color #f2f2f7; @define-color headerbar_border_color transparent;
+@define-color sidebar_bg_color #28282b; @define-color popover_bg_color #2a2a2d;
+@define-color ns_sel #4a4458; @define-color ns_sel_fg #eaddff; @define-color ns_chip #38383c; @define-color ns_col #2a2a2d; @define-color ns_ring #d0bcff; @define-color ns_hover #343437;
 ";
 const PALETTE_LIGHT: &str = "
 @define-color accent_bg_color #6750a4; @define-color accent_fg_color #ffffff; @define-color accent_color #6750a4;
-@define-color window_bg_color #fef7ff; @define-color window_fg_color #1d1b20;
-@define-color view_bg_color #f7f2fa; @define-color card_bg_color #ece6f0; @define-color card_fg_color #1d1b20;
-@define-color headerbar_bg_color #fef7ff; @define-color headerbar_fg_color #1d1b20; @define-color headerbar_border_color transparent;
-@define-color sidebar_bg_color #f3edf7; @define-color popover_bg_color #ece6f0;
-@define-color ns_sel #e8def8; @define-color ns_sel_fg #1d192b; @define-color ns_chip #e6e0e9; @define-color ns_col #ece6f0; @define-color ns_ring #6750a4; @define-color ns_hover #e6e0e9;
+@define-color window_bg_color #f5f5f7; @define-color window_fg_color #1d1d1f;
+@define-color view_bg_color #ffffff; @define-color card_bg_color #ffffff; @define-color card_fg_color #1d1d1f;
+@define-color headerbar_bg_color #f5f5f7; @define-color headerbar_fg_color #1d1d1f; @define-color headerbar_border_color transparent;
+@define-color sidebar_bg_color #e9e9ec; @define-color popover_bg_color #ffffff;
+@define-color ns_sel #e8def8; @define-color ns_sel_fg #1d192b; @define-color ns_chip #e3e3e8; @define-color ns_col #ffffff; @define-color ns_ring #6750a4; @define-color ns_hover #ededf0;
 ";
 const CSS: &str = "
-.sidebar-list { background: transparent; padding: 8px; }
-.sidebar-list row { border-radius: 9px; padding: 1px 4px; margin: 1px 0; }
+.sidebar-pane { background: @sidebar_bg_color; }
+.sidebar-list { background: transparent; padding: 4px 10px 10px 10px; }
+.sidebar-list row { border-radius: 8px; padding: 0 2px; margin: 1px 0; }
+.sidebar-list row:hover:not(:selected) { background: alpha(@window_fg_color, 0.06); }
+headerbar { box-shadow: none; border-bottom: 1px solid alpha(@window_fg_color, 0.08); }
+.boxed-list, list.boxed-list { border-radius: 10px; box-shadow: none; border: 1px solid alpha(@window_fg_color, 0.09); }
+.card { box-shadow: none; border: 1px solid alpha(@window_fg_color, 0.09); }
+button { box-shadow: none; }
 .sidebar-list row:selected { background: @accent_bg_color; color: #ffffff; }
 .sidebar-list row:selected label { color: #ffffff; }
-.sec-head { font-size: 11px; font-weight: bold; opacity: 0.55; margin: 14px 10px 4px 10px; }
-.tile-icon { min-width: 28px; min-height: 28px; border-radius: 8px; background: #8e8e93; }
+.sec-head { font-size: 11px; font-weight: 600; opacity: 0.5; margin: 16px 10px 4px 10px; }
+.tile-icon { min-width: 26px; min-height: 26px; border-radius: 7px; background: #8e8e93; }
 .tile-icon label { color: #ffffff; }
 .tile-glyph { font-family: 'Material Symbols Rounded'; font-size: 18px; min-width: 28px; min-height: 28px; padding: 0; margin: 0; }
 .tile-icon image { color: #ffffff; }
 .sec-0a84ff { background: #0a84ff; } .sec-bf5af2 { background: #bf5af2; } .sec-ff9f0a { background: #ff9f0a; } .sec-8e8e93 { background: #8e8e93; }
-.page-title { font-size: 26px; font-weight: 800; margin: 14px 24px 0 24px; }
+.page-title { font-size: 22px; font-weight: 700; margin: 18px 24px 2px 24px; }
 .thumb { border-radius: 16px; padding: 0; background: @card_bg_color; }
 .thumb.current { outline: 3px solid @ns_ring; outline-offset: -3px; }
 .thumb:hover { background: @ns_hover; }
@@ -127,7 +133,7 @@ fn main() {
         let overlay = adw::ToastOverlay::new(); set_toast(overlay.clone());
         let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).hexpand(true).build();
         let side = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build(); side.add_css_class("sidebar-list");
-        let search = gtk::SearchEntry::builder().placeholder_text("Search settings").margin_start(14).margin_end(14).margin_top(6).margin_bottom(4).build();
+        let search = gtk::SearchEntry::builder().placeholder_text("Search settings").margin_start(14).margin_end(14).margin_top(10).margin_bottom(4).build();
         let title = gtk::Label::builder().label("Niriel").xalign(0.0).margin_start(22).margin_top(10).margin_bottom(2).build(); title.add_css_class("hero");
         let heading = gtk::Label::builder().xalign(0.0).build(); heading.add_css_class("page-title"); stack.set_vexpand(true);
         // pages are built when first opened, so start-up stays light
@@ -155,7 +161,7 @@ fn main() {
                 let (side, search, i) = (side.clone(), e.clone(), *i); r.connect_activated(move |_| { search.set_text(""); side.select_row(side.row_at_index(i as i32).as_ref()); }); results.append(&r); }
             stack.set_visible_child_name("search"); }); }
         side.select_row(side.row_at_index(PAGES.iter().position(|p| p.0 == start).unwrap_or(0) as i32).as_ref());
-        let left = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(240).build(); left.append(&title); left.append(&search); left.append(&gtk::ScrolledWindow::builder().child(&side).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build());
+        let left = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(240).build(); left.add_css_class("sidebar-pane"); left.append(&search); left.append(&gtk::ScrolledWindow::builder().child(&side).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build());
         let body = gtk::Box::new(gtk::Orientation::Horizontal, 0); body.append(&left); body.append(&gtk::Separator::new(gtk::Orientation::Vertical)); let right = gtk::Box::new(gtk::Orientation::Vertical, 0); right.set_hexpand(true); right.append(&heading); right.append(&stack); body.append(&right); overlay.set_child(Some(&body));
         let snap = std::rc::Rc::new(std::cell::RefCell::new(snapshot()));
         // rebuild every page so the controls show the files as they are now
