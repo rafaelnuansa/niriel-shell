@@ -175,6 +175,20 @@ fn icon_group() -> adw::PreferencesGroup {
     rows.push(w(&action_row("Find icon names", Some("fonts.google.com/icons, pick one and copy its name"), "Open", || spawn(&["xdg-open", "https://fonts.google.com/icons?icon.set=Material+Symbols"]))));
     group("Widget icons", Some("Type a Material Symbols name (like rocket_launch) and press the tick. Empty goes back to the default"), &rows.iter().collect::<Vec<_>>())
 }
+/// tray: how many icons stay on the bar and which apps are pinned there; the rest go behind a chevron
+fn tray_group() -> adw::PreferencesGroup {
+    let st = json_file(&app_file()); let max = st["tray_max"].as_f64().unwrap_or(4.0);
+    let pinned: Vec<String> = st["tray_pinned"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+    let mut rows: Vec<gtk::Widget> = vec![w(&spin_row("Icons on the bar", Some("More than this and the rest hide behind a chevron. The tray disappears when it is empty"), 1.0, 12.0, 1.0, 0, max, |v| { json_set(&app_file(), "tray_max", serde_json::json!(v as i64)); restart_bar(); toast("Changed · press Apply to keep"); }))];
+    let known: Vec<serde_json::Value> = serde_json::from_str(&rd(&format!("{}/.cache/niri-rust/tray-items.json", home()))).unwrap_or_default();
+    if known.is_empty() { rows.push(w(&ar("No tray apps right now", Some("Apps that are running with a tray icon appear here so you can pin them")))); }
+    for k in known { let (id, title) = (k["id"].as_str().unwrap_or("").to_string(), k["title"].as_str().unwrap_or("").to_string()); if id.is_empty() { continue; }
+        let on = pinned.contains(&id);
+        let name = if title.is_empty() { id.clone() } else { title }; rows.push(w(&switch_row(&name, Some("Keep on the bar"), on, move |on| {
+            let mut d = json_file(&app_file()); let mut v: Vec<String> = d["tray_pinned"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+            v.retain(|x| *x != id); if on { v.push(id.clone()); } d["tray_pinned"] = serde_json::json!(v); json_set(&app_file(), "tray_pinned", d["tray_pinned"].clone()); restart_bar(); toast("Changed · press Apply to keep"); }))); }
+    group("System tray", Some("Pinned apps always stay visible"), &rows.iter().collect::<Vec<_>>())
+}
 fn option_groups() -> Vec<adw::PreferencesGroup> {
     let sty = json_file(&app_file())["bar_style"].as_str().unwrap_or("glass").to_string();
     let style = combo_row("Bar style", Some("Floating also needs the margins below, they are set for you"), &BAR_STYLES.map(|s| s.1), BAR_STYLES.iter().position(|s| s.0 == sty).unwrap_or(0) as u32, |i| {
@@ -194,7 +208,7 @@ fn option_groups() -> Vec<adw::PreferencesGroup> {
     let mut rows: Vec<gtk::Widget> = vec![];
     for (m, title, def) in defaults { let cur = cfg_get(m, "on-click").unwrap_or_default(); let idx = if cur == def || cur.is_empty() { 0 } else { acts.iter().position(|a| a.1 == cur).unwrap_or(0) };
         rows.push(w(&combo_row(title, Some(&format!("Click opens: {def}")), &acts.map(|a| a.0), idx as u32, move |i| cfg_set(m, "on-click", if i == 0 { def } else { acts[i as usize].1 })))); }
-    vec![icon_group(), group("Style", Some("Light and dark follow Appearance"), &[&w(&style)]), group("Widget options", None, &[&w(&clock), &w(&cpu), &w(&mem)]), group("Click actions", Some("What each widget opens when you click it"), &rows.iter().collect::<Vec<_>>())]
+    vec![icon_group(), tray_group(), group("Style", Some("Light and dark follow Appearance"), &[&w(&style)]), group("Widget options", None, &[&w(&clock), &w(&cpu), &w(&mem)]), group("Click actions", Some("What each widget opens when you click it"), &rows.iter().collect::<Vec<_>>())]
 }
 
 pub fn bar_page() -> gtk::Widget {

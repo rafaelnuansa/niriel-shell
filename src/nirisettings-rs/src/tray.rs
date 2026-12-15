@@ -3,7 +3,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use zbus::{blocking::{connection::Builder, Connection, Proxy}, interface, message::Header};
 
-pub struct Item { pub key: String, pub title: String, pub icon: String, pub theme_path: String, pub pixmap: Option<(i32, i32, Vec<u8>)> }
+pub struct Item { pub key: String, pub id: String, pub title: String, pub icon: String, pub theme_path: String, pub pixmap: Option<(i32, i32, Vec<u8>)> }
 pub enum Ev { Add(Item), Remove(String) }
 pub enum Cmd { Click(String, u32, i32, i32) }
 
@@ -26,7 +26,7 @@ fn read_item(conn: &Connection, key: &str, ignore: &[String]) -> Option<Item> {
     let (bus, path) = split(key); let p = Proxy::new(conn, bus, path, "org.kde.StatusNotifierItem").ok()?;
     let title = p.get_property::<String>("Title").unwrap_or_default(); let id = p.get_property::<String>("Id").unwrap_or_default();
     if ignore.iter().any(|i| *i == title || *i == id) { return None; }
-    Some(Item { key: key.into(), title, icon: p.get_property::<String>("IconName").unwrap_or_default(), theme_path: p.get_property::<String>("IconThemePath").unwrap_or_default(),
+    Some(Item { key: key.into(), id, title, icon: p.get_property::<String>("IconName").unwrap_or_default(), theme_path: p.get_property::<String>("IconThemePath").unwrap_or_default(),
         pixmap: p.get_property::<Vec<(i32, i32, Vec<u8>)>>("IconPixmap").ok().and_then(|v| v.into_iter().max_by_key(|p| p.0)) })
 }
 

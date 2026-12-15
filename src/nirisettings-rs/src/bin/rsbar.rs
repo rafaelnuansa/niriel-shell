@@ -134,12 +134,12 @@ fn show_tray_menu(anchor: &gtk::EventBox, key: String, entries: Vec<traymenu::En
             let b = gtk::Button::new(); b.set_relief(gtk::ReliefStyle::None); b.set_sensitive(e.enabled);
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             let mark = gtk::Label::new(Some(if e.check == Some(true) { "✓" } else { "" })); mark.set_width_chars(2); mark.style_context().add_class("check"); if e.check.is_some() { row.pack_start(&mark, false, false, 0); }
-            if !e.icon.is_empty() && gtk::IconTheme::default().map(|t| t.has_icon(&e.icon)).unwrap_or(false) { row.pack_start(&gtk::Image::from_icon_name(Some(&e.icon), gtk::IconSize::Menu), false, false, 0); }
+            if key == "__overflow" { if let Some(pb) = OVERFLOW.with(|o| o.borrow().as_ref().and_then(|(p, _)| p.get(e.id as usize).cloned().flatten())) { row.pack_start(&gtk::Image::from_pixbuf(Some(&pb)), false, false, 0); } } else if !e.icon.is_empty() && gtk::IconTheme::default().map(|t| t.has_icon(&e.icon)).unwrap_or(false) { row.pack_start(&gtk::Image::from_icon_name(Some(&e.icon), gtk::IconSize::Menu), false, false, 0); }
             let l = gtk::Label::new(Some(&e.label)); l.set_xalign(0.0); row.pack_start(&l, true, true, 0);
             if !e.kids.is_empty() { let a = gtk::Label::new(Some("›")); a.style_context().add_class("arrow"); row.pack_end(&a, false, false, 0); }
             b.add(&row); card.pack_start(&b, false, false, 0);
             let (id, key2, close2, card2, me, items2) = (e.id, key.to_string(), close.clone(), card.clone(), items.clone(), items.clone());
-            if e.kids.is_empty() { b.connect_clicked(move |_| { let k = key2.clone(); std::thread::spawn(move || traymenu::click(&k, id)); close2(); }); }
+            if e.kids.is_empty() { b.connect_clicked(move |_| { if key2 == "__overflow" { OVERFLOW.with(|o| if let Some((_, cb)) = &*o.borrow() { cb(id) }); } else { let k = key2.clone(); std::thread::spawn(move || traymenu::click(&k, id)); } close2(); }); }
             else { b.connect_clicked(move |_| { let sub = std::rc::Rc::new(me.iter().find(|x| x.id == id).map(|x| clone_entries(&x.kids)).unwrap_or_default()); fill(&card2, sub, Some(items2.clone()), &key2, close2.clone()); card2.show_all(); }); }
         }
     }
@@ -151,31 +151,70 @@ fn show_tray_menu(anchor: &gtk::EventBox, key: String, entries: Vec<traymenu::En
     catcher.show_all(); win.show_all();
     let wd = win.clone(); glib::idle_add_local_once(move || { let (w, _) = wd.size(); let sw = gdk::Display::default().and_then(|d| d.monitor(0)).map(|m| m.geometry().width()).unwrap_or(1920); wd.set_layer_shell_margin(gtk_layer_shell::Edge::Left, (cx - w / 2).clamp(6, (sw - w - 6).max(6))); });
 }
+struct TItem { key: String, id: String, title: String, pb: Option<gdk_pixbuf::Pixbuf> }
+thread_local! { static OVERFLOW: std::cell::RefCell<Option<(Vec<Option<gdk_pixbuf::Pixbuf>>, std::rc::Rc<dyn Fn(i32)>)>> = std::cell::RefCell::new(None); }
+/// click handling of one tray icon: left/middle go to the app, right opens our own menu (or the app's when it has none)
+fn attach_tray(eb: &gtk::EventBox, key: String, tx: std::sync::mpsc::Sender<tray::Cmd>) {
+    eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
+    eb.connect_button_press_event(move |eb, e| { let (x, y) = e.root();
+        if e.button() == 3 { let (key, tx3, ebc) = (key.clone(), tx.clone(), eb.clone()); let (rtx, rrx) = std::sync::mpsc::channel(); let k2 = key.clone(); std::thread::spawn(move || { let _ = rtx.send(traymenu::fetch(&k2)); });
+            glib::timeout_add_local(std::time::Duration::from_millis(40), move || match rrx.try_recv() {
+                Ok(Some(v)) if !v.is_empty() => { show_tray_menu(&ebc, key.clone(), v); glib::ControlFlow::Break }
+                Ok(_) => { let _ = tx3.send(tray::Cmd::Click(key.clone(), 3, x as i32, y as i32)); glib::ControlFlow::Break } // no dbusmenu: let the app draw its own
+                Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue, Err(_) => glib::ControlFlow::Break }); }
+        else { let _ = tx.send(tray::Cmd::Click(key.clone(), e.button(), x as i32, y as i32)); }
+        glib::Propagation::Stop });
+}
+/// Tray: hidden while empty; with more icons than `tray_max` only the pinned ones stay on the bar and the rest go behind a chevron.
 fn tray_widget(cfg: &Value) -> gtk::Widget {
+    use std::{cell::RefCell, rc::Rc};
     let conf = cfg.get("tray").cloned().unwrap_or(Value::Null);
     let ignore: Vec<String> = conf["ignore-list"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-    let bx = gtk::Box::new(gtk::Orientation::Horizontal, conf["spacing"].as_i64().unwrap_or(8) as i32); bx.set_widget_name("tray");
+    let st: Value = serde_json::from_str(&std::fs::read_to_string(format!("{}/.config/nirisettings/settings.json", home())).unwrap_or_default()).unwrap_or(Value::Null);
+    let pinned: Vec<String> = st["tray_pinned"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+    let max = st["tray_max"].as_u64().unwrap_or(4).max(1) as usize;
+    let bx = gtk::Box::new(gtk::Orientation::Horizontal, conf["spacing"].as_i64().unwrap_or(8) as i32); bx.set_widget_name("tray"); bx.set_no_show_all(true);
     let Some((rx, tx)) = tray::start(ignore) else { return bx.upcast() };
-    let mut items: Vec<(String, gtk::EventBox)> = vec![]; let bx2 = bx.clone();
+    let items: Rc<RefCell<Vec<TItem>>> = Rc::new(RefCell::new(vec![]));
+    let layout = { let (bx, items, tx) = (bx.clone(), items.clone(), tx.clone()); Rc::new(move || {
+        for c in bx.children() { bx.remove(&c); }
+        let it = items.borrow();
+        let cache = format!("{}/.cache/niri-rust", home()); let _ = std::fs::create_dir_all(&cache);
+        let _ = std::fs::write(format!("{cache}/tray-items.json"), serde_json::to_string(&it.iter().map(|t| serde_json::json!({"id": t.id, "title": t.title})).collect::<Vec<_>>()).unwrap_or_default());
+        if it.is_empty() { bx.hide(); return; }
+        let all: Vec<usize> = (0..it.len()).collect();
+        let (shown, over): (Vec<usize>, Vec<usize>) = if it.len() <= max { (all, vec![]) } else {
+            let mut sh: Vec<usize> = all.iter().filter(|i| pinned.contains(&it[**i].id)).cloned().collect(); if sh.is_empty() { sh = all.iter().take(max).cloned().collect(); } sh.truncate(max);
+            let rest = all.iter().filter(|i| !sh.contains(i)).cloned().collect(); (sh, rest) };
+        let mk = |t: &TItem| { let img = gtk::Image::new(); img.set_from_pixbuf(t.pb.as_ref()); let eb = gtk::EventBox::new(); eb.add(&img); eb.set_tooltip_text(Some(&t.title)); attach_tray(&eb, t.key.clone(), tx.clone()); eb };
+        for i in shown { bx.pack_start(&mk(&it[i]), false, false, 0); }
+        if !over.is_empty() {
+            let eb = gtk::EventBox::new(); let ch = gtk::Image::from_icon_name(Some("pan-down-symbolic"), gtk::IconSize::Menu); eb.add(&ch); eb.set_tooltip_text(Some(&format!("{} more", over.len())));
+            eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
+            let (items2, tx2) = (items.clone(), tx.clone());
+            eb.connect_button_press_event(move |eb, _| {
+                let it = items2.borrow(); let entries: Vec<traymenu::Entry> = over.iter().map(|i| traymenu::Entry { id: *i as i32, label: it[*i].title.clone(), enabled: true, sep: false, check: None, icon: String::new(), kids: vec![] }).collect();
+                let pbs: Vec<Option<gdk_pixbuf::Pixbuf>> = it.iter().map(|t| t.pb.clone()).collect(); let keys: Vec<String> = it.iter().map(|t| t.key.clone()).collect(); let tx3 = tx2.clone();
+                OVERFLOW.with(|o| *o.borrow_mut() = Some((pbs, Rc::new(move |i| { let _ = tx3.send(tray::Cmd::Click(keys[i as usize].clone(), 1, 0, 0)); }))));
+                show_tray_menu(eb, "__overflow".into(), entries); glib::Propagation::Stop });
+            bx.pack_start(&eb, false, false, 0);
+        }
+        for c in bx.children() { c.show_all(); } bx.show();
+    }) };
+    let (bx2, items2) = (bx.clone(), items.clone());
     glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
-        while let Ok(ev) = rx.try_recv() { match ev {
+        let mut changed = false;
+        while let Ok(ev) = rx.try_recv() { changed = true; match ev {
             tray::Ev::Add(it) => {
-                let img = gtk::Image::new(); let theme = gtk::IconTheme::default().unwrap(); if !it.theme_path.is_empty() { theme.append_search_path(&it.theme_path); }
+                let theme = gtk::IconTheme::default().unwrap(); if !it.theme_path.is_empty() { theme.append_search_path(&it.theme_path); }
                 let pb = if it.icon.is_empty() { None } else { theme.load_icon(&it.icon, 18, gtk::IconLookupFlags::FORCE_SIZE).ok().flatten() }.or_else(|| it.pixmap.as_ref().and_then(|(w, h, d)| {
                     let mut rgba = Vec::with_capacity(d.len()); for c in d.chunks_exact(4) { rgba.extend_from_slice(&[c[1], c[2], c[3], c[0]]); } // ARGB -> RGBA
                     gdk_pixbuf::Pixbuf::from_bytes(&glib::Bytes::from_owned(rgba), gdk_pixbuf::Colorspace::Rgb, true, 8, *w, *h, w * 4).scale_simple(18, 18, gdk_pixbuf::InterpType::Bilinear) }));
-                img.set_from_pixbuf(pb.as_ref()); let eb = gtk::EventBox::new(); eb.add(&img); eb.set_tooltip_text(Some(&it.title)); eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
-                let (tx2, key) = (tx.clone(), it.key.clone()); eb.connect_button_press_event(move |eb, e| { let (x, y) = e.root();
-                    if e.button() == 3 { let (key, tx3, ebc) = (key.clone(), tx2.clone(), eb.clone()); let (rtx, rrx) = std::sync::mpsc::channel(); let k2 = key.clone(); std::thread::spawn(move || { let _ = rtx.send(traymenu::fetch(&k2)); });
-                        glib::timeout_add_local(std::time::Duration::from_millis(40), move || match rrx.try_recv() {
-                            Ok(Some(v)) if !v.is_empty() => { show_tray_menu(&ebc, key.clone(), v); glib::ControlFlow::Break }
-                            Ok(_) => { let _ = tx3.send(tray::Cmd::Click(key.clone(), 3, x as i32, y as i32)); glib::ControlFlow::Break } // no dbusmenu: let the app draw its own
-                            Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue, Err(_) => glib::ControlFlow::Break }); }
-                    else { let _ = tx2.send(tray::Cmd::Click(key.clone(), e.button(), x as i32, y as i32)); }
-                    glib::Propagation::Stop });
-                bx2.pack_start(&eb, false, false, 0); eb.show_all(); items.push((it.key, eb)); }
-            tray::Ev::Remove(k) => { if let Some(i) = items.iter().position(|x| x.0 == k) { bx2.remove(&items[i].1); items.remove(i); } } } }
+                items2.borrow_mut().push(TItem { key: it.key, id: if it.id.is_empty() { it.title.clone() } else { it.id }, title: it.title, pb }); }
+            tray::Ev::Remove(k) => items2.borrow_mut().retain(|x| x.key != k) } }
+        if changed { layout(); }
         glib::ControlFlow::Continue });
+    let _ = bx2;
     bx.upcast()
 }
 
