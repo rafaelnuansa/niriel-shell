@@ -40,6 +40,27 @@ def codex(now):
             if tot > last: ev.append((ts(d.get("timestamp")), tot - last, u.get("output_tokens", 0))); last = tot
     return ev
 
+LIVE = f"/run/user/{os.getuid()}/wbai-live.json"
+def live_claude():
+    """Real 5-hour and weekly usage of the Claude subscription (opt-in: Settings > Top bar > AI usage). Uses Claude Code's own login token, sent only to api.anthropic.com. Cached 2 minutes."""
+    try:
+        c = json.load(open(LIVE))
+        if time.time() - c["t"] < (120 if "h5" in c else 60): return c
+    except (OSError, ValueError, KeyError): pass
+    out = {"t": time.time()}
+    try:
+        import urllib.request
+        tok = json.load(open(f"{HOME}/.claude/.credentials.json"))["claudeAiOauth"]
+        req = urllib.request.Request("https://api.anthropic.com/api/oauth/usage", headers={"Authorization": "Bearer " + tok["accessToken"], "anthropic-beta": "oauth-2025-04-20", "User-Agent": "niriel-wbai"})
+        o = json.load(urllib.request.urlopen(req, timeout=8))
+        for k, src in (("h5", "five_hour"), ("week", "seven_day")):
+            if o.get(src): out[k] = {"pct": float(o[src].get("utilization_precise") or o[src].get("utilization") or 0), "reset": ts(o[src].get("resets_at"))}
+        out["plan"] = tok.get("subscriptionType", "")
+    except Exception as e: out["error"] = type(e).__name__  # token expired, offline or the endpoint changed: fall back to the manual limits
+    try: json.dump(out, open(LIVE, "w"))
+    except OSError: pass
+    return out
+
 NAMES = {"claude": "Claude Code", "codex": "Codex"}
 def collect():
     now = time.time(); day = datetime.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp(); out = []
@@ -49,6 +70,7 @@ def collect():
             ev = (claude if pid == "claude" else codex)(now)
             f = lambda since: sum(e[1] for e in ev if e[0] >= since)
             out.append({"id": pid, "name": NAMES[pid], "today": f(day), "h5": f(now - 5 * 3600), "week": f(now - 7 * 86400), "month": f(now - 30 * 86400), "msgs": sum(1 for e in ev if e[0] >= day), "limits": conf().get("limits", {}).get(pid, {})})
+            if pid == "claude" and conf().get("live"): out[-1]["live"] = live_claude()
         elif pid == "custom" and p.get("cmd"):
             try: txt = subprocess.run(p["cmd"], shell=True, capture_output=True, text=True, timeout=8).stdout.strip().split("\n")[0]
             except (OSError, subprocess.SubprocessError): txt = "error"
@@ -70,7 +92,8 @@ def short(n): return f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.0f}k" if n >
 WINDOWS = (("today", "day"), ("h5", "h5"), ("week", "week"), ("month", "month"))
 def ratio(p):
     """Highest used/limit over the windows that have a limit (0 when none is set)."""
-    return max([p.get(k, 0) / l for k, lk in WINDOWS for l in [int((p.get("limits") or {}).get(lk, 0) or 0)] if l] or [0])
+    lv = p.get("live") or {}; live = [lv[k]["pct"] / 100 for k in ("h5", "week") if k in lv]  # the real subscription figure wins over a manual limit
+    return max([p.get(k, 0) / l for k, lk in WINDOWS if k not in lv for l in [int((p.get("limits") or {}).get(lk, 0) or 0)] if l] + live or [0])
 
 if __name__ == "__main__":
     d = data()

@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.5.0
+- AI usage: optional "Use my Claude subscription usage" (off by default) shows the real 5-hour and weekly percent and reset time from Anthropic, using Claude Code's login token (sent only to api.anthropic.com). Manual limits stay as the fallback. Codex has no live source yet.
+
 ## 2.4.2
 - Fix: the 2.4.1 tag had a broken `nirisettings-ui` Cargo.toml version line; use 2.4.2.
 

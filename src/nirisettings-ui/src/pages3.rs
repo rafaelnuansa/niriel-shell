@@ -328,6 +328,7 @@ fn ai_groups() -> Vec<adw::PreferencesGroup> {
     let (mut rows, mut crows, mut lrows): (Vec<gtk::Widget>, Vec<gtk::Widget>, Vec<gtk::Widget>) = (vec![], vec![], vec![]);
     const BL: [(&str, &str); 4] = [("tokens", "Tokens today"), ("percent", "Percent of the limit"), ("both", "Tokens and percent"), ("icon", "Icon only")];
     rows.push(w(&combo_row("Label on the bar", Some("Percent needs a limit below; it turns amber at 75% and red at 90%"), &BL.map(|b| b.1), BL.iter().position(|b| Some(b.0) == ai["bar_label"].as_str()).unwrap_or(0) as u32, |i| { let mut j = json_file(&app_file()); if !j["ai"].is_object() { j["ai"] = serde_json::json!({}); } j["ai"]["bar_label"] = serde_json::json!(BL[i as usize].0); let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&j).unwrap_or_default()); toast("Saved"); })));
+    rows.push(w(&switch_row("Use my Claude subscription usage", Some("Shows the real 5-hour and weekly percent from Anthropic instead of manual limits. Reads Claude Code's login token and sends it only to api.anthropic.com (an unofficial endpoint that may change). Codex has no equivalent yet"), ai["live"].as_bool().unwrap_or(false), |v| { let mut j = json_file(&app_file()); if !j["ai"].is_object() { j["ai"] = serde_json::json!({}); } j["ai"]["live"] = serde_json::json!(v); let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&j).unwrap_or_default()); toast("Saved"); })));
     for (id, name) in [("claude", "Claude Code"), ("codex", "Codex")] {
         let on = ai["providers"].as_array().map(|a| a.iter().any(|p| p["id"] == id)).unwrap_or(id == "claude");
         rows.push(w(&switch_row(name, Some("Read from the local session logs"), on, move |v| { let mut l = provs(); l.retain(|p| p["id"] != id); if v { l.insert(0, serde_json::json!({"id": id})); } put(l); })));
@@ -348,7 +349,7 @@ fn ai_groups() -> Vec<adw::PreferencesGroup> {
     }
     vec![group("AI usage widget", Some("Add \"AI usage\" in Bar layout. Providers can also be added or removed in its popup"), &rows.iter().collect::<Vec<_>>()),
         group("AI custom commands", Some("Any command whose first output line is shown next to the providers"), &crows.iter().collect::<Vec<_>>()),
-        group("AI limits", Some("The bar and popup turn amber at 75% and red at 90% of a limit"), &lrows.iter().collect::<Vec<_>>())]
+        group("AI limits", Some("Manual limits, used when the subscription option is off or unavailable. Amber at 75%, red at 90%"), &lrows.iter().collect::<Vec<_>>())]
 }
 fn popup_group() -> Vec<adw::PreferencesGroup> {
     let st = json_file(&app_file()); let pk = ["soft", "sharp", "round", "glass", "outline"];

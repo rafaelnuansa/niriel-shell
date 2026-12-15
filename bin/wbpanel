@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Material-3 popup panels for waybar. usage: wbpanel clock|volume|network|battery|resources|wallpaper|power  (calling it again closes it)"""
-import json, os, subprocess, sys, signal, warnings
+import json, os, subprocess, sys, signal, warnings, time
 warnings.filterwarnings("ignore")
 import gi
 gi.require_version("Gtk", "3.0"); gi.require_version("GtkLayerShell", "0.1")
@@ -226,8 +226,13 @@ def ai(close):
     for i, p in enumerate(d["providers"]):
         nm = label(p["name"], "rtitle"); nm.set_hexpand(True); rm = chip("Remove", (lambda i=i: save([x for j, x in enumerate(provs) if j != i]))); rm.set_halign(Gtk.Align.END); head = hbox(nm, rm, homog=False)
         if "text" in p: kids += [head, label(p["text"] or "no output", "sub")]; continue
-        kids += [head, label(f"{p['msgs']} replies today", "sub")]
+        kids += [head, label(f"{p['msgs']} replies today" + (" · live from your subscription" if (p.get("live") or {}).get("h5") else ""), "sub")]
         for key, name in (("today", "Today"), ("h5", "Last 5 h"), ("week", "7 days"), ("month", "30 days")):
+            lv = (p.get("live") or {}).get(key)
+            if lv:  # real subscription usage (percent) from the provider
+                left = max(0, int(lv["reset"] - time.time())) if lv.get("reset") else 0; rs = f" · resets in {left // 3600}h {left % 3600 // 60}m" if left else ""
+                kids.append(hbox(label(name, "sub"), label(f"{wb.short(p.get(key, 0))}  ·  {lv['pct']:.0f}%{rs}", "sub", 1.0), homog=True))
+                bar = Gtk.LevelBar(); bar.set_min_value(0); bar.set_max_value(100); bar.set_value(min(lv["pct"], 100)); bar.get_style_context().add_class("crit" if lv["pct"] >= 90 else "warn" if lv["pct"] >= 75 else "ok"); kids.append(bar); continue
             lim = int(p.get("limits", {}).get({"today": "day"}.get(key, key), 0) or 0)  # limits: day, h5, week, month (tokens, 0 = none)
             pc = p.get(key, 0) / lim if lim else 0
             row = hbox(label(name, "sub"), label(wb.short(p.get(key, 0)) + (f" / {wb.short(lim)}  ·  {pc * 100:.0f}%" if lim else ""), "sub", 1.0), homog=True); kids.append(row)
