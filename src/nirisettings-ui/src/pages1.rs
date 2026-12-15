@@ -206,7 +206,7 @@ pub fn about_page() -> gtk::Widget {
     let osr = rd("/etc/os-release"); let pretty = re(r#"(?m)^PRETTY_NAME="?([^"\n]*)"?"#).captures(&osr).map(|m| m[1].to_string()).unwrap_or("?".into());
     let hero = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).halign(gtk::Align::Center).margin_top(24).margin_bottom(8).build();
     let img = gtk::Image::from_icon_name("preferences-system-symbolic"); img.set_pixel_size(72); hero.append(&img);
-    let t = gtk::Label::new(Some("niri settings")); t.add_css_class("hero"); hero.append(&t); let v = gtk::Label::new(Some("Version 2.0 · native Rust")); v.add_css_class("dim-label"); hero.append(&v);
+    let t = gtk::Label::new(Some("Niri Rust")); t.add_css_class("hero"); hero.append(&t); let v = gtk::Label::new(Some("Version 2.0 · native Rust")); v.add_css_class("dim-label"); hero.append(&v);
     let hb = adw::PreferencesGroup::new(); hb.add(&hero);
     let ab = group("", None, &[&w(&ar("Created by", Some("Rafael Nuansa Ramadhon"))), &w(&ar("From", Some("Indonesia 🇮🇩"))), &w(&ar("What it is", Some("A friendly control panel for the niri compositor, the top bar and the desktop around it. Everything you change is saved in plain config files, so nothing is locked in.")))]);
     let sy = group("This system", None, &[&w(&ar("Distribution", Some(&pretty))), &w(&ar("niri", Some(&run(&["niri", "--version"])))), &w(&ar("Kernel", Some(&run(&["uname", "-r"])))),

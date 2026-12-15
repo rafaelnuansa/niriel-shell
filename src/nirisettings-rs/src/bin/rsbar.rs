@@ -36,6 +36,8 @@ fn module_box(id: &str, conf: &Value) -> (gtk::EventBox, gtk::Label) {
     let eb = gtk::EventBox::new();
     eb.set_widget_name(&base.replace('/', "-").replace("niri-", ""));
     let lbl = gtk::Label::new(None);
+    // GtkEventBox ignores CSS padding, so the "padding: 0 8px" of the pills is applied as label margins (not on spacers/separators)
+    if !base.starts_with("custom/spacer") && base != "custom/sep" { lbl.set_margin_start(8); lbl.set_margin_end(8); }
     eb.add(&lbl);
     eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::SCROLL_MASK);
     let conf2 = conf.clone();

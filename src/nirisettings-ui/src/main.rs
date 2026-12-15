@@ -1,4 +1,4 @@
-//! niri settings: a GTK4/libadwaita app that edits ~/.config/niri/config.kdl (niri live-reloads it).
+//! Niri Rust: a GTK4/libadwaita app that edits ~/.config/niri/config.kdl (niri live-reloads it).
 //! Every change is validated with `niri validate` and rolled back if invalid. usage: nirisettings [page]
 mod util; mod pages1; mod pages2; mod pages3;
 use gtk4 as gtk; use gtk::prelude::*; use libadwaita as adw; use adw::prelude::*;
@@ -42,6 +42,20 @@ pub fn apply_scheme(light: bool) {
         prov.load_from_data(&format!("{}{}", if light { PALETTE_LIGHT } else { PALETTE_DARK }, CSS)); });
 }
 
+
+// ---------- Apply / Cancel / Default ----------
+// Edits are written live (niri reloads on save). Apply keeps them, Cancel restores the files as they were
+// at start-up or at the last Apply, Default loads the shipped config.
+fn managed() -> Vec<(String, Option<&'static str>)> {
+    let h = home(); let f = |p: &str| format!("{h}/.config/{p}");
+    vec![(cfg(), Some(include_str!("../../../config/niri/config.kdl"))), (bar_cfg(), Some(include_str!("../../../config/waybar/config.jsonc"))),
+         (bar_css(), Some(include_str!("../../../config/waybar/style.css"))), (f("fuzzel/fuzzel.ini"), Some(include_str!("../../../config/fuzzel/fuzzel.ini"))),
+         (f("fuzzel/fuzzel_theme.ini"), Some(include_str!("../../../config/fuzzel/fuzzel_theme.ini"))), (f("mako/config"), None), (f("kitty/kitty.conf"), None),
+         (f("wbpanel/config.json"), None), (app_file(), None)]
+}
+fn snapshot() -> Vec<(String, Option<String>)> { managed().into_iter().map(|(p, _)| { let t = std::fs::read_to_string(&p).ok(); (p, t) }).collect() }
+fn put(path: &str, text: Option<&str>) { match text { Some(t) => { let _ = std::fs::write(path, t); } None => { let _ = std::fs::remove_file(path); } } }
+
 type Build = fn() -> gtk::Widget;
 const PAGES: &[(&str, &str, &str, Build)] = &[
     ("appearance", "Appearance", "preferences-desktop-appearance-symbolic", pages1::appearance), ("layout", "Layout", "view-grid-symbolic", pages1::layout_page),
@@ -63,12 +77,12 @@ fn main() {
     let app = adw::Application::builder().application_id("local.nirisettings").flags(gtk::gio::ApplicationFlags::NON_UNIQUE).build();
     app.connect_activate(move |app| {
         apply_scheme(json_file(&app_file())["scheme"].as_str() == Some("light"));
-        let win = adw::ApplicationWindow::builder().application(app).title("niri settings").default_width(1000).default_height(700).build();
+        let win = adw::ApplicationWindow::builder().application(app).title("Niri Rust").default_width(1000).default_height(700).build();
         let overlay = adw::ToastOverlay::new(); set_toast(overlay.clone());
         let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).hexpand(true).build();
         let side = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build(); side.add_css_class("sidebar-list");
         let search = gtk::SearchEntry::builder().placeholder_text("Search settings").margin_start(14).margin_end(14).margin_top(6).margin_bottom(4).build();
-        let title = gtk::Label::builder().label("Settings").xalign(0.0).margin_start(22).margin_top(10).margin_bottom(2).build(); title.add_css_class("hero");
+        let title = gtk::Label::builder().label("Niri Rust").xalign(0.0).margin_start(22).margin_top(10).margin_bottom(2).build(); title.add_css_class("hero");
         // pages are built when first opened, so start-up stays light
         let built = std::rc::Rc::new(std::cell::RefCell::new(std::collections::HashSet::<&str>::new()));
         for (key, name, icon, _) in PAGES {
@@ -95,7 +109,25 @@ fn main() {
         side.select_row(side.row_at_index(PAGES.iter().position(|p| p.0 == start).unwrap_or(0) as i32).as_ref());
         let left = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(240).build(); left.append(&title); left.append(&search); left.append(&gtk::ScrolledWindow::builder().child(&side).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build());
         let body = gtk::Box::new(gtk::Orientation::Horizontal, 0); body.append(&left); body.append(&gtk::Separator::new(gtk::Orientation::Vertical)); body.append(&stack); overlay.set_child(Some(&body));
-        let tv = adw::ToolbarView::new(); tv.add_top_bar(&adw::HeaderBar::builder().title_widget(&gtk::Label::new(Some("niri settings"))).build()); tv.set_content(Some(&overlay)); win.set_content(Some(&tv)); win.present();
+        let snap = std::rc::Rc::new(std::cell::RefCell::new(snapshot()));
+        // rebuild every page so the controls show the files as they are now
+        let refresh = { let (stack, built, side, index) = (stack.clone(), built.clone(), side.clone(), index.clone()); std::rc::Rc::new(move || {
+            let keep = side.selected_row(); let mut c = stack.first_child();
+            while let Some(x) = c { c = x.next_sibling(); if stack.page(&x).name().map(|n| n != "search").unwrap_or(false) { stack.remove(&x); } }
+            built.borrow_mut().clear(); index.borrow_mut().clear(); side.unselect_all(); side.select_row(keep.as_ref()); }) };
+        let (cancel, apply, default) = (gtk::Button::with_label("Cancel"), gtk::Button::with_label("Apply"), gtk::Button::with_label("Default"));
+        apply.add_css_class("suggested-action"); default.add_css_class("destructive-action");
+        { let (win, snap) = (win.clone(), snap.clone()); cancel.connect_clicked(move |_| { for (p, t) in snap.borrow().iter() { put(p, t.as_deref()); } pages3::restart_bar(); win.close(); }); }
+        { let snap = snap.clone(); apply.connect_clicked(move |_| { *snap.borrow_mut() = snapshot(); toast("Applied"); }); }
+        { let (win, refresh) = (win.clone(), refresh.clone()); default.connect_clicked(move |_| {
+            let d = adw::AlertDialog::new(Some("Restore default settings?"), Some("Niri, bar and launcher settings go back to the shipped defaults. Cancel undoes this until you press Apply."));
+            d.add_responses(&[("no", "Keep current"), ("yes", "Restore defaults")]); d.set_response_appearance("yes", adw::ResponseAppearance::Destructive);
+            let refresh = refresh.clone(); d.connect_response(None, move |_, r| { if r != "yes" { return; }
+                for (p, def) in managed() { put(&p, def); } pages3::restart_bar(); refresh(); toast("Defaults loaded: Apply to keep, Cancel to undo"); });
+            d.present(Some(&win)); }); }
+        let actions = gtk::Box::builder().spacing(8).margin_top(8).margin_bottom(8).margin_start(14).margin_end(14).build();
+        actions.append(&default); actions.append(&gtk::Box::builder().hexpand(true).build()); actions.append(&cancel); actions.append(&apply);
+        let tv = adw::ToolbarView::new(); tv.add_bottom_bar(&actions); tv.add_top_bar(&adw::HeaderBar::builder().title_widget(&gtk::Label::new(Some("Niri Rust"))).build()); tv.set_content(Some(&overlay)); win.set_content(Some(&tv)); win.present();
         gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(1200), || READY.with(|r| r.set(true)));
     });
     app.run_with_args::<&str>(&[]);
