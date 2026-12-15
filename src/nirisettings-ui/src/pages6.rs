@@ -33,12 +33,13 @@ pub fn dock_page() -> gtk::Widget {
     let size = spin_row("Icon size", Some("In pixels"), 24.0, 96.0, 2.0, 0, num("size", 44.0), |v| { dock_set("size", serde_json::json!(v as i64)); toast("Saved"); });
     let rad = spin_row("Corner roundness", None, 0.0, 40.0, 1.0, 0, num("radius", 22.0), |v| { dock_set("radius", serde_json::json!(v as i64)); toast("Saved"); });
     let op = scale_row("Opacity", None, 30.0, 100.0, 5.0, (num("opacity", 0.85) * 100.0).round(), |v| { dock_set("opacity", serde_json::json!(v / 100.0)); toast("Saved"); });
-    let mag = switch_row("Magnify on hover", Some("Icons grow under the pointer"), flag("magnify", true), |on| { dock_set("magnify", serde_json::json!(on)); toast("Saved"); });
+    let sk = ["floating", "panel", "minimal", "tiles"]; let style = crate::previews::style_picker("Dock style", &["Floating", "Panel", "Minimal", "Tiles"], sk.iter().position(|p| Some(*p) == d["style"].as_str()).unwrap_or(0), crate::previews::dock, move |i| { dock_set("style", serde_json::json!(sk[i])); toast("Saved"); });
+    let mag = switch_row("Magnify on hover", Some("Icons grow under the pointer (not in Panel style)"), flag("magnify", true), |on| { dock_set("magnify", serde_json::json!(on)); toast("Saved"); });
     let run = switch_row("Show running apps", Some("Apps that are open but not pinned"), flag("show_running", true), |on| { dock_set("show_running", serde_json::json!(on)); toast("Saved"); });
     let res = switch_row("Reserve space", Some("Windows stop above the dock instead of going under it"), flag("reserve", false), |on| { dock_set("reserve", serde_json::json!(on)); toast("Saved"); });
     let live = Live::new("Pinned apps", Some("Right-click an icon in the dock to pin or unpin it too")); refresh(live.clone());
     let apps: Vec<gio::AppInfo> = { let mut a: Vec<gio::AppInfo> = gio::AppInfo::all().into_iter().filter(|a| a.should_show() && a.id().is_some()).collect(); a.sort_by_key(|a| a.name().to_lowercase()); a };
     let mut labels = vec!["Choose an app to add…".to_string()]; labels.extend(apps.iter().map(|a| a.name().to_string())); let l: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
     let l2 = live.clone(); let add = combo_row("Add an app", None, &l, 0, move |i| { if i == 0 { return; } let id = apps[i as usize - 1].id().unwrap().to_string(); let mut p = pins(); if !p.contains(&id) { p.push(id); } dock_set("pinned", serde_json::json!(p)); refresh(l2.clone()); });
-    page(&[group("Dock", None, &[&w(&on), &w(&pos), &w(&res)]), group("Look", None, &[&w(&size), &w(&rad), &w(&op), &w(&mag), &w(&run)]), live.grp.clone(), group("", None, &[&w(&add)])])
+    page(&[group("Style", Some("Panel spans the whole edge, Minimal shows only the icons, Tiles highlight open apps"), &[&style]), group("Dock", None, &[&w(&on), &w(&pos), &w(&res)]), group("Look", None, &[&w(&size), &w(&rad), &w(&op), &w(&mag), &w(&run)]), live.grp.clone(), group("", None, &[&w(&add)])])
 }

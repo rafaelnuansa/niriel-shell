@@ -197,8 +197,8 @@ fn tray_group() -> adw::PreferencesGroup {
 }
 fn option_groups() -> Vec<adw::PreferencesGroup> {
     let sty = json_file(&app_file())["bar_style"].as_str().unwrap_or("glass").to_string();
-    let style = combo_row("Bar style", Some("Floating also needs the margins below, they are set for you"), &BAR_STYLES.map(|s| s.1), BAR_STYLES.iter().position(|s| s.0 == sty).unwrap_or(0) as u32, |i| {
-        let old = json_file(&app_file())["bar_style"].as_str().unwrap_or("glass").to_string(); let new = BAR_STYLES[i as usize].0;
+    let style = crate::previews::style_picker("Bar style", &BAR_STYLES.map(|s| s.1), BAR_STYLES.iter().position(|s| s.0 == sty).unwrap_or(0), crate::previews::bar, |i| {
+        let old = json_file(&app_file())["bar_style"].as_str().unwrap_or("glass").to_string(); let new = BAR_STYLES[i].0;
         json_set(&app_file(), "bar_style", serde_json::json!(new));
         if new == "floating" { margin_write([6, 10, 0, 10]); } else if old == "floating" { margin_write([0, 0, 0, 0]); }
         bar_theme_write(); crate::pages1::glass_refresh(); toast("Saved"); });
@@ -228,7 +228,7 @@ fn option_groups() -> Vec<adw::PreferencesGroup> {
         let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&o).unwrap_or_default()); bar_theme_write(); toast("Saved"); });
     let font_row = ar("Bar font", Some("Family, size and weight of the text on the bar")); font_row.add_suffix(&fb);
     let font_reset = action_row("Use the default bar font", None, "Reset", || { let mut o = json_file(&app_file()); if let Some(m) = o.as_object_mut() { m.remove("bar_font"); m.remove("bar_font_size"); m.remove("bar_font_weight"); } let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&o).unwrap_or_default()); bar_theme_write(); toast("Bar font reset"); });
-    vec![group("Edit mode", None, &[&w(&edit)]), group("Bar text", None, &[&w(&font_row), &w(&font_reset)]), icon_group(), tray_group(), group("Style", Some("Light and dark follow Appearance"), &[&w(&style)]), group("Widget options", None, &[&w(&clock), &w(&cpu), &w(&mem), &w(&batt), &w(&dsz)]), group("Click actions", Some("What each widget opens when you click it"), &rows.iter().collect::<Vec<_>>())]
+    vec![group("Edit mode", None, &[&w(&edit)]), group("Bar text", None, &[&w(&font_row), &w(&font_reset)]), icon_group(), tray_group(), group("Style", Some("Light and dark follow Appearance. Floating also needs the margins, they are set for you"), &[&style]), group("Widget options", None, &[&w(&clock), &w(&cpu), &w(&mem), &w(&batt), &w(&dsz)]), group("Click actions", Some("What each widget opens when you click it"), &rows.iter().collect::<Vec<_>>())]
 }
 
 pub fn bar_page() -> gtk::Widget {
@@ -248,7 +248,7 @@ pub fn bar_page() -> gtk::Widget {
     let d = Rc::new(RefCell::new(ws_read()));
     let upd = { let d = d.clone(); move |f: Box<dyn Fn(&mut Ws)>| { if !ready() { return; } f(&mut d.borrow_mut()); let d = d.clone(); later("ws", 500, move || ws_write(&d.borrow())); } }; let upd = Rc::new(upd);
     let styles = ["dots", "pill", "numbers", "lines", "apps"]; let anims = ["none", "smooth", "bouncy"];
-    let st = { let u = upd.clone(); combo_row("Style", Some("Dots, a stretching pill, numbers, an underline, or the icons of the apps on each workspace"), &["Dots", "Pill", "Numbers", "Lines", "App icons"], styles.iter().position(|s| *s == d.borrow().style).unwrap_or(0) as u32, move |i| u(Box::new(move |d| d.style = styles[i as usize].into()))) };
+    let st = { let u = upd.clone(); crate::previews::style_picker("Workspace style", &["Dots", "Pill", "Numbers", "Lines", "App icons"], styles.iter().position(|s| *s == d.borrow().style).unwrap_or(0), crate::previews::ws, move |i| u(Box::new(move |d| d.style = styles[i].into()))) };
     let an = { let u = upd.clone(); combo_row("Animation", Some("How the active workspace moves"), &["None", "Smooth", "Bouncy"], anims.iter().position(|s| *s == d.borrow().anim).unwrap_or(1) as u32, move |i| u(Box::new(move |d| d.anim = anims[i as usize].into()))) };
     let col = { let u = upd.clone(); let c = color_button(&d.borrow().color, move |c| u(Box::new(move |d| d.color = c.clone()))); let r = ar("Active colour", None); r.add_suffix(&c); r };
     let sz = { let u = upd.clone(); adw_spin("Inactive size", "Dot size of the other workspaces, in pixels", 4.0, 20.0, d.borrow().size as f64, move |v| u(Box::new(move |d| d.size = v as i64))) };
@@ -257,12 +257,12 @@ pub fn bar_page() -> gtk::Widget {
     let ia = { let u = upd.clone(); combo_row("Active icon", Some("Dots style only"), &marks.map(|m| m.0), marks.iter().position(|m| m.1 == d.borrow().ia).unwrap_or(0) as u32, move |i| u(Box::new(move |d| d.ia = marks[i as usize].1.into()))) };
     let ib = { let u = upd.clone(); combo_row("Inactive icon", Some("Dots style only"), &marks.map(|m| m.0), marks.iter().position(|m| m.1 == d.borrow().ib).unwrap_or(1) as u32, move |i| u(Box::new(move |d| d.ib = marks[i as usize].1.into()))) };
     let gp = { let u = upd.clone(); adw_spin("Spacing", "Space between dots, in pixels", 0.0, 30.0, d.borrow().gap as f64, move |v| u(Box::new(move |d| d.gap = v as i64))) };
-    let dots = group("Workspace dots", Some("Applies instantly"), &[&w(&st), &w(&sz), &w(&sa), &w(&ia), &w(&ib), &w(&gp), &w(&an), &w(&col)]);
+    let dots_style = group("Workspace style", Some("Applies instantly"), &[&st]); let dots = group("Workspace dots", None, &[&w(&sz), &w(&sa), &w(&ia), &w(&ib), &w(&gp), &w(&an), &w(&col)]);
     // widgets
     let root = gtk::Box::builder().spacing(12).homogeneous(true).margin_top(4).build(); let ed = Rc::new(Editor { lay: RefCell::new(bar_layout()), root: root.clone() }); ed.rebuild();
     let wg = adw::PreferencesGroup::builder().title("Widgets").description("Drag a widget to move it or change its order. Use Add for more widgets, spacers and separators, and × to remove one.").build(); wg.add(&root);
     let restart = group("Bar", None, &[&w(&action_row("Restart bar", Some("Use this if the bar looks wrong"), "Restart", || { restart_bar(); toast("Bar restarted"); }))]);
-    let mut groups = option_groups(); groups.extend([look, g_pad, g_mar, dots, wg, restart]); page(&groups)
+    let mut groups = option_groups(); groups.extend([look, g_pad, g_mar, dots_style, dots, wg, restart]); page(&groups)
 }
 fn adw_spin(title: &str, sub: &str, lo: f64, hi: f64, v: f64, f: impl Fn(f64) + 'static) -> adw::SpinRow {
     let r = adw::SpinRow::with_range(lo, hi, 1.0); r.set_title(title); r.set_subtitle(sub); r.set_value(v); r.connect_value_notify(move |x| f(x.value())); r

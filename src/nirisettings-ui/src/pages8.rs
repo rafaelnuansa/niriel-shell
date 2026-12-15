@@ -17,7 +17,7 @@ pub fn ui_css() -> String {
     if ts != 11.0 { c += &format!("window {{ font-size: {ts}pt; }}\n"); }
     if u["compact"].as_bool().unwrap_or(false) { c += "list.boxed-list > row > box.header { min-height: 34px; } list.boxed-list > row { min-height: 0; }\n"; }
     if !u["color_icons"].as_bool().unwrap_or(true) { c += ".sidebar-list .tile-icon { background: #8e8e93; }\n"; }
-    let r = u["radius"].as_f64().unwrap_or(10.0); c += &format!(".boxed-list, list.boxed-list {{ border-radius: {r}px; }} .card {{ border-radius: {}px; }} .ov-card, .jump {{ border-radius: {}px; }}\n", r + 4.0, r + 8.0);
+    let r = u["radius"].as_f64().unwrap_or(10.0); c += &format!(".boxed-list, list.boxed-list {{ border-radius: {r}px; }} .card {{ border-radius: {}px; }} .ov-card {{ border-radius: {}px; }}\n", r + 4.0, r + 8.0);
     c
 }
 pub fn niriel_page() -> gtk::Widget {
@@ -29,6 +29,40 @@ pub fn niriel_page() -> gtk::Widget {
             &w(&switch_row("Compact rows", Some("Less padding, more settings on screen"), b("compact", false), |on| ui_set("compact", serde_json::json!(on)))),
             &w(&switch_row("Coloured sidebar icons", Some("Off = every icon is grey"), b("color_icons", true), |on| ui_set("color_icons", serde_json::json!(on)))),
             &w(&spin_row("Corner roundness", Some("Of lists and cards, in pixels"), 0.0, 24.0, 1.0, 0, u["radius"].as_f64().unwrap_or(10.0), |v| ui_set("radius", serde_json::json!(v))))])])
+}
+
+// ---------- profile ----------
+fn face() -> String { format!("{}/.face", home()) }
+/// name shown in the greeting: the one set in Profile, else the login name capitalised
+pub fn display_name() -> String {
+    match json_file(&app_file())["profile_name"].as_str() { Some(n) if !n.is_empty() => n.to_string(),
+        _ => { let u = std::env::var("USER").unwrap_or_default(); let mut c = u.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() } }
+}
+/// centre-crop to a square and store as ~/.face (also the lock screen picture)
+fn save_face(src: &std::path::Path) -> bool {
+    let Ok(pb) = gtk::gdk_pixbuf::Pixbuf::from_file(src) else { return false }; let pb = pb.apply_embedded_orientation().unwrap_or(pb);
+    let s = pb.width().min(pb.height()); pb.new_subpixbuf((pb.width() - s) / 2, (pb.height() - s) / 2, s, s).scale_simple(256, 256, gtk::gdk_pixbuf::InterpType::Bilinear).map(|p| p.savev(face(), "png", &[]).is_ok()).unwrap_or(false)
+}
+/// tell AccountsService (login screen, GNOME/KDE, other apps) about the photo; "" removes it
+fn sync_accounts(path: &str) { spawn(&["busctl", "--system", "call", "org.freedesktop.Accounts", &format!("/org/freedesktop/Accounts/User{}", run(&["id", "-u"])), "org.freedesktop.Accounts.User", "SetIconFile", "s", path]); }
+/// ask for a picture, store it as the profile photo, then run `done`
+fn choose_photo(done: impl Fn() + 'static) {
+    let f = gtk::FileFilter::new(); f.add_mime_type("image/*"); let d = gtk::FileDialog::builder().title("Choose a profile photo").default_filter(&f).build();
+    d.open(None::<&gtk::Window>, None::<&gtk::gio::Cancellable>, move |r| { if let Some(p) = r.ok().and_then(|f| f.path()) { if save_face(&p) { sync_accounts(&face()); done(); toast("Photo saved"); } else { toast("Could not read that image"); } } });
+}
+fn remove_photo() { let _ = std::fs::remove_file(face()); sync_accounts(""); toast("Photo removed"); }
+pub fn profile_page() -> gtk::Widget {
+    let av = adw::Avatar::new(112, Some(&display_name()), true); av.set_custom_image(thumb(&face(), 224).as_ref());
+    let pick = gtk::Button::builder().label("Choose photo…").build(); let del = gtk::Button::builder().label("Remove").build();
+    { let av = av.clone(); pick.connect_clicked(move |_| { let av = av.clone(); choose_photo(move || av.set_custom_image(thumb(&face(), 224).as_ref())); }); }
+    { let av = av.clone(); del.connect_clicked(move |_| { remove_photo(); av.set_custom_image(gtk::gdk::Texture::NONE); }); }
+    let btns = gtk::Box::builder().spacing(8).halign(gtk::Align::Center).build(); btns.append(&pick); btns.append(&del);
+    let photo = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).margin_top(8).margin_bottom(8).build(); photo.append(&av); photo.append(&btns);
+    let name = adw::EntryRow::builder().title("Display name").build(); name.set_text(&display_name());
+    { let av = av.clone(); name.connect_changed(move |e| { let t = e.text().to_string(); av.set_text(Some(&t)); later("pname", 450, move || { json_set(&app_file(), "profile_name", serde_json::json!(t.trim())); toast("Saved"); }); }); }
+    let sel = |t: &str, v: String| { let r = ar(t, None); let l = gtk::Label::builder().label(v).css_classes(["dim-label"]).selectable(true).build(); r.add_suffix(&l); w(&r) };
+    page(&[group("Photo", Some("Also used on the lock screen and shared with the system (login screen, other apps)"), &[&photo.upcast()]), group("Name", Some("Shown in the greeting on Overview"), &[&w(&name)]),
+        group("Account", None, &[&sel("Username", std::env::var("USER").unwrap_or_default()), &sel("Computer", rd("/etc/hostname").trim().to_string()), &sel("Home folder", home())])])
 }
 
 // ---------- overview ----------
@@ -73,14 +107,16 @@ pub fn overview_page() -> gtk::Widget {
     let wp = crate::pages5::wallpaper(); if !wp.is_empty() { let pic = gtk::Picture::new(); pic.set_paintable(thumb(&wp, 1100).as_ref()); pic.set_content_fit(gtk::ContentFit::Cover); hero.add_overlay(&pic); }
     let scrim = gtk::Box::new(gtk::Orientation::Vertical, 0); scrim.add_css_class("ov-scrim"); hero.add_overlay(&scrim);
     let row = gtk::Box::builder().spacing(18).margin_start(28).margin_end(28).valign(gtk::Align::Center).build();
-    let face = format!("{}/.face", home());
-    let av = if std::path::Path::new(&face).exists() { gtk::Image::from_file(&face) } else { gtk::Image::from_icon_name("avatar-default-symbolic") }; av.set_pixel_size(72); av.set_valign(gtk::Align::Center); av.add_css_class("avatar"); av.set_overflow(gtk::Overflow::Hidden);
+    let face = face();
+    let av = if std::path::Path::new(&face).exists() { gtk::Image::from_file(&face) } else { gtk::Image::from_icon_name("avatar-default-symbolic") }; av.set_pixel_size(72); av.set_valign(gtk::Align::Center); av.add_css_class("avatar"); av.set_overflow(gtk::Overflow::Hidden); av.set_tooltip_text(Some("Click to change your photo")); av.set_cursor_from_name(Some("pointer"));
+    { let click = gtk::GestureClick::new(); let av2 = av.clone(); click.connect_released(move |_, _, _, _| { let av3 = av2.clone(); choose_photo(move || av3.set_from_file(Some(&self::face()))); }); av.add_controller(click); }
     let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).valign(gtk::Align::Center).build();
-    let hour = gtk::glib::DateTime::now_local().map(|d| d.hour()).unwrap_or(12); let user = std::env::var("USER").unwrap_or_default(); let name = { let mut c = user.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() };
+    let hour = gtk::glib::DateTime::now_local().map(|d| d.hour()).unwrap_or(12); let name = display_name();
     let greet = gtk::Label::builder().label(format!("{}, {name}", match hour { 5..=11 => "Good morning", 12..=16 => "Good afternoon", 17..=21 => "Good evening", _ => "Good night" })).xalign(0.0).build(); greet.add_css_class("ov-greet");
     let when = gtk::Label::builder().xalign(0.0).build(); when.add_css_class("ov-sub");
     let ver = run(&["niri", "--version"]); let sub = gtk::Label::builder().xalign(0.0).label(format!("Niriel on {}", ver.lines().next().unwrap_or("niri"))).build(); sub.add_css_class("ov-sub");
     col.append(&greet); col.append(&when); col.append(&sub); row.append(&av); row.append(&col); hero.add_overlay(&row);
+    let wpb = gtk::Button::builder().label("Change wallpaper").halign(gtk::Align::End).valign(gtk::Align::End).margin_end(16).margin_bottom(16).build(); wpb.add_css_class("osd"); wpb.connect_clicked(|_| goto("wallpaper")); hero.add_overlay(&wpb);
     page_box.append(&hero);
     // gauges
     let (cpu, mem, disk, vol) = (gauge("CPU"), gauge("Memory"), gauge("Disk"), gauge("Volume")); let bat = battery().map(|_| gauge("Battery"));
@@ -100,15 +136,6 @@ pub fn overview_page() -> gtk::Widget {
         &w(&action_row("Restart the top bar", None, "Restart", crate::pages3::restart_bar)),
         &w(&action_row("Reload the niri config", Some("Checks it first, nothing happens if it is invalid"), "Reload", || { if run_ok(&["niri", "validate", "-c", &cfg()]) { toast("Config is valid, niri reloads it by itself"); } else { toast("The niri config has an error"); } }))]));
     page_box.append(&cols);
-    // jump to
-    let flow = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).min_children_per_line(3).max_children_per_line(8).column_spacing(10).row_spacing(10).homogeneous(true).build();
-    for (key, label) in [("appearance", "Appearance"), ("wallpaper", "Wallpaper"), ("bar", "Top bar"), ("dock", "Dock"), ("launcher", "Launcher"), ("notify", "Notifications"), ("shortcuts", "Shortcuts"), ("display", "Displays"), ("sound", "Sound"), ("network", "Network"), ("lock", "Lock"), ("niriel", "Niriel")] {
-        let tile = gtk::Box::builder().halign(gtk::Align::Center).valign(gtk::Align::Center).width_request(40).height_request(40).build(); tile.add_css_class("tile-icon"); tile.add_css_class(&format!("sec-{}", crate::section(key).1.trim_start_matches('#')));
-        let g = gtk::Label::new(Some(crate::symbol(key))); g.add_css_class("tile-glyph"); g.set_hexpand(true); g.set_halign(gtk::Align::Center); tile.append(&g);
-        let v = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build(); v.append(&tile); v.append(&gtk::Label::new(Some(label)));
-        let b = gtk::Button::builder().child(&v).build(); b.add_css_class("jump"); b.add_css_class("flat"); b.connect_clicked(move |_| goto(key)); flow.append(&b);
-    }
-    let jg = adw::PreferencesGroup::builder().title("Jump to").build(); jg.add(&flow); page_box.append(&jg);
     // live numbers
     let prev = Rc::new(Cell::new(cpu_times())); let n = Rc::new(Cell::new(0u32));
     let tick = { let (greet_when, hero2) = (when.clone(), page_box.clone()); move || {

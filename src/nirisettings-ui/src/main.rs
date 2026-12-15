@@ -1,6 +1,6 @@
 //! Niriel: a GTK4/libadwaita app that edits ~/.config/niri/config.kdl (niri live-reloads it).
 //! Every change is validated with `niri validate` and rolled back if invalid. usage: nirisettings [page]
-mod util; mod pages1; mod pages2; mod pages3; mod pages4; mod pages5; mod pages6; mod pages7; mod pages8; mod defaults;
+mod util; mod pages1; mod pages2; mod pages3; mod pages4; mod pages5; mod pages6; mod pages7; mod pages8; mod defaults; mod previews;
 use gtk4 as gtk; use gtk::prelude::*; use libadwaita as adw; use adw::prelude::*;
 use util::*;
 
@@ -59,8 +59,6 @@ button { box-shadow: none; }
 .ov-greet { font-size: 30px; font-weight: 800; }
 .ov-sub { font-size: 14px; opacity: 0.85; }
 .avatar { border-radius: 999px; border: 3px solid alpha(white, 0.85); }
-.jump { padding: 12px 6px; background: @card_bg_color; border: 1px solid alpha(@window_fg_color, 0.09); }
-.jump:hover { background: @ns_hover; }
 .sec-30d158 { background: #30d158; }
 ";
 thread_local! { static PROV: std::cell::RefCell<Option<gtk::CssProvider>> = std::cell::RefCell::new(None); }
@@ -77,14 +75,14 @@ pub fn apply_scheme(light: bool) {
 type Build = fn() -> gtk::Widget;
 /// Material Symbols name for a page, so every sidebar icon has the same weight and size
 fn symbol(key: &str) -> &'static str {
-    match key { "overview" => "dashboard", "niriel" => "display_settings", "network" => "wifi", "bluetooth" => "bluetooth", "display" => "desktop_windows", "sound" => "volume_up", "power" => "battery_full", "input" => "mouse", "appearance" => "palette", "wallpaper" => "wallpaper",
+    match key { "overview" => "home", "profile" => "account_circle", "niriel" => "display_settings", "network" => "wifi", "bluetooth" => "bluetooth", "display" => "desktop_windows", "sound" => "volume_up", "power" => "battery_full", "input" => "mouse", "appearance" => "palette", "wallpaper" => "wallpaper",
         "glass" => "blur_on", "fonts" => "text_fields", "icons" => "category", "layout" => "grid_view", "bar" => "dock_to_bottom", "dock" => "apps", "launcher" => "search", "notify" => "notifications",
         "behavior" => "tune", "shortcuts" => "keyboard", "startup" => "play_circle", "datetime" => "schedule", "lock" => "lock", "system" => "settings", _ => "info" }
 }
 /// sidebar section and its macOS-style tile colour for a page key
 fn section(key: &str) -> (&'static str, &'static str) {
     match key {
-        "overview" => ("Niriel", "#30d158"),
+        "overview" | "profile" => ("Niriel", "#30d158"),
         "network" | "bluetooth" | "display" | "sound" | "power" | "input" => ("Connectivity & devices", "#0a84ff"),
         "appearance" | "wallpaper" | "glass" | "fonts" | "icons" | "layout" => ("Look & feel", "#bf5af2"),
         "bar" | "dock" | "launcher" | "notify" | "behavior" | "shortcuts" | "startup" => ("Desktop", "#ff9f0a"),
@@ -93,6 +91,7 @@ fn section(key: &str) -> (&'static str, &'static str) {
 }
 const PAGES: &[(&str, &str, &str, Build)] = &[
     ("overview", "Overview", "view-grid-symbolic", pages8::overview_page),
+    ("profile", "Profile", "avatar-default-symbolic", pages8::profile_page),
     ("network", "Network", "network-wireless-symbolic", pages4::network_page),
     ("bluetooth", "Bluetooth", "bluetooth-symbolic", pages4::bluetooth_page),
     ("display", "Displays", "video-display-symbolic", pages2::display_page),

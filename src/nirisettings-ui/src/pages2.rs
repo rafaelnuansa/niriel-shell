@@ -10,14 +10,19 @@ use std::rc::Rc;
 
 // ---------- Wallpaper ----------
 const IMG: [&str; 6] = [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"]; const FILL: [&str; 5] = ["fill", "fit", "stretch", "center", "tile"];
-struct Wall { dir: RefCell<String>, cur: RefCell<String>, token: Cell<u32>, buttons: RefCell<HashMap<String, (gtk::Button, gtk::Picture)>>, flow: gtk::FlowBox, folder: gtk::Label, fit: gtk::DropDown, root: gtk::Box }
+struct Wall { dir: RefCell<String>, cur: RefCell<String>, token: Cell<u32>, buttons: RefCell<HashMap<String, (gtk::Button, gtk::Picture)>>, files: RefCell<Vec<String>>, shown: Cell<usize>, flow: gtk::FlowBox, folder: gtk::Label, fit: gtk::DropDown, root: gtk::Box }
 impl Wall {
     fn load_dir(self: &Rc<Self>) {
         self.token.set(self.token.get() + 1); self.buttons.borrow_mut().clear(); while let Some(c) = self.flow.first_child() { self.flow.remove(&c); }
         let dir = self.dir.borrow().clone(); let mut files: Vec<String> = std::fs::read_dir(&dir).map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|f| IMG.iter().any(|x| f.to_lowercase().ends_with(x))).collect()).unwrap_or_default(); files.sort();
+        *self.files.borrow_mut() = files.into_iter().map(|f| format!("{dir}/{f}")).collect(); self.shown.set(0); self.more();
+    }
+    /// add the next batch of thumbnails; called again when the list is scrolled to its end ("infinite" load more)
+    fn more(self: &Rc<Self>) {
+        let (a, files) = (self.shown.get(), self.files.borrow().clone()); let batch: Vec<String> = files.iter().skip(a).take(30).cloned().collect(); if batch.is_empty() { return; } self.shown.set(a + batch.len());
         let mut queue = VecDeque::new();
-        for f in files {
-            let path = format!("{dir}/{f}"); let pic = gtk::Picture::new(); pic.set_content_fit(gtk::ContentFit::Cover); pic.set_can_shrink(true); pic.set_size_request(200, 112); pic.set_overflow(gtk::Overflow::Hidden);
+        for path in batch {
+            let f = path.rsplit('/').next().unwrap_or("").to_string(); let pic = gtk::Picture::new(); pic.set_content_fit(gtk::ContentFit::Cover); pic.set_can_shrink(true); pic.set_size_request(200, 112); pic.set_overflow(gtk::Overflow::Hidden);
             let b = gtk::Button::builder().child(&pic).tooltip_text(&f).build(); b.add_css_class("thumb"); if path == *self.cur.borrow() { b.add_css_class("current"); }
             let (me, p2) = (self.clone(), path.clone()); b.connect_clicked(move |_| me.apply(&p2)); self.flow.append(&b); self.buttons.borrow_mut().insert(path.clone(), (b, pic.clone())); queue.push_back((path, pic));
         }
@@ -49,8 +54,9 @@ pub fn wallpaper_page() -> gtk::Widget {
     let b3 = gtk::Button::with_label("Quick picker"); b3.set_tooltip_text(Some("Bottom sheet to switch wallpaper from anywhere: Super+Shift+W")); b3.connect_clicked(|_| spawn(&["wbpanel", "wallpaper"]));
     for x in [b1.upcast_ref::<gtk::Widget>(), b2.upcast_ref(), b3.upcast_ref(), folder.upcast_ref(), fit.upcast_ref()] { bar.append(x); }
     let flow = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).homogeneous(true).min_children_per_line(2).max_children_per_line(6).row_spacing(10).column_spacing(10).margin_top(12).margin_bottom(12).margin_start(16).margin_end(16).valign(gtk::Align::Start).build();
-    root.append(&gtk::ScrolledWindow::builder().vexpand(true).child(&flow).build());
-    let me = Rc::new(Wall { dir: RefCell::new(dir), cur: RefCell::new(cur), token: Cell::new(0), buttons: RefCell::new(HashMap::new()), flow, folder, fit: fit.clone(), root: root.clone() });
+    let sw = gtk::ScrolledWindow::builder().vexpand(true).child(&flow).build(); root.append(&sw);
+    let me = Rc::new(Wall { dir: RefCell::new(dir), cur: RefCell::new(cur), token: Cell::new(0), buttons: RefCell::new(HashMap::new()), files: RefCell::new(vec![]), shown: Cell::new(0), flow, folder, fit: fit.clone(), root: root.clone() });
+    { let m = me.clone(); sw.connect_edge_reached(move |_, p| if p == gtk::PositionType::Bottom { m.more(); }); }
     { let m = me.clone(); fit.connect_selected_notify(move |_| if ready() { let c = m.cur.borrow().clone(); m.apply(&c) }); }
     { let m = me.clone(); b1.connect_clicked(move |_| { let f = gtk::FileFilter::new(); f.set_name(Some("Pictures")); for x in IMG { f.add_suffix(&x[1..]); } let l = gtk::gio::ListStore::new::<gtk::FileFilter>(); l.append(&f);
         let d = gtk::FileDialog::builder().title("Choose a wallpaper").filters(&l).build(); let m2 = m.clone(); let win = m.root.root().and_downcast::<gtk::Window>(); d.open(win.as_ref(), gtk::gio::Cancellable::NONE, move |r| { if let Ok(f) = r { if let Some(p) = f.path() { m2.apply(&p.to_string_lossy()); } } }); }); }

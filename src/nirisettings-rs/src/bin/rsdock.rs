@@ -18,12 +18,12 @@ fn mix(hex: &str, with: &str, t: f64) -> String {
     let (a, b) = (p(hex), p(with)); format!("#{:02x}{:02x}{:02x}", (a[0] + (b[0] - a[0]) * t) as u8, (a[1] + (b[1] - a[1]) * t) as u8, (a[2] + (b[2] - a[2]) * t) as u8)
 }
 
-struct Cfg { enabled: bool, pos: String, size: i32, magnify: bool, reserve: bool, running: bool, radius: i32, opacity: f64, pinned: Vec<String>, light: bool, accent: String }
+struct Cfg { enabled: bool, pos: String, size: i32, magnify: bool, reserve: bool, running: bool, radius: i32, opacity: f64, style: String, pinned: Vec<String>, light: bool, accent: String }
 fn load() -> Cfg {
     let st = settings(); let d = &st["dock"];
     let pinned = d["pinned"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_else(default_pins);
     Cfg { enabled: d["enabled"].as_bool().unwrap_or(true), pos: d["position"].as_str().unwrap_or("bottom").to_string(), size: d["size"].as_i64().unwrap_or(44) as i32, magnify: d["magnify"].as_bool().unwrap_or(true),
-        reserve: d["reserve"].as_bool().unwrap_or(false), running: d["show_running"].as_bool().unwrap_or(true), radius: d["radius"].as_i64().unwrap_or(22) as i32, opacity: d["opacity"].as_f64().unwrap_or(0.85), pinned,
+        reserve: d["reserve"].as_bool().unwrap_or(false), running: d["show_running"].as_bool().unwrap_or(true), radius: d["radius"].as_i64().unwrap_or(22) as i32, opacity: d["opacity"].as_f64().unwrap_or(0.85), style: d["style"].as_str().unwrap_or("floating").to_string(), pinned,
         light: st["scheme"].as_str() == Some("light"), accent: st["accent"].as_str().unwrap_or("#6750a4").to_string() }
 }
 fn default_pins() -> Vec<String> {
@@ -61,11 +61,19 @@ fn set_pinned(pins: Vec<String>) {
     let mut st = settings(); if !st.is_object() { st = json!({}); } st["dock"]["pinned"] = json!(pins); let _ = std::fs::write(settings_path(), st.to_string());
 }
 
+fn rgba_of(hex: &str, a: f64) -> String { let h = hex.trim_start_matches('#'); let v = |i: usize| u8::from_str_radix(h.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0); format!("rgba({},{},{},{a})", v(0), v(2), v(4)) }
 fn css(c: &Cfg) -> String {
     let (bg, fg, line, hover) = if c.light { ("254,247,255", "#1d1b20", "rgba(0,0,0,.10)", "rgba(0,0,0,.08)") } else { ("20,18,24", "#e6e0e9", "rgba(255,255,255,.10)", "rgba(255,255,255,.12)") };
     let accl = if c.light { c.accent.clone() } else { mix(&c.accent, "#ffffff", 0.6) };
-    format!("* {{ color: {fg}; text-shadow: none; box-shadow: none; }} window {{ background: transparent; }} #dock {{ background: rgba({bg},{:.2}); border-radius: {}px; border: 1px solid {line}; padding: 8px 10px; }} \
-        .item {{ border-radius: {}px; padding: 4px; }} .item:hover {{ background: {hover}; }} .dot {{ color: {accl}; font-size: 7px; }} .dot.off {{ color: transparent; }} .dot.focus {{ font-size: 9px; }}", c.opacity, c.radius, (c.radius - 8).max(6))
+    let panel = match c.pos.as_str() { "left" => "border-width: 0 1px 0 0;", "right" => "border-width: 0 0 0 1px;", _ => "border-width: 1px 0 0 0;" };
+    let look = match c.style.as_str() {
+        "panel" => format!("#dock {{ background: rgba({bg},{:.2}); border-radius: 0; border: 1px solid {line}; {panel} padding: 6px 10px; }}", c.opacity),
+        "minimal" => "#dock { background: transparent; border: none; padding: 4px 6px; }".to_string(),
+        "tiles" => format!("#dock {{ background: rgba({bg},{:.2}); border-radius: {}px; border: 1px solid {line}; padding: 8px 10px; }} .item.run {{ background: {hover}; }} .item.focus {{ background: {}; }} .dot {{ color: transparent; }}", c.opacity, c.radius, rgba_of(&accl, 0.35)),
+        _ => format!("#dock {{ background: rgba({bg},{:.2}); border-radius: {}px; border: 1px solid {line}; padding: 8px 10px; }}", c.opacity, c.radius),
+    };
+    format!("* {{ color: {fg}; text-shadow: none; box-shadow: none; }} window {{ background: transparent; }} {look} \
+        .item {{ border-radius: {}px; padding: 4px; }} .item:hover {{ background: {hover}; }} .dot {{ color: {accl}; font-size: 7px; }} .dot.off {{ color: transparent; }} .dot.focus {{ font-size: 9px; }}", (c.radius - 8).max(6))
 }
 fn menu_for(it: &Rc<Item>, c: &Rc<Cfg>) -> gtk::Menu {
     let m = gtk::Menu::new();
@@ -79,18 +87,19 @@ fn menu_for(it: &Rc<Item>, c: &Rc<Cfg>) -> gtk::Menu {
 }
 fn build(win: &gtk::Window, c: &Rc<Cfg>, wins: &[(u64, String, bool, String)]) {
     if let Some(ch) = win.child() { win.remove(&ch); }
-    let vertical = c.pos != "bottom"; let dock = gtk::Box::new(if vertical { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal }, 6); dock.set_widget_name("dock");
-    let outer = gtk::Box::new(gtk::Orientation::Horizontal, 0); let pad = (c.size as f64 * 0.35) as i32; // headroom so magnified icons do not clip
+    let vertical = c.pos != "bottom"; let dock = gtk::Box::new(if vertical { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal }, 6); let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0); bar.set_widget_name("dock"); let panel = c.style == "panel"; // panel: edge to edge, items centred, no magnify (it would resize the window)
+    if panel { if vertical { dock.set_valign(gtk::Align::Center); } else { dock.set_halign(gtk::Align::Center); } } bar.pack_start(&dock, true, true, 0);
+    let outer = gtk::Box::new(gtk::Orientation::Horizontal, 0); let pad = if panel { 0 } else { (c.size as f64 * 0.35) as i32 }; // headroom so magnified icons do not clip
     for it in items(c, wins) {
         let it = Rc::new(it); let eb = gtk::EventBox::new(); eb.style_context().add_class("item"); eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::ENTER_NOTIFY_MASK | gdk::EventMask::LEAVE_NOTIFY_MASK);
         let col = gtk::Box::new(if vertical { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical }, 2);
         let img = gtk::Image::new();
         match it.app.as_ref().and_then(|a| a.icon()) { Some(ic) => img.set_from_gicon(&ic, gtk::IconSize::Dialog), None => img.set_from_icon_name(Some("application-x-executable"), gtk::IconSize::Dialog) }
         img.set_pixel_size(c.size); col.pack_start(&img, false, false, 0);
-        let dot = gtk::Label::new(Some("●")); let dc = dot.style_context(); dc.add_class("dot"); if it.wins.is_empty() { dc.add_class("off"); } if it.wins.iter().any(|w| w.1) { dc.add_class("focus"); }
+        let dot = gtk::Label::new(Some("●")); let dc = dot.style_context(); dc.add_class("dot"); let ec = eb.style_context(); if it.wins.is_empty() { dc.add_class("off"); } else { ec.add_class("run"); } if it.wins.iter().any(|w| w.1) { dc.add_class("focus"); ec.add_class("focus"); }
         col.pack_start(&dot, false, false, 0); eb.add(&col);
         if let Some(a) = &it.app { eb.set_tooltip_text(Some(a.name().as_str())); } else { eb.set_tooltip_text(Some(&it.key)); }
-        if c.magnify { let (i1, i2, s) = (img.clone(), img.clone(), c.size); eb.connect_enter_notify_event(move |_, _| { i1.set_pixel_size((s as f64 * 1.3) as i32); glib::Propagation::Proceed }); eb.connect_leave_notify_event(move |_, _| { i2.set_pixel_size(s); glib::Propagation::Proceed }); }
+        if c.magnify && !panel { let (i1, i2, s) = (img.clone(), img.clone(), c.size); eb.connect_enter_notify_event(move |_, _| { i1.set_pixel_size((s as f64 * 1.3) as i32); glib::Propagation::Proceed }); eb.connect_leave_notify_event(move |_, _| { i2.set_pixel_size(s); glib::Propagation::Proceed }); }
         let (it2, c2) = (it.clone(), c.clone());
         eb.connect_button_press_event(move |w, e| {
             if e.button() == 1 {
@@ -101,7 +110,7 @@ fn build(win: &gtk::Window, c: &Rc<Cfg>, wins: &[(u64, String, bool, String)]) {
         dock.pack_start(&eb, false, false, 0);
     }
     if vertical { outer.set_border_width(0); outer.set_margin_start(pad); outer.set_margin_end(pad); } else { outer.set_margin_top(pad); }
-    outer.pack_start(&dock, true, true, 0); win.add(&outer); win.show_all();
+    outer.pack_start(&bar, true, true, 0); win.add(&outer); win.show_all();
 }
 
 fn main() {
@@ -128,7 +137,9 @@ fn main() {
         let c = Rc::new(load()); if !c.enabled { gtk::main_quit(); return glib::ControlFlow::Break; }
         if cfg_changed { let _ = prov.load_from_data(css(&c).as_bytes());
             for e in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] { win.set_anchor(e, false); }
-            let edge = match c.pos.as_str() { "left" => Edge::Left, "right" => Edge::Right, _ => Edge::Bottom }; win.set_anchor(edge, true); win.set_layer_shell_margin(edge, 8);
+            let edge = match c.pos.as_str() { "left" => Edge::Left, "right" => Edge::Right, _ => Edge::Bottom }; win.set_anchor(edge, true);
+            for e in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] { win.set_layer_shell_margin(e, 0); }
+            if c.style == "panel" { for e in if c.pos == "bottom" { [Edge::Left, Edge::Right] } else { [Edge::Top, Edge::Bottom] } { win.set_anchor(e, true); } } else { win.set_layer_shell_margin(edge, 8); }
             if c.reserve { win.auto_exclusive_zone_enable(); } else { win.set_exclusive_zone(0); } }
         build(&win, &c, &w); glib::ControlFlow::Continue } };
     tick(); glib::timeout_add_local(std::time::Duration::from_millis(300), tick); gtk::main();
