@@ -73,10 +73,11 @@ fn mem_pct() -> f64 {
     let get = |k: &str| s.lines().find(|l| l.starts_with(k)).and_then(|l| l.split_whitespace().nth(1)).and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0);
     let (t, a) = (get("MemTotal:"), get("MemAvailable:")); 100.0 * (t - a) / t.max(1.0)
 }
-fn icon_image(icon: &str, size: i32) -> gtk::Image {
+fn icon_image(icon: &str, size: i32, app: &str) -> gtk::Image {
     let img = gtk::Image::new();
     if icon.starts_with('/') { if let Ok(pb) = gdk_pixbuf::Pixbuf::from_file_at_scale(icon, size, size, true) { img.set_from_pixbuf(Some(&pb)); return img; } }
-    let name = if icon.is_empty() { "preferences-system-notifications-symbolic" } else { icon };
+    let theme = gtk::IconTheme::default(); let low = app.to_lowercase().replace(' ', "-");
+    let name = if !icon.is_empty() { icon } else if theme.as_ref().map(|t| t.has_icon(&low)).unwrap_or(false) { &low } else { "preferences-system-notifications-symbolic" };
     img.set_from_icon_name(Some(name), gtk::IconSize::Dnd); img.set_pixel_size(size); img
 }
 fn font_family() -> String {
@@ -103,13 +104,17 @@ struct Ui {
 
 fn card(ui: &Rc<Ui>, n: &N, in_panel: bool) -> gtk::Widget {
     let eb = gtk::EventBox::new(); let row = gtk::Box::new(gtk::Orientation::Horizontal, 12); row.style_context().add_class("ncard"); if n.urgency == 2 { row.style_context().add_class("crit"); }
-    row.pack_start(&icon_image(&n.icon, 32), false, false, 0);
+    let style = wbpanel()["notif_style"].as_str().unwrap_or("classic").to_string(); row.style_context().add_class(&format!("ns-{style}"));
+    // a screenshot or a recording shows its picture; other apps show their own icon (the app name is tried when none is sent)
+    let shot = (n.app == "Screenshot" || n.app == "Recorder") && n.icon.starts_with('/');
+    let ic = icon_image(&n.icon, if shot { 72 } else if style == "material" { 40 } else if style == "compact" { 24 } else { 32 }, &n.app); ic.style_context().add_class(if shot { "nshot" } else { "nicon" });
+    row.pack_start(&ic, false, false, 0);
     let col = gtk::Box::new(gtk::Orientation::Vertical, 2);
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let t = gtk::Label::new(Some(&plain(&n.summary))); t.set_xalign(0.0); t.set_ellipsize(gtk::pango::EllipsizeMode::End); t.style_context().add_class("nsum"); top.pack_start(&t, true, true, 0);
     let meta = gtk::Label::new(Some(&format!("{}{}", n.app, if n.time.is_empty() { String::new() } else { format!(" · {}", n.time) }))); meta.style_context().add_class("nmeta"); top.pack_end(&meta, false, false, 0);
     col.pack_start(&top, false, false, 0);
-    if !n.body.is_empty() { let b = gtk::Label::new(Some(&plain(&n.body))); b.set_xalign(0.0); b.set_line_wrap(true); b.set_lines(4); b.set_ellipsize(gtk::pango::EllipsizeMode::End); b.set_max_width_chars(40); b.style_context().add_class("nbody"); col.pack_start(&b, false, false, 0); }
+    if !n.body.is_empty() && style != "compact" { let b = gtk::Label::new(Some(&plain(&n.body))); b.set_xalign(0.0); b.set_line_wrap(true); b.set_lines(4); b.set_ellipsize(gtk::pango::EllipsizeMode::End); b.set_max_width_chars(40); b.style_context().add_class("nbody"); col.pack_start(&b, false, false, 0); }
     row.pack_start(&col, true, true, 0);
     if in_panel {
         let x = gtk::Button::new(); { let l = gtk::Label::new(None); l.set_markup(&icons::markup("\u{F0156}")); x.add(&l); } x.style_context().add_class("flat"); x.set_valign(gtk::Align::Start); let (ui2, id) = (ui.clone(), n.id);
@@ -190,7 +195,7 @@ fn tile_click(ui: &Rc<Ui>, id: &str, on: bool) { match id {
     "dark" => { let p = format!("{}/.config/nirisettings/settings.json", home()); let mut j = settings(); j["scheme"] = serde_json::json!(if on { "light" } else { "dark" }); let _ = std::fs::write(p, j.to_string()); spawn("nirisettings --apply-theme"); }
     "caffeine" => spawn(if on { "pkill -f niriel-caffeine" } else { "systemd-inhibit --what=idle --who=niriel-caffeine --why=Caffeine sleep infinity" }),
     "profile" => spawn(&format!("powerprofilesctl set {}", if on { "balanced" } else { "performance" })),
-    "screenshot" => { toggle(ui); spawn("sleep 0.4; niri msg action screenshot"); } "colorpicker" => { toggle(ui); spawn("sleep 0.3; hyprpicker -a"); } "lock" => { toggle(ui); spawn("hyprlock"); }
+    "screenshot" => { toggle(ui); spawn("niriel-capture"); } "colorpicker" => { toggle(ui); spawn("sleep 0.3; hyprpicker -a"); } "lock" => { toggle(ui); spawn("hyprlock"); }
     "settings" => { toggle(ui); spawn("nirisettings"); } "power" => { toggle(ui); spawn("powermenu"); } _ => {} } }
 const SIZES: &[(&str, &str)] = &[("xs", "XS"), ("s", "S"), ("m", "M"), ("l", "L"), ("xl", "XL")];
 const SLIDERS: &[(&str, &str)] = &[("volume", "Volume slider"), ("brightness", "Brightness slider"), ("mic", "Microphone slider"), ("media", "Now playing")];
@@ -298,11 +303,18 @@ fn css() -> String {
     // same family as the top bar: translucent surface + hairline border
     let (bg, fg, dim, sub, tint, hover, accl) = if light { (format!("rgba({},{a:.2})", surf(true)), "#1d1b20", "#625b71", "#49454f", "rgba(0,0,0,.05)", "rgba(0,0,0,.07)", acc.clone()) }
         else { (format!("rgba({},{a:.2})", surf(false)), "#e6e0e9", "#938f99", "#cac4d0", "rgba(255,255,255,.07)", "rgba(255,255,255,.09)", mix(&acc, "#ffffff", 0.6)) };
+    // each surface has its own opacity (Glass & blur), falling back to the notification one
+    let (osd_a, cc_a) = (st["osd_opacity"].as_f64().unwrap_or(a), st["cc_opacity"].as_f64().unwrap_or(a)); let rgba = |al: f64| format!("rgba({},{al:.2})", surf(light));
+    let (bg_osd, bg_cc) = (rgba(osd_a), rgba(cc_a));
     let line = if light { "rgba(0,0,0,.10)" } else { "rgba(255,255,255,.08)" }; let trough = if light { "rgba(0,0,0,.14)" } else { "rgba(255,255,255,.14)" };
     format!("* {{ font-family: \"{}\", \"JetBrainsMono Nerd Font\"; font-size: 13px; color: {fg}; text-shadow: none; box-shadow: none; -gtk-icon-shadow: none; }} window {{ background: transparent; }} \
-      #panel {{ background: {bg}; border-radius: 24px; border: 1px solid {line}; padding: 16px; }} \
+      #panel {{ background: {bg_cc}; border-radius: 24px; border: 1px solid {line}; padding: 16px; }} \
       #toast .ncard {{ background: {bg}; border-radius: 18px; border: 1px solid {line}; padding: 12px 14px; }} \
       #panel .ncard {{ background: {tint}; border-radius: 16px; padding: 10px 12px; }} .ncard.crit {{ border: 1px solid #d93025; }} \
+      #toast .ncard.ns-macos {{ border-radius: 20px; padding: 14px 16px; }} .ns-macos .nsum {{ font-size: 13px; }} .ns-macos .nmeta {{ font-size: 10px; }} .ns-macos .nicon {{ border-radius: 9px; }} \
+      #toast .ncard.ns-material {{ border-radius: 28px; padding: 14px 18px; background: {tint}; border: none; }} .ns-material .nicon {{ background: {accl}; border-radius: 999px; padding: 8px; }} .ns-material .nsum {{ font-size: 15px; }} \
+      #toast .ncard.ns-compact {{ border-radius: 999px; padding: 6px 16px; }} .ns-compact .nsum {{ font-size: 13px; }} \
+      #toast .ncard.ns-bar {{ border-radius: 8px; border: none; border-left: 5px solid {accl}; padding: 12px 14px; }} .nshot {{ border-radius: 10px; }} \
       .nsum {{ font-weight: bold; }} .nmeta {{ color: {dim}; font-size: 11px; }} .nbody {{ color: {sub}; }} \
       .clock {{ font-size: 34px; font-weight: bold; }} .date {{ color: {sub}; }} .section {{ font-weight: bold; font-size: 14px; }} .stats {{ color: {sub}; font-size: 12px; }} \
       button {{ background: transparent; border: none; border-radius: 14px; padding: 4px 8px; min-height: 0; min-width: 0; }} button:hover {{ background: {hover}; }} \
@@ -310,7 +322,7 @@ fn css() -> String {
       scale trough {{ background: {trough}; border-radius: 8px; min-height: 10px; border: none; }} scale highlight {{ background: {accl}; border-radius: 8px; border: none; }} \
       scale slider {{ background: {}; border-radius: 12px; min-width: 20px; min-height: 20px; margin: -6px; border: none; }} \
       .slider-row {{ background: {tint}; border-radius: 18px; padding: 10px 14px; }} .empty {{ color: {dim}; padding: 24px; }} \
-      #osd {{ background: {bg}; border-radius: 22px; border: 1px solid {line}; padding: 14px 22px; }} #osd .oglyph {{ font-size: 24px; }} #osd .opct {{ font-weight: bold; font-size: 14px; }} \
+      #osd {{ background: {bg_osd}; border-radius: 22px; border: 1px solid {line}; padding: 14px 22px; }} #osd .oglyph {{ font-size: 24px; }} #osd .opct {{ font-weight: bold; font-size: 14px; }} \
       progressbar {{ min-height: 8px; padding: 0; margin: 0; }} progressbar trough {{ background: {trough}; border-radius: 8px; min-height: 8px; min-width: 190px; border: none; padding: 0; }} progressbar progress {{ background: {accl}; border-radius: 8px; min-height: 8px; border: none; }} \
       #osd.osd-tahoe {{ border-radius: 26px; padding: 26px 34px 24px 34px; }} .oglyph-big {{ font-size: 64px; }} #osd .blk-on {{ background: {fg}; border-radius: 2px; }} #osd .blk-off {{ background: {trough}; border-radius: 2px; }} \
       #osd.osd-material {{ border-radius: 34px; padding: 18px 10px 12px 10px; }} #osd.osd-material progressbar trough {{ min-width: 44px; min-height: 190px; border-radius: 22px; }} #osd.osd-material progressbar progress {{ min-width: 44px; border-radius: 22px; background: {accl}; }} \
@@ -394,7 +406,7 @@ fn run_daemon() {
     { let u = ui.clone(); pow_b.connect_clicked(move |_| { toggle(&u); spawn("powermenu"); }); }
     { let u = ui.clone(); clear.connect_clicked(move |_| { let ids: Vec<u32> = u.hist.borrow().iter().map(|n| n.id).collect(); u.hist.borrow_mut().clear(); for id in ids { emit(&u.conn, "NotificationClosed", &(id, 2)); } render_list(&u); }); }
 
-    let _ = icon_image("", 32); // load the icon theme now: doing it on the first open made the panel appear ~1s late
+    let _ = icon_image("", 32, ""); // load the icon theme now: doing it on the first open made the panel appear ~1s late
     glib::timeout_add_local(Duration::from_millis(200), move || {
         while let Ok(ev) = rx.try_recv() { match ev {
             Ev::Notify(n) => on_notify(&ui, n),

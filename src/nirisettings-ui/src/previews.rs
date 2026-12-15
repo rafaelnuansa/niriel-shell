@@ -274,3 +274,16 @@ pub fn osd_look(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
         _ => { rr(cr, cx - 28.0, h - 28.0, 56.0, 18.0, 9.0); fill(cr, fg, 0.18); cr.arc(cx - 16.0, h - 19.0, 3.0, 0.0, TAU); fill(cr, fg, 0.8); rr(cr, cx - 7.0, h - 21.0, 20.0, 4.0, 2.0); fill(cr, fg, 0.6); }
     }
 }
+
+/// Notification look: classic, macOS, Material, compact, side bar
+pub fn notify_look(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
+    rr(cr, 0.0, 0.0, w, h, 8.0); fill(cr, fg, 0.07); let cx = w / 2.0;
+    let line = |cr: &Context, x: f64, y: f64, l: f64, a: f64| { rr(cr, x, y, l, 4.0, 2.0); fill(cr, fg, a); };
+    match i {
+        0 => { rr(cr, cx - 54.0, 12.0, 108.0, 40.0, 10.0); fill(cr, fg, 0.18); rr(cr, cx - 46.0, 20.0, 20.0, 20.0, 5.0); fill(cr, ac, 0.9); line(cr, cx - 20.0, 22.0, 50.0, 0.8); line(cr, cx - 20.0, 32.0, 66.0, 0.4); }
+        1 => { rr(cr, cx - 54.0, 8.0, 108.0, 48.0, 14.0); fill(cr, fg, 0.18); rr(cr, cx - 46.0, 14.0, 9.0, 9.0, 2.5); fill(cr, ac, 0.9); line(cr, cx - 32.0, 17.0, 30.0, 0.35); line(cr, cx - 46.0, 28.0, 60.0, 0.85); line(cr, cx - 46.0, 38.0, 84.0, 0.4); }
+        2 => { rr(cr, cx - 54.0, 10.0, 108.0, 44.0, 20.0); fill(cr, fg, 0.18); cr.arc(cx - 36.0, 32.0, 12.0, 0.0, TAU); fill(cr, ac, 0.9); line(cr, cx - 18.0, 24.0, 54.0, 0.8); line(cr, cx - 18.0, 35.0, 70.0, 0.4); }
+        3 => { rr(cr, cx - 50.0, 20.0, 100.0, 24.0, 12.0); fill(cr, fg, 0.18); cr.arc(cx - 38.0, 32.0, 6.0, 0.0, TAU); fill(cr, ac, 0.9); line(cr, cx - 26.0, 30.0, 60.0, 0.8); }
+        _ => { rr(cr, cx - 54.0, 12.0, 108.0, 40.0, 5.0); fill(cr, fg, 0.18); rr(cr, cx - 54.0, 12.0, 4.0, 40.0, 2.0); fill(cr, ac, 1.0); line(cr, cx - 40.0, 22.0, 56.0, 0.8); line(cr, cx - 40.0, 32.0, 74.0, 0.4); }
+    }
+}

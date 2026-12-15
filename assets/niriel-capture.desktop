@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Capture
+Comment=Screenshots and screen recording
+Exec=niriel-capture
+Icon=applets-screenshooter
+Categories=Utility;

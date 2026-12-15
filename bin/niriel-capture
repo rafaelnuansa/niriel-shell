@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Niriel Capture: screenshots and screen recordings.
+   niriel-capture                       window with all the buttons
+   niriel-capture shot area|screen|window
+   niriel-capture rec area|screen [audio] | rec stop | rec toggle"""
+import json, os, subprocess as sp, sys, time, datetime
+UID = os.getuid(); PID = f"/run/user/{UID}/niriel-rec.pid"
+st = {}
+try: st = json.load(open(os.path.expanduser("~/.config/nirisettings/settings.json")))
+except Exception: pass
+cap = st.get("capture", {})
+shots = os.path.expanduser(cap.get("shots", "~/Pictures/Screenshots")); vids = os.path.expanduser(cap.get("videos", "~/Videos/Recordings"))
+def now(ext, d): os.makedirs(d, exist_ok=True); return f"{d}/{'Screenshot' if ext == 'png' else 'Recording'} {datetime.datetime.now():%Y-%m-%d %H-%M-%S}.{ext}"
+def notify(app, title, body, icon):
+    sp.Popen(["notify-send", "-a", app, "-i", icon, title, body])
+def area():
+    g = sp.run(["slurp"], capture_output=True, text=True).stdout.strip(); return g or None
+def recording():
+    try: os.kill(int(open(PID).read().split()[0]), 0); return True
+    except Exception: return False
+def shot(mode, delay=0):
+    if delay: time.sleep(delay)
+    if mode == "window": sp.run(["niri", "msg", "action", "screenshot-window"]); return  # niri saves and copies it itself
+    g = area() if mode == "area" else ""
+    if g is None: return
+    f = now("png", shots); sp.run(["grim"] + (["-g", g] if g else []) + [f])
+    if os.path.exists(f):
+        sp.run(["wl-copy", "--type", "image/png"], stdin=open(f, "rb")); notify("Screenshot", "Screenshot saved", "Copied to the clipboard · " + os.path.basename(f), f)
+def rec(mode, audio=False):
+    if recording(): return stop()
+    g = area() if mode == "area" else ""
+    if g is None: return
+    f = now("mp4", vids); cmd = ["wf-recorder", "-f", f] + (["-g", g] if g else []) + (["-a"] if audio else [])
+    p = sp.Popen(cmd, stdout=sp.DEVNULL, stderr=sp.DEVNULL, start_new_session=True); open(PID, "w").write(f"{p.pid} {f}")
+    notify("Recorder", "Recording started", "Press the capture button again to stop", "media-record")
+def stop():
+    if not recording(): return
+    pid, f = open(PID).read().split(" ", 1); os.kill(int(pid), 2)
+    for _ in range(50):
+        if not recording(): break
+        time.sleep(0.1)
+    os.remove(PID); th = f[:-4] + ".thumb.png"   # a frame of the video becomes the notification picture
+    sp.run(["ffmpeg", "-y", "-loglevel", "quiet", "-ss", "1", "-i", f, "-frames:v", "1", "-vf", "scale=360:-1", f"/tmp/niriel-thumb-{UID}.png"])
+    icon = f"/tmp/niriel-thumb-{UID}.png" if os.path.exists(f"/tmp/niriel-thumb-{UID}.png") else "video-x-generic"
+    notify("Recorder", "Recording saved", os.path.basename(f), icon)
+def gui():
+    import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk, GLib
+    w = Gtk.Window(title="Capture"); w.set_default_size(380, -1); w.set_border_width(18); w.connect("destroy", Gtk.main_quit)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10); w.add(box)
+    def h(t): l = Gtk.Label(label=t); l.set_xalign(0); l.get_style_context().add_class("dim-label"); return l
+    def go(*a, delay=0.5):
+        w.hide(); a = list(a)
+        def run():
+            while Gtk.events_pending(): Gtk.main_iteration()
+            sp.Popen([sys.argv[0]] + a, start_new_session=True) if not delay else sp.Popen(["sh", "-c", f"sleep {delay}; exec \"$0\" \"$@\"", sys.argv[0]] + a, start_new_session=True); Gtk.main_quit()
+        GLib.idle_add(run)
+    def btn(t, f): b = Gtk.Button(label=t); b.connect("clicked", lambda _: f()); return b
+    box.pack_start(h("Screenshot"), 0, 0, 0)
+    r = Gtk.Box(spacing=8, homogeneous=True); box.pack_start(r, 0, 0, 0)
+    for t, m in (("󰹑  Area", "area"), ("󰍹  Screen", "screen"), ("󰖲  Window", "window")): r.pack_start(btn(t, lambda m=m: go("shot", m)), 1, 1, 0)
+    box.pack_start(h("Screen recording"), 0, 0, 0)
+    au = Gtk.CheckButton(label="Record sound"); box.pack_start(au, 0, 0, 0)
+    r2 = Gtk.Box(spacing=8, homogeneous=True); box.pack_start(r2, 0, 0, 0)
+    for t, m in (("󰑋  Area", "area"), ("󰑋  Screen", "screen")): r2.pack_start(btn(t, lambda m=m: go("rec", m, *(["audio"] if au.get_active() else []))), 1, 1, 0)
+    stp = btn("󰓛  Stop recording", lambda: (go("rec", "stop", delay=0))); box.pack_start(stp, 0, 0, 0)
+    stp.set_sensitive(recording())
+    box.pack_start(btn("󰉋  Open folder", lambda: (sp.Popen(["xdg-open", shots]), Gtk.main_quit())), 0, 0, 0)
+    w.show_all(); Gtk.main()
+a = sys.argv[1:]
+if not a: gui()
+elif a[0] == "shot": shot(a[1] if len(a) > 1 else "area")
+elif a[0] == "rec":
+    m = a[1] if len(a) > 1 else "screen"
+    if m == "stop": stop()
+    else: rec("area" if m == "toggle" else m, "audio" in a)   # rec() itself stops a running recording

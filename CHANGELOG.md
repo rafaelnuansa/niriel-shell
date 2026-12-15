@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.9.0
+- Notifications: five looks with previews (classic, macOS, Material, compact, side bar); each shows the app icon, screenshots and recordings show their picture.
+- New Capture app (`niriel-capture`): screenshots (area, screen, window) and screen recording with optional sound; the control-center Screenshot tile opens it.
+- Volume popup: per-app mute without closing, and send an app to another output.
+- Glass & blur: on-screen display and control center get their own opacity and blur switch; popups, display and system panels follow the opacity setting.
+
 ## 2.8.1
 - Sound settings: per-app volume, mute and output device for every app that is playing, and a list of apps using the microphone; the list follows apps as they start and stop.
 

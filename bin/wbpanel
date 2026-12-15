@@ -302,9 +302,18 @@ def volume(close):
             except (KeyError, StopIteration, ValueError): pv = 100
             idx = a["index"]; pl = label(f"{pv}%", "sub", 1.0); pl.set_width_chars(5)
             def achanged(s, idx=idx, pl=pl): v = int(s.get_value()); pl.set_text(f"{v}%"); spawn("pactl", "set-sink-input-volume", str(idx), f"{v}%")
-            mb = Gtk.Button(label="󰝟" if a.get("mute") else "󰕾"); mb.set_relief(Gtk.ReliefStyle.NONE); mb.connect("clicked", lambda _b, idx=idx: (spawn("pactl", "set-sink-input-mute", str(idx), "toggle"), close()))
-            nm = label(name, None); nm.set_width_chars(12); nm.set_max_width_chars(12); nm.set_ellipsize(3)
-            lst.pack_start(hbox(nm, slider(pv, achanged, 100), pl, mb, spacing=8), False, False, 0)
+            mb = Gtk.Button(label="󰝟" if a.get("mute") else "󰕾"); mb.set_relief(Gtk.ReliefStyle.NONE)
+            def amute(b, idx=idx): spawn("pactl", "set-sink-input-mute", str(idx), "toggle"); b.set_label("󰕾" if b.get_label() == "󰝟" else "󰝟")
+            mb.connect("clicked", amute)
+            ob = Gtk.Button(label="󰓃"); ob.set_relief(Gtk.ReliefStyle.NONE); ob.set_tooltip_text("Send this app to another output")
+            def aout(b, idx=idx):   # pick the output device of this app
+                m = Gtk.Menu()
+                for s in sinks:
+                    it = Gtk.MenuItem(label=s["description"]); it.connect("activate", lambda _i, n=s["name"]: spawn("pactl", "move-sink-input", str(idx), n)); m.append(it)
+                m.show_all(); m.popup_at_widget(b, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
+            ob.connect("clicked", aout)
+            nm = label(name, None); nm.set_width_chars(10); nm.set_max_width_chars(10); nm.set_ellipsize(3)
+            lst.pack_start(hbox(nm, slider(pv, achanged, 100), pl, mb, ob, spacing=6), False, False, 0)
         sw = Gtk.ScrolledWindow(); sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC); sw.set_propagate_natural_height(True); sw.set_max_content_height(220); sw.add(lst); kids.append(sw)
     return box(*kids, spacing=8)
 
