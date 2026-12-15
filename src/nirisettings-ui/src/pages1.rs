@@ -68,8 +68,11 @@ fn glass_read() -> Vec<i64> {
 fn glass_write(d: &[i64]) {
     let (passes, offset) = (1 + (d[5] + 1) / 3, ((1.0 + d[5] as f64 * 0.6) * 10.0).round() / 10.0);
     let mut body = format!("{GB}\n// glass: {}\nblur {{\n    passes {passes}\n    offset {offset}\n    noise {:.2}\n    saturation {:.2}\n}}\n", GKEYS.iter().zip(d).map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" "), d[6] as f64 / 100.0, d[7] as f64 / 100.0);
-    let ns: Vec<&str> = [(0, "waybar"), (1, "launcher"), (2, "wbpanel"), (3, "notifications")].iter().filter(|(i, _)| d[*i] != 0).map(|(_, n)| *n).collect();
+    let ns: Vec<&str> = [(0, "waybar"), (1, "launcher"), (2, "wbpanel"), (3, "notifications|controlcenter")].iter().filter(|(i, _)| d[*i] != 0).map(|(_, n)| *n).collect();
     if !ns.is_empty() { body += &format!("layer-rule {{\n    match namespace=\"^({})$\"\n    background-effect {{\n        blur true\n    }}\n}}\n", ns.join("|")); }
+    // niri blurs the whole rectangle of a layer surface: tell it the corner radius so rounded cards don't get square blurred corners
+    let rad = ini_get(&format!("{}/.config/fuzzel/fuzzel.ini", home()), "border", "radius", "18");
+    body += &format!("layer-rule {{\n    match namespace=\"^launcher$\"\n    geometry-corner-radius {rad}\n}}\nlayer-rule {{\n    match namespace=\"^notifications$\"\n    geometry-corner-radius 18\n}}\nlayer-rule {{\n    match namespace=\"^controlcenter$\"\n    geometry-corner-radius 24\n}}\n");
     if d[4] != 0 { body += "window-rule {\n    background-effect {\n        blur true\n    }\n}\n"; }
     body += &format!("{GE}\n");
     edit(move |t| { let r = re(&format!(r"(?s){}.*?{}\n?", esc(GB), esc(GE))); format!("{}\n\n{}", r.replace(t, "").trim_end_matches('\n'), body) });
@@ -83,9 +86,9 @@ pub fn glass_page() -> gtk::Widget {
     let bar_a = re(bar_re).captures(&rd(&bar_css())).and_then(|m| m[2].parse::<f64>().ok()).map(|a| (a * 100.0).round()).unwrap_or(55.0);
     let fz = format!("{}/.config/fuzzel/fuzzel_theme.ini", home()); let mako = format!("{}/.config/mako/config", home()); let wbp = format!("{}/.config/wbpanel/config.json", home());
     let fz_bg = ini_get(&fz, "colors", "background", "1e1e1ed9"); let fz_a = (i64::from_str_radix(fz_bg.get(6..8).unwrap_or("ff"), 16).unwrap_or(255) as f64 / 2.55).round();
-    let mk_a = re(r"(?m)^background-color=#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?").captures(&rd(&mako)).and_then(|m| m.get(1).map(|x| (i64::from_str_radix(x.as_str(), 16).unwrap_or(255) as f64 / 2.55).round())).unwrap_or(100.0);
+    let mk_a = (json_file(&wbp)["notif_opacity"].as_f64().unwrap_or(0.9) * 100.0).round();
     let pop_a = (json_file(&wbp)["opacity"].as_f64().unwrap_or(0.88) * 100.0).round();
-    let (fz2, mako2, wbp2) = (fz.clone(), mako.clone(), wbp.clone());
+    let (fz2, wbp2, wbp3) = (fz.clone(), wbp.clone(), wbp.clone());
     page(&[
         group("Frosted glass", Some("Blur the wallpaper and windows behind see-through surfaces. Only visible when opacity is below 100."), &[&sp("Blur strength", "Higher = frostier, a bit heavier on the GPU", 1.0, 10.0, 1.0, 5), &sp("Grain", "Fine noise that makes the glass look real, in %", 0.0, 10.0, 1.0, 6), &sp("Colour boost", "Saturation of what shows through, in %", 100.0, 200.0, 10.0, 7)]),
         group("Where to use it", None, &[&sw("Top bar", None, 0), &sw("App launcher", None, 1), &sw("Popups", Some("Wi-Fi, volume, calendar and other panels"), 2), &sw("Notifications", None, 3), &sw("Windows", Some("Blur behind transparent windows such as the terminal"), 4)]),
@@ -93,7 +96,7 @@ pub fn glass_page() -> gtk::Widget {
             &w(&scale_row("Top bar", None, 20.0, 100.0, 5.0, bar_a, move |v| { let r = re(bar_re); write_file(&bar_css(), &rep(&rd(&bar_css()), &r, |m| format!("{}{}", &m[1], v / 100.0))); toast("Saved"); })),
             &w(&scale_row("App launcher", None, 20.0, 100.0, 5.0, fz_a, move |v| { let b = ini_get(&fz2, "colors", "background", "1e1e1ed9"); ini_set(&fz2, "colors", "background", &format!("{}{:02x}", &b[..6], (v * 2.55).round() as u8)); toast("Saved"); })),
             &w(&scale_row("Popups", None, 20.0, 100.0, 5.0, pop_a, move |v| { json_set(&wbp2, "opacity", serde_json::json!(v / 100.0)); toast("Saved"); })),
-            &w(&scale_row("Notifications", None, 20.0, 100.0, 5.0, mk_a, move |v| { let r = re(r"(?m)^(background-color=#[0-9a-fA-F]{6})[0-9a-fA-F]{0,2}"); write_file(&mako2, &rep(&rd(&mako2), &r, |m| format!("{}{:02x}", &m[1], (v * 2.55).round() as u8))); run(&["makoctl", "reload"]); toast("Saved"); }))])])
+            &w(&scale_row("Notifications", None, 20.0, 100.0, 5.0, mk_a, move |v| { json_set(&wbp3, "notif_opacity", serde_json::json!(v / 100.0)); toast("Saved (applies to the next notification)"); }))])])
 }
 
 // ---------- Mouse & keyboard ----------
@@ -262,7 +265,7 @@ pub fn launcher_page() -> gtk::Widget {
     for (key, title, sub, lo, hi, d, sec) in spec {
         let v = if key == "size" { re(r"size=(\d+)").captures(&fzg("font", "x:size=14")).and_then(|m| m[1].parse().ok()).unwrap_or(14.0) } else { ini_get(&fz, sec, key, d).parse::<f64>().unwrap_or(d.parse().unwrap()) };
         let fz2 = fz.clone(); let r = spin_row(title, sub, lo, hi, 1.0, 0, v, move |v| { let v = v as i64;
-            if key == "size" { let f = ini_get(&fz2, "main", "font", "Maple Mono:size=14"); ini_set(&fz2, "main", "font", &rep(&f, &re(r"size=\d+"), |_| format!("size={v}"))); } else { ini_set(&fz2, sec, key, &v.to_string()); } toast("Saved"); });
+            if key == "size" { let f = ini_get(&fz2, "main", "font", "Maple Mono:size=14"); ini_set(&fz2, "main", "font", &rep(&f, &re(r"size=\d+"), |_| format!("size={v}"))); } else { ini_set(&fz2, sec, key, &v.to_string()); if key == "radius" { glass_write(&glass_read()); } } toast("Saved"); });
         spins.borrow_mut().push((key.to_string(), r.clone())); ctrl.push(w(&r));
     }
     let icons = { let fz2 = fz.clone(); switch_row("App icons", Some("Hide them for a denser list"), fzg("icons-enabled", "yes") != "no", move |on| { ini_set(&fz2, "main", "icons-enabled", if on { "yes" } else { "no" }); toast("Saved"); }) };

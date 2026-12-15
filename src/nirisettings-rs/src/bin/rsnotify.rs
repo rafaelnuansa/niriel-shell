@@ -1,0 +1,261 @@
+//! Pure-Rust notification daemon + control center (replaces mako). GTK3 + layer-shell + zbus.
+//! `rsnotify` runs the daemon (org.freedesktop.Notifications); `rsnotify toggle` slides the control center in from the right.
+use gtk::prelude::*;
+use gtk_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::process::{Command, Stdio};
+use std::rc::Rc;
+use std::sync::{atomic::{AtomicU32, Ordering}, mpsc, Arc};
+use std::time::{Duration, Instant};
+use zbus::{blocking::{connection::Builder, Connection}, interface, zvariant::OwnedValue};
+
+const W: i32 = 380; // panel width
+const TOP: i32 = 44; // clears the bar
+const GAP: i32 = 12;
+// a few px stay on screen at the start: niri sends no frame callbacks to a fully off-screen surface, so the slide would stall
+const HIDDEN: i32 = -(W - 30);
+
+fn home() -> String { std::env::var("HOME").unwrap_or_default() }
+fn sh(c: &str) -> String { Command::new("sh").args(["-c", c]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default() }
+fn spawn(c: &str) { let _ = Command::new("sh").args(["-c", c]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|mut ch| std::thread::spawn(move || { let _ = ch.wait(); })); }
+
+#[derive(Clone)]
+struct N { id: u32, app: String, icon: String, summary: String, body: String, urgency: u8, timeout: i32, default_action: bool, time: String }
+enum Ev { Notify(N), Close(u32), Toggle }
+
+// ---------- D-Bus side ----------
+struct Server { tx: mpsc::Sender<Ev>, next: Arc<AtomicU32> }
+#[interface(name = "org.freedesktop.Notifications")]
+impl Server {
+    fn get_capabilities(&self) -> Vec<String> { ["body", "actions", "icon-static", "persistence"].iter().map(|s| s.to_string()).collect() }
+    fn get_server_information(&self) -> (String, String, String, String) { ("rsnotify".into(), "niri-rust".into(), "1.0".into(), "1.2".into()) }
+    #[allow(clippy::too_many_arguments)]
+    fn notify(&self, app_name: String, replaces_id: u32, app_icon: String, summary: String, body: String, actions: Vec<String>, hints: HashMap<String, OwnedValue>, expire_timeout: i32) -> u32 {
+        let id = if replaces_id != 0 { replaces_id } else { self.next.fetch_add(1, Ordering::SeqCst) };
+        let urgency = hints.get("urgency").and_then(|v| u8::try_from(v.clone()).ok()).unwrap_or(1);
+        let icon = if app_icon.is_empty() { hints.get("image-path").and_then(|v| String::try_from(v.clone()).ok()).unwrap_or_default() } else { app_icon };
+        let time = gtk::glib::DateTime::now_local().ok().and_then(|d| d.format("%H:%M").ok()).map(|s| s.to_string()).unwrap_or_default();
+        let default_action = actions.chunks(2).any(|a| a.first().map(|k| k == "default").unwrap_or(false));
+        let _ = self.tx.send(Ev::Notify(N { id, app: app_name, icon, summary, body, urgency, timeout: expire_timeout, default_action, time }));
+        id
+    }
+    fn close_notification(&self, id: u32) { let _ = self.tx.send(Ev::Close(id)); }
+}
+struct Ctl { tx: mpsc::Sender<Ev> }
+#[interface(name = "local.rsnotify.Control")]
+impl Ctl { fn toggle(&self) { let _ = self.tx.send(Ev::Toggle); } }
+
+fn emit(conn: &Connection, name: &str, body: &(u32, u32)) { let _ = conn.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", name, body); }
+fn emit_action(conn: &Connection, id: u32) { let _ = conn.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(id, "default")); }
+
+// ---------- helpers ----------
+fn plain(s: &str) -> String { // notification bodies may carry a little markup: show it as plain text
+    let mut out = String::new(); let mut tag = false;
+    for c in s.chars() { match c { '<' => tag = true, '>' if tag => tag = false, _ if !tag => out.push(c), _ => {} } }
+    out.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'")
+}
+fn layer(ns: &str) -> gtk::Window {
+    let w = gtk::Window::new(gtk::WindowType::Toplevel); w.init_layer_shell(); w.set_namespace(ns); w.set_layer(Layer::Overlay); w.set_decorated(false);
+    if let Some(v) = gtk::prelude::WidgetExt::screen(&w).and_then(|s| s.rgba_visual()) { w.set_visual(Some(&v)); } w.set_app_paintable(true); w
+}
+fn cpu_pct(prev: &mut (u64, u64)) -> f64 {
+    let s = std::fs::read_to_string("/proc/stat").unwrap_or_default();
+    let v: Vec<u64> = s.lines().next().unwrap_or("").split_whitespace().skip(1).filter_map(|x| x.parse().ok()).collect();
+    if v.len() < 5 { return 0.0; }
+    let (total, idle) = (v.iter().sum::<u64>(), v[3] + v[4]); let (dt, di) = (total.saturating_sub(prev.0), idle.saturating_sub(prev.1)); *prev = (total, idle);
+    if dt == 0 { 0.0 } else { 100.0 * (dt - di) as f64 / dt as f64 }
+}
+fn mem_pct() -> f64 {
+    let s = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let get = |k: &str| s.lines().find(|l| l.starts_with(k)).and_then(|l| l.split_whitespace().nth(1)).and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0);
+    let (t, a) = (get("MemTotal:"), get("MemAvailable:")); 100.0 * (t - a) / t.max(1.0)
+}
+fn icon_image(icon: &str, size: i32) -> gtk::Image {
+    let img = gtk::Image::new();
+    if icon.starts_with('/') { if let Ok(pb) = gdk_pixbuf::Pixbuf::from_file_at_scale(icon, size, size, true) { img.set_from_pixbuf(Some(&pb)); return img; } }
+    let name = if icon.is_empty() { "preferences-system-notifications-symbolic" } else { icon };
+    img.set_from_icon_name(Some(name), gtk::IconSize::Dnd); img.set_pixel_size(size); img
+}
+fn font_family() -> String {
+    std::fs::read_to_string(format!("{}/.config/fuzzel/fuzzel.ini", home())).unwrap_or_default().lines().find_map(|l| l.strip_prefix("font=")).and_then(|f| f.split(':').next().map(|s| s.trim().to_string())).unwrap_or_else(|| "sans".into())
+}
+fn opacity() -> f64 { // shared with niri settings > Glass > Notifications
+    serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(format!("{}/.config/wbpanel/config.json", home())).unwrap_or_default()).ok().and_then(|v| v["notif_opacity"].as_f64()).unwrap_or(0.9)
+}
+
+// ---------- UI ----------
+struct Ui {
+    conn: Connection, hist: RefCell<Vec<N>>, toasts: RefCell<Vec<(u32, gtk::Window)>>, dnd: Cell<bool>, open: Cell<bool>,
+    panel: gtk::Window, catcher: gtk::Window, list: gtk::Box, empty: gtk::Label, count: gtk::Label,
+    wifi: gtk::Button, bt: gtk::Button, dnd_btn: gtk::Button, vol: gtk::Scale, bri: gtk::Scale, syncing: Cell<bool>,
+    clock: gtk::Label, date: gtk::Label, stats: gtk::Label, cpu: RefCell<(u64, u64)>,
+}
+
+fn card(ui: &Rc<Ui>, n: &N, in_panel: bool) -> gtk::Widget {
+    let eb = gtk::EventBox::new(); let row = gtk::Box::new(gtk::Orientation::Horizontal, 12); row.style_context().add_class("ncard"); if n.urgency == 2 { row.style_context().add_class("crit"); }
+    row.pack_start(&icon_image(&n.icon, 32), false, false, 0);
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let t = gtk::Label::new(Some(&plain(&n.summary))); t.set_xalign(0.0); t.set_ellipsize(gtk::pango::EllipsizeMode::End); t.style_context().add_class("nsum"); top.pack_start(&t, true, true, 0);
+    let meta = gtk::Label::new(Some(&format!("{}{}", n.app, if n.time.is_empty() { String::new() } else { format!(" · {}", n.time) }))); meta.style_context().add_class("nmeta"); top.pack_end(&meta, false, false, 0);
+    col.pack_start(&top, false, false, 0);
+    if !n.body.is_empty() { let b = gtk::Label::new(Some(&plain(&n.body))); b.set_xalign(0.0); b.set_line_wrap(true); b.set_lines(4); b.set_ellipsize(gtk::pango::EllipsizeMode::End); b.set_max_width_chars(40); b.style_context().add_class("nbody"); col.pack_start(&b, false, false, 0); }
+    row.pack_start(&col, true, true, 0);
+    if in_panel {
+        let x = gtk::Button::with_label("󰅖"); x.style_context().add_class("flat"); x.set_valign(gtk::Align::Start); let (ui2, id) = (ui.clone(), n.id);
+        x.connect_clicked(move |_| { ui2.hist.borrow_mut().retain(|h| h.id != id); emit(&ui2.conn, "NotificationClosed", &(id, 2)); render_list(&ui2); }); row.pack_end(&x, false, false, 0);
+    }
+    eb.add(&row); eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
+    let (ui2, id, da) = (ui.clone(), n.id, n.default_action);
+    eb.connect_button_press_event(move |_, e| { if e.button() == 1 { if da { emit_action(&ui2.conn, id); } if !in_panel { remove_toast(&ui2, id); } } glib::Propagation::Stop });
+    eb.upcast()
+}
+fn render_list(ui: &Rc<Ui>) {
+    for c in ui.list.children() { ui.list.remove(&c); }
+    let h = ui.hist.borrow(); ui.empty.set_visible(h.is_empty()); ui.count.set_text(&if h.is_empty() { String::new() } else { h.len().to_string() });
+    for n in h.iter().rev() { ui.list.pack_start(&card(ui, n, true), false, false, 0); } ui.list.show_all();
+}
+fn relayout(ui: &Rc<Ui>) { let mut y = TOP; for (_, w) in ui.toasts.borrow().iter() { w.set_layer_shell_margin(Edge::Top, y); y += w.allocated_height().max(64) + 10; } }
+fn remove_toast(ui: &Rc<Ui>, id: u32) {
+    let w = { let mut t = ui.toasts.borrow_mut(); t.iter().position(|x| x.0 == id).map(|i| t.remove(i).1) };
+    if let Some(w) = w { w.close(); relayout(ui); }
+}
+fn show_toast(ui: &Rc<Ui>, n: &N) {
+    if ui.dnd.get() || ui.open.get() { return; }
+    remove_toast(ui, n.id);
+    let w = layer("notifications"); w.set_anchor(Edge::Top, true); w.set_anchor(Edge::Right, true); w.set_layer_shell_margin(Edge::Right, GAP); w.set_layer_shell_margin(Edge::Top, TOP);
+    let c = card(ui, n, false); c.set_widget_name("toast"); c.set_size_request(W - 20, -1); w.add(&c); w.show_all();
+    { let ui2 = ui.clone(); w.connect_size_allocate(move |_, _| { let u = ui2.clone(); glib::idle_add_local_once(move || relayout(&u)); }); }
+    ui.toasts.borrow_mut().push((n.id, w)); relayout(ui);
+    if n.urgency != 2 { let ms = if n.timeout > 0 { n.timeout as u64 } else { 6000 }; let (ui2, id) = (ui.clone(), n.id);
+        glib::timeout_add_local_once(Duration::from_millis(ms), move || remove_toast(&ui2, id)); }
+}
+fn on_notify(ui: &Rc<Ui>, n: N) {
+    { let mut h = ui.hist.borrow_mut(); h.retain(|x| x.id != n.id); h.push(n.clone()); if h.len() > 60 { h.remove(0); } }
+    show_toast(ui, &n); if ui.open.get() { render_list(ui); }
+}
+
+fn set_tile(b: &gtk::Button, on: bool) { let c = b.style_context(); if on { c.add_class("on") } else { c.remove_class("on") } }
+fn refresh(ui: &Rc<Ui>) {
+    ui.syncing.set(true);
+    set_tile(&ui.wifi, sh("nmcli -t -f WIFI g").trim() == "enabled"); set_tile(&ui.bt, sh("bluetoothctl show").contains("Powered: yes")); set_tile(&ui.dnd_btn, ui.dnd.get());
+    if let Ok(v) = sh("pamixer --get-volume").parse::<f64>() { ui.vol.set_value(v); }
+    let (mx, now) = (sh("brightnessctl -c backlight max").parse::<f64>(), sh("brightnessctl -c backlight get").parse::<f64>());
+    if let (Ok(mx), Ok(now)) = (mx, now) { ui.bri.set_value(now * 100.0 / mx); } else { ui.bri.set_sensitive(false); }
+    ui.syncing.set(false); tick(ui);
+}
+fn tick(ui: &Rc<Ui>) {
+    let now = gtk::glib::DateTime::now_local().ok();
+    if let Some(d) = now { ui.clock.set_text(&d.format("%H:%M").map(|s| s.to_string()).unwrap_or_default()); ui.date.set_text(&d.format("%A, %d %B").map(|s| s.to_string()).unwrap_or_default()); }
+    let bat = std::fs::read_to_string("/sys/class/power_supply/BAT0/capacity").ok().map(|s| format!("󰁹 {}%    ", s.trim())).unwrap_or_default();
+    ui.stats.set_text(&format!("{bat} CPU {:.0}%    󰍛 RAM {:.0}%", cpu_pct(&mut ui.cpu.borrow_mut()), mem_pct()));
+}
+fn slide(ui: &Rc<Ui>, open: bool) {
+    let (from, to) = if open { (HIDDEN, GAP) } else { (GAP, HIDDEN) }; let t0 = Instant::now(); let ui = ui.clone();
+    glib::timeout_add_local(Duration::from_millis(16), move || {
+        let k = (t0.elapsed().as_secs_f64() / 0.22).min(1.0); let e = 1.0 - (1.0 - k).powi(3);
+        ui.panel.set_layer_shell_margin(Edge::Right, from + ((to - from) as f64 * e) as i32);
+        if k < 1.0 { return glib::ControlFlow::Continue; }
+        if !open { ui.panel.hide(); ui.catcher.hide(); } glib::ControlFlow::Break
+    });
+}
+fn toggle(ui: &Rc<Ui>) {
+    if ui.open.get() { ui.open.set(false); slide(ui, false); return; }
+    ui.open.set(true); let ids: Vec<u32> = ui.toasts.borrow().iter().map(|t| t.0).collect(); for id in ids { remove_toast(ui, id); }
+    refresh(ui); render_list(ui); ui.panel.set_layer_shell_margin(Edge::Right, HIDDEN); ui.catcher.show_all(); ui.panel.show_all();
+    { let u = ui.clone(); glib::timeout_add_local_once(Duration::from_millis(120), move || if u.open.get() { slide(&u, true) }); } // let the surface map at its hidden position first
+    let u = ui.clone(); glib::timeout_add_local(Duration::from_secs(2), move || { if !u.open.get() { return glib::ControlFlow::Break; } tick(&u); glib::ControlFlow::Continue });
+}
+
+fn tile(glyph: &str, label: &str) -> gtk::Button {
+    let b = gtk::Button::new(); b.style_context().add_class("tile"); let bx = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    let g = gtk::Label::new(Some(glyph)); g.style_context().add_class("glyph"); let l = gtk::Label::new(Some(label)); bx.pack_start(&g, false, false, 0); bx.pack_start(&l, false, false, 0); b.add(&bx); b
+}
+fn slider(glyph: &str) -> (gtk::Box, gtk::Scale) {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12); row.style_context().add_class("slider-row");
+    let g = gtk::Label::new(Some(glyph)); g.style_context().add_class("glyph"); let s = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 100.0, 1.0); s.set_draw_value(false);
+    row.pack_start(&g, false, false, 0); row.pack_start(&s, true, true, 0); (row, s)
+}
+fn debounced(s: &gtk::Scale, syncing_get: impl Fn() -> bool + 'static, f: impl Fn(i32) + 'static) {
+    let timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None)); let f = Rc::new(f);
+    s.connect_value_changed(move |s| { if syncing_get() { return; } if let Some(id) = timer.borrow_mut().take() { id.remove(); } let (v, f, t) = (s.value() as i32, f.clone(), timer.clone());
+        *timer.borrow_mut() = Some(glib::timeout_add_local_once(Duration::from_millis(60), move || { t.borrow_mut().take(); f(v); })); });
+}
+
+fn css() -> String {
+    let a = opacity();
+    format!("* {{ font-family: \"{}\", \"JetBrainsMono Nerd Font\"; font-size: 13px; color: #e6e0e9; text-shadow: none; box-shadow: none; -gtk-icon-shadow: none; }} window {{ background: transparent; }} \
+      #panel {{ background: rgba(32,30,37,{a:.2}); border-radius: 24px; border: 1px solid rgba(255,255,255,.08); padding: 16px; }} \
+      #toast .ncard {{ background: rgba(32,30,37,{a:.2}); border-radius: 18px; border: 1px solid rgba(255,255,255,.08); padding: 12px 14px; }} \
+      #panel .ncard {{ background: rgba(255,255,255,.06); border-radius: 16px; padding: 10px 12px; }} .ncard.crit {{ border: 1px solid #f2b8b5; }} \
+      .nsum {{ font-weight: bold; color: #ffffff; }} .nmeta {{ color: #938f99; font-size: 11px; }} .nbody {{ color: #cac4d0; }} \
+      .clock {{ font-size: 34px; font-weight: bold; color: #ffffff; }} .date {{ color: #cac4d0; }} .section {{ font-weight: bold; color: #ffffff; font-size: 14px; }} .stats {{ color: #cac4d0; font-size: 12px; }} \
+      button {{ background: transparent; border: none; border-radius: 14px; padding: 4px 8px; min-height: 0; min-width: 0; }} button:hover {{ background: rgba(255,255,255,.08); }} \
+      .tile {{ background: rgba(255,255,255,.07); border-radius: 18px; padding: 12px 8px; }} .tile.on {{ background: #6750a4; }} .tile.on label {{ color: #ffffff; }} .glyph {{ font-size: 18px; }} \
+      scale trough {{ background: rgba(255,255,255,.14); border-radius: 8px; min-height: 10px; border: none; }} scale highlight {{ background: #d0bcff; border-radius: 8px; border: none; }} \
+      scale slider {{ background: #ffffff; border-radius: 12px; min-width: 20px; min-height: 20px; margin: -6px; border: none; }} \
+      .slider-row {{ background: rgba(255,255,255,.06); border-radius: 18px; padding: 10px 14px; }} .empty {{ color: #938f99; padding: 24px; }} \
+      scrolledwindow, viewport {{ background: transparent; }}", font_family())
+}
+
+fn run_daemon() {
+    gtk::init().expect("gtk"); let (tx, rx) = mpsc::channel();
+    let conn = match Builder::session().and_then(|b| b.name("org.freedesktop.Notifications")).and_then(|b| b.name("local.rsnotify"))
+        .and_then(|b| b.serve_at("/org/freedesktop/Notifications", Server { tx: tx.clone(), next: Arc::new(AtomicU32::new(1)) })).and_then(|b| b.serve_at("/local/rsnotify", Ctl { tx })).and_then(|b| b.build()) {
+        Ok(c) => c, Err(e) => { eprintln!("rsnotify: cannot own org.freedesktop.Notifications (is mako still running?): {e}"); std::process::exit(1); } };
+    let prov = gtk::CssProvider::new(); let _ = prov.load_from_data(css().as_bytes()); gtk::StyleContext::add_provider_for_screen(&gdk::Screen::default().unwrap(), &prov, gtk::STYLE_PROVIDER_PRIORITY_USER);
+
+    let catcher = layer("controlcenter-catcher"); catcher.set_exclusive_zone(-1); for e in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] { catcher.set_anchor(e, true); } catcher.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
+    let panel = layer("controlcenter"); for e in [Edge::Top, Edge::Bottom, Edge::Right] { panel.set_anchor(e, true); }
+    panel.set_layer_shell_margin(Edge::Top, TOP); panel.set_layer_shell_margin(Edge::Bottom, GAP); panel.set_layer_shell_margin(Edge::Right, HIDDEN); panel.set_keyboard_mode(KeyboardMode::OnDemand); panel.set_size_request(W, -1);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 12); root.set_widget_name("panel"); panel.add(&root);
+
+    let head = gtk::Box::new(gtk::Orientation::Horizontal, 8); let hv = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let clock = gtk::Label::new(None); clock.set_xalign(0.0); clock.style_context().add_class("clock"); let date = gtk::Label::new(None); date.set_xalign(0.0); date.style_context().add_class("date"); hv.pack_start(&clock, false, false, 0); hv.pack_start(&date, false, false, 0);
+    let (set_b, pow_b) = (gtk::Button::with_label("󰒓"), gtk::Button::with_label("󰐥")); for b in [&set_b, &pow_b] { b.set_can_focus(false); b.style_context().add_class("glyph"); b.set_valign(gtk::Align::Start); }
+    head.pack_start(&hv, true, true, 0); head.pack_end(&pow_b, false, false, 0); head.pack_end(&set_b, false, false, 0); root.pack_start(&head, false, false, 0);
+    let stats = gtk::Label::new(None); stats.set_xalign(0.0); stats.style_context().add_class("stats"); root.pack_start(&stats, false, false, 0);
+
+    let tiles = gtk::Box::new(gtk::Orientation::Horizontal, 10); tiles.set_homogeneous(true);
+    let (wifi, bt, dnd_btn) = (tile("󰖩", "Wi-Fi"), tile("󰂯", "Bluetooth"), tile("󰂛", "Do not disturb")); for t in [&wifi, &bt, &dnd_btn] { tiles.pack_start(t, true, true, 0); } root.pack_start(&tiles, false, false, 0);
+    let (vrow, vol) = slider("󰕾"); let (brow, bri) = slider("󰃠"); root.pack_start(&vrow, false, false, 0); root.pack_start(&brow, false, false, 0);
+
+    let nh = gtk::Box::new(gtk::Orientation::Horizontal, 8); let ttl = gtk::Label::new(Some("Notifications")); ttl.style_context().add_class("section"); let count = gtk::Label::new(None); count.style_context().add_class("nmeta");
+    let clear = gtk::Button::with_label("Clear all"); nh.pack_start(&ttl, false, false, 0); nh.pack_start(&count, false, false, 0); nh.pack_end(&clear, false, false, 0); root.pack_start(&nh, false, false, 0);
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 8); let empty = gtk::Label::new(Some("No notifications")); empty.style_context().add_class("empty");
+    let inner = gtk::Box::new(gtk::Orientation::Vertical, 0); inner.pack_start(&list, false, false, 0); inner.pack_start(&empty, false, false, 0);
+    let sw = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build(); sw.add(&inner); root.pack_start(&sw, true, true, 0);
+
+    let ui = Rc::new(Ui { conn, hist: Default::default(), toasts: Default::default(), dnd: Cell::new(false), open: Cell::new(false), panel: panel.clone(), catcher: catcher.clone(), list, empty, count,
+        wifi: wifi.clone(), bt: bt.clone(), dnd_btn: dnd_btn.clone(), vol: vol.clone(), bri: bri.clone(), syncing: Cell::new(false), clock, date, stats, cpu: RefCell::new((0, 0)) });
+
+    { let u = ui.clone(); catcher.connect_button_press_event(move |_, _| { if u.open.get() { toggle(&u); } glib::Propagation::Stop }); }
+    { let u = ui.clone(); panel.connect_key_press_event(move |_, e| { if e.keyval() == gdk::keys::constants::Escape && u.open.get() { toggle(&u); } glib::Propagation::Proceed }); }
+    { let u = ui.clone(); wifi.connect_clicked(move |b| { let on = !b.style_context().has_class("on"); set_tile(b, on); spawn(&format!("nmcli radio wifi {}", if on { "on" } else { "off" })); let _ = &u; }); }
+    { bt.connect_clicked(move |b| { let on = !b.style_context().has_class("on"); set_tile(b, on); spawn(&format!("bluetoothctl power {}", if on { "on" } else { "off" })); }); }
+    { let u = ui.clone(); dnd_btn.connect_clicked(move |b| { u.dnd.set(!u.dnd.get()); set_tile(b, u.dnd.get()); }); }
+    { let u = ui.clone(); set_b.connect_clicked(move |_| { toggle(&u); spawn("nirisettings"); }); }
+    { let u = ui.clone(); pow_b.connect_clicked(move |_| { toggle(&u); spawn("powermenu"); }); }
+    { let u = ui.clone(); clear.connect_clicked(move |_| { let ids: Vec<u32> = u.hist.borrow().iter().map(|n| n.id).collect(); u.hist.borrow_mut().clear(); for id in ids { emit(&u.conn, "NotificationClosed", &(id, 2)); } render_list(&u); }); }
+    { let u = ui.clone(); debounced(&vol, { let u = u.clone(); move || u.syncing.get() }, |v| spawn(&format!("pamixer --set-volume {v}"))); }
+    { let u = ui.clone(); debounced(&bri, move || u.syncing.get(), |v| spawn(&format!("brightnessctl -c backlight set {}%", v.max(5)))); }
+
+    let _ = icon_image("", 32); // load the icon theme now: doing it on the first open made the panel appear ~1s late
+    glib::timeout_add_local(Duration::from_millis(80), move || {
+        while let Ok(ev) = rx.try_recv() { match ev {
+            Ev::Notify(n) => on_notify(&ui, n),
+            Ev::Close(id) => { remove_toast(&ui, id); ui.hist.borrow_mut().retain(|n| n.id != id); if ui.open.get() { render_list(&ui); } emit(&ui.conn, "NotificationClosed", &(id, 3)); }
+            Ev::Toggle => toggle(&ui) } }
+        glib::ControlFlow::Continue });
+    gtk::main();
+}
+
+fn main() {
+    if std::env::args().nth(1).as_deref() == Some("toggle") {
+        match Connection::session().and_then(|c| c.call_method(Some("local.rsnotify"), "/local/rsnotify", Some("local.rsnotify.Control"), "Toggle", &())) {
+            Ok(_) => {} Err(e) => { eprintln!("rsnotify daemon is not running: {e}"); std::process::exit(1); } }
+        return;
+    }
+    run_daemon();
+}

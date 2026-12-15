@@ -11,7 +11,7 @@ pub fn restart_bar() { spawn(&["bar-run"]); }
 const WIDGETS: &[(&str, &str, &str)] = &[("custom/distro", "App launcher", "Logo button that opens the app menu"), ("niri/workspaces", "Workspaces", "Dots showing your workspaces"), ("niri/window", "Window title", "Name of the focused window"),
     ("clock", "Clock", "Date and time"), ("tray", "System tray", "Icons of background apps"), ("bluetooth", "Bluetooth", ""), ("pulseaudio", "Volume", ""), ("backlight", "Brightness", "Screen brightness, scroll to change"),
     ("network", "Wi-Fi", ""), ("cpu", "CPU usage", ""), ("memory", "Memory usage", ""), ("temperature", "Temperature", "CPU temperature"), ("idle_inhibitor", "Keep awake", "Click to stop the screen from sleeping"),
-    ("custom/battery", "Battery", ""), ("custom/power", "Power button", "Lock, suspend, restart, shut down")];
+    ("custom/battery", "Battery", ""), ("custom/notify", "Control center", "Notifications and quick settings panel"), ("custom/power", "Power button", "Lock, suspend, restart, shut down")];
 const SPACERS: &[(&str, &str, &str)] = &[("custom/spacer", "Spacer", "Small empty gap"), ("custom/spacerw", "Wide spacer", "Large empty gap"), ("custom/sep", "Separator", "Thin vertical line")];
 const SECS: [(&str, &str); 3] = [("left", "Left"), ("center", "Center"), ("right", "Right")];
 fn base_id(i: &str) -> &str { i.split('#').next().unwrap_or(i) }

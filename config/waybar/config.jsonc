@@ -6,7 +6,7 @@
   "spacing": 8,
   "modules-left": ["custom/distro", "niri/workspaces", "niri/window"],
   "modules-center": ["clock", "idle_inhibitor"],
-  "modules-right": ["tray", "bluetooth", "network", "cpu", "memory", "pulseaudio", "custom/battery", "custom/power"],
+  "modules-right": ["tray", "bluetooth", "network", "cpu", "memory", "pulseaudio", "custom/battery", "custom/notify", "custom/power"],
   "idle_inhibitor": { "format": "{icon}", "format-icons": { "activated": "󰅶", "deactivated": "󰿆" }, "tooltip-format-activated": "Screen stays on", "tooltip-format-deactivated": "Screen can sleep" },
   "temperature": { "format": "󰔏 {temperatureC}°C", "critical-threshold": 85, "tooltip": false },
   "custom/distro": { "format": "", "tooltip-format": "Applications", "on-click": "launcher", "on-click-right": "wbmenu power" },
@@ -42,5 +42,6 @@
     "interval": 10,
     "on-click": "wbmenu battery"
   },
+  "custom/notify": { "format": "󰂚", "tooltip": false, "on-click": "rsnotify toggle" },
   "custom/power": { "format": "󰐥", "tooltip": false, "on-click": "wbmenu power" }
 }

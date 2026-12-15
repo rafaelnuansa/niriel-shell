@@ -76,8 +76,8 @@ pub fn auto_arrange(rects: &HashMap<String, [i64; 4]>, vertical: bool) -> HashMa
 fn layout_group(outs: &Value) -> Option<adw::PreferencesGroup> {
     let mut order: Vec<String> = vec![]; let mut m = HashMap::new();
     for (n, o) in outs.as_object()? { if let Some(l) = o["logical"].as_object() { let g = |k: &str| l[k].as_i64().unwrap_or(0); m.insert(n.clone(), [g("x"), g("y"), g("width"), g("height")]); order.push(n.clone()); } }
-    if m.len() < 2 { return None; } order.sort();
-    let rects = Rc::new(RefCell::new(m)); let drag: Rc<RefCell<Option<(String, [i64; 4])>>> = Rc::new(RefCell::new(None));
+    if m.is_empty() { return None; } order.sort();
+    let m_len = m.len(); let rects = Rc::new(RefCell::new(m)); let drag: Rc<RefCell<Option<(String, [i64; 4])>>> = Rc::new(RefCell::new(None));
     let area = gtk::DrawingArea::builder().content_height(230).hexpand(true).build();
     let view = |r: &HashMap<String, [i64; 4]>, w: f64, h: f64| { let x0 = r.values().map(|a| a[0]).min().unwrap() as f64; let y0 = r.values().map(|a| a[1]).min().unwrap() as f64; let x1 = r.values().map(|a| a[0] + a[2]).max().unwrap() as f64; let y1 = r.values().map(|a| a[1] + a[3]).max().unwrap() as f64;
         let (mx, my) = ((x1 - x0) * 0.5 + 200.0, (y1 - y0) * 0.5 + 200.0); let sc = (w / (x1 - x0 + 2.0 * mx)).min(h / (y1 - y0 + 2.0 * my)); (sc, x0 - mx, y0 - my) };
@@ -94,7 +94,7 @@ fn layout_group(outs: &Value) -> Option<adw::PreferencesGroup> {
     { let (rects, drag, apply) = (rects.clone(), drag.clone(), apply.clone()); g.connect_drag_end(move |_, _, _| { let Some((n, _)) = drag.borrow_mut().take() else { return }; let s = snap_rects(&rects.borrow(), &n); rects.borrow_mut().insert(n.clone(), s); apply(vec![n]); }); }
     let frame = gtk::Frame::builder().child(&area).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build(); let row = adw::PreferencesRow::new(); row.set_activatable(false); row.set_child(Some(&frame));
     let arrange = |vertical: bool| { let (rects, apply) = (rects.clone(), apply.clone()); move || { let n = auto_arrange(&rects.borrow(), vertical); let names: Vec<String> = n.keys().cloned().collect(); *rects.borrow_mut() = n; apply(names); } };
-    Some(group("Screen layout", Some("Drag a screen to move it. It snaps to the edge of the others."), &[&w(&row), &w(&action_row("Auto arrange", Some("Line the screens up side by side, in their current order"), "Arrange", arrange(false))), &w(&action_row("Stack vertically", Some("Put the screens on top of each other instead"), "Stack", arrange(true)))]))
+    Some(group("Screen layout", Some(if m_len > 1 { "Drag a screen to move it. It snaps to the edge of the others." } else { "Drag screens to arrange them. Plug in a second screen and it shows up here." }), &[&w(&row), &w(&action_row("Auto arrange", Some("Line the screens up side by side, in their current order"), "Arrange", arrange(false))), &w(&action_row("Stack vertically", Some("Put the screens on top of each other instead"), "Stack", arrange(true)))]))
 }
 pub fn display_page() -> gtk::Widget {
     let outs = niri_json(&["outputs"]); let mut groups = vec![];

@@ -271,7 +271,7 @@ layout {
 // Top bar (native Rust)
 spawn-at-startup "bar-run"
 spawn-at-startup "displaymode" "auto"
-spawn-at-startup "mako"
+spawn-at-startup "rsnotify"
 spawn-at-startup "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1"
 spawn-at-startup "swaybg" "-i" "/home/rafael/Pictures/Wallpapers/133762379_p0.jpg" "-m" "fill"
 spawn-sh-at-startup "wl-paste --watch cliphist store"
@@ -372,6 +372,7 @@ binds {
 
     // Suggested binds for running programs: terminal, app launcher, screen locker.
     Mod+Return hotkey-overlay-title="Open a Terminal: kitty" { spawn "kitty"; }
+    Mod+N hotkey-overlay-title="Notifications and control center" { spawn "rsnotify" "toggle"; }
     Mod+D hotkey-overlay-title="Run an Application" { spawn "launcher"; }
     Mod+Space hotkey-overlay-title="Run an Application" { spawn "launcher"; }
     Mod+Shift+C hotkey-overlay-title="Clipboard history" { spawn-sh "cliphist list | launcher dmenu | cliphist decode | wl-copy"; }
@@ -666,5 +667,17 @@ window-rule {
     background-effect {
         blur true
     }
+}
+layer-rule {
+    match namespace="^launcher$"
+    geometry-corner-radius 18
+}
+layer-rule {
+    match namespace="^notifications$"
+    geometry-corner-radius 18
+}
+layer-rule {
+    match namespace="^controlcenter$"
+    geometry-corner-radius 24
 }
 // <<< nirisettings glass

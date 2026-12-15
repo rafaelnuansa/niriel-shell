@@ -103,7 +103,7 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
     match base {
         "tray" => Some(tray_widget(cfg)),
         "custom/distro" => { let (eb, l) = module_box(id, &conf); l.set_text(&fmt("format", "")); Some(eb.upcast()) }
-        "custom/power" => { let (eb, l) = module_box(id, &conf); l.set_text(&fmt("format", "")); Some(eb.upcast()) }
+        "custom/power" | "custom/notify" => { let (eb, l) = module_box(id, &conf); l.set_text(&fmt("format", "")); Some(eb.upcast()) }
         "clock" => {
             let (eb, l) = module_box(id, &conf); let f = fmt("format", "{:%H:%M}"); let f = f.trim_start_matches("{:").trim_end_matches('}').to_string();
             let tf = fmt("tooltip-format", ""); let tf = tf.trim_start_matches("{:").trim_end_matches('}').to_string(); let eb2 = eb.clone();
