@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.9.1
+- Settings is responsive: below ~780 px wide the page list folds into a button in the header and closes after you pick a page; the window can shrink to phone width.
+- macOS square on-screen display: the icon is now centred.
+
 ## 2.9.0
 - Notifications: five looks with previews (classic, macOS, Material, compact, side bar); each shows the app icon, screenshots and recordings show their picture.
 - New Capture app (`niriel-capture`): screenshots (area, screen, window) and screen recording with optional sound; the control-center Screenshot tile opens it.

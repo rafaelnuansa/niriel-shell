@@ -343,7 +343,7 @@ fn build_osd(style: &str, glyph: &str, title: &str, ptxt: &str, frac: f64) -> gt
     let root = match style {
         "tahoe" => { let r = gtk::Box::new(gtk::Orientation::Vertical, 14); let blocks = gtk::Box::new(gtk::Orientation::Horizontal, 3); blocks.set_halign(gtk::Align::Center); let on = (frac * 16.0).round() as i32;
             for i in 0..16 { let b = gtk::Box::new(gtk::Orientation::Horizontal, 0); b.set_size_request(9, 8); b.style_context().add_class(if i < on { "blk-on" } else { "blk-off" }); blocks.pack_start(&b, false, false, 0); }
-            r.pack_start(&gl("oglyph-big"), false, false, 0); r.pack_start(&blocks, false, false, 0); r }
+            let big = gl("oglyph-big"); big.set_halign(gtk::Align::Center); big.set_margin_end(22); big.set_justify(gtk::Justification::Center); r.set_size_request(200, -1); r.pack_start(&big, false, false, 0); r.pack_start(&blocks, false, false, 0); r }
         "material" => { let r = gtk::Box::new(gtk::Orientation::Vertical, 12); r.pack_start(&lab(ptxt, "opct"), false, false, 0); r.pack_start(&bar(true), false, false, 0); r.pack_start(&gl("oglyph-tonal"), false, false, 0); r }
         "card" => { let r = gtk::Box::new(gtk::Orientation::Vertical, 12); let h = gtk::Box::new(gtk::Orientation::Horizontal, 12); let t = lab(title, "otitle"); t.set_xalign(0.0);
             h.pack_start(&gl("oglyph-tonal"), false, false, 0); h.pack_start(&t, true, true, 0); h.pack_end(&lab(ptxt, "opct"), false, false, 0); let b = bar(false); b.set_size_request(280, 14); r.pack_start(&h, false, false, 0); r.pack_start(&b, false, false, 0); r }

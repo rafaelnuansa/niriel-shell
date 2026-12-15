@@ -182,8 +182,17 @@ fn main() {
         side.select_row(side.row_at_index(PAGES.iter().position(|p| p.0 == start).unwrap_or(0) as i32).as_ref());
         let left = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(240).build(); left.add_css_class("sidebar-pane"); left.append(&search); left.append(&gtk::ScrolledWindow::builder().child(&side).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build());
         let body = gtk::Box::new(gtk::Orientation::Horizontal, 0); body.append(&left); body.append(&gtk::Separator::new(gtk::Orientation::Vertical)); let right = gtk::Box::new(gtk::Orientation::Vertical, 0); right.set_hexpand(true); right.append(&heading); right.append(&stack); body.append(&right); overlay.set_child(Some(&body));
+        // narrow windows: the sidebar hides behind a button in the header, and picking a page closes it
+        let sep = body.first_child().and_then(|c| c.next_sibling()).unwrap(); let narrow = std::rc::Rc::new(std::cell::Cell::new(false));
+        let menu_btn = gtk::ToggleButton::builder().icon_name("sidebar-show-symbolic").tooltip_text("Pages").visible(false).build();
+        { let (l, sp) = (left.clone(), sep.clone()); menu_btn.connect_toggled(move |b| { l.set_visible(b.is_active()); sp.set_visible(b.is_active()); }); }
+        { let (b, n) = (menu_btn.clone(), narrow.clone()); side.connect_row_activated(move |_, _| { if n.get() { b.set_active(false); } }); }
+        let bp = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 780sp").unwrap());
+        { let (l, sp, b, n) = (left.clone(), sep.clone(), menu_btn.clone(), narrow.clone()); bp.connect_apply(move |_| { n.set(true); b.set_visible(true); b.set_active(false); l.set_visible(false); sp.set_visible(false); }); }
+        { let (l, sp, b, n) = (left.clone(), sep.clone(), menu_btn.clone(), narrow.clone()); bp.connect_unapply(move |_| { n.set(false); b.set_visible(false); l.set_visible(true); sp.set_visible(true); }); }
+        win.add_breakpoint(bp); win.set_width_request(360);
         let tv = adw::ToolbarView::new(); let brand = gtk::Box::builder().spacing(8).build(); let logo = gtk::Image::from_icon_name("niriel"); logo.set_pixel_size(20); brand.append(&logo); brand.append(&gtk::Label::builder().label("Niriel").css_classes(["heading"]).build());
-        tv.add_top_bar(&adw::HeaderBar::builder().title_widget(&brand).build()); tv.set_content(Some(&overlay)); win.set_content(Some(&tv)); win.present();
+        let hb = adw::HeaderBar::builder().title_widget(&brand).build(); hb.pack_start(&menu_btn); tv.add_top_bar(&hb); tv.set_content(Some(&overlay)); win.set_content(Some(&tv)); win.present();
         gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(1200), || READY.with(|r| r.set(true)));
     });
     app.run_with_args::<&str>(&[]);
