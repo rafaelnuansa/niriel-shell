@@ -25,6 +25,10 @@ levelbar block.filled { background: @@ACC@@; border-radius: 6px; border: none; }
 levelbar block.empty { background: transparent; border: none; }
 .mi { font-family: "Material Symbols Rounded"; font-size: 22px; }
 button.iconbtn { padding: 8px 0; }
+.slidercard { background: @@TINT@@; border-radius: 16px; padding: 10px 14px; margin: 0 4px; }
+button.mini { padding: 12px 6px; border-radius: 16px; }
+.mglyph { font-size: 22px; }
+.nfi { font-size: 22px; }
 .bigpct { font-size: 30px; font-weight: 800; }
 .big { font-size: 34px; font-weight: bold; }
 button { background: @@TINT@@; border: none; border-radius: @@RB@@px; padding: 8px 14px; min-height: 0; min-width: 0; }
@@ -212,74 +216,49 @@ def network(close):
     return outer
 
 def displayctl(close):
-    """Quick display controls: brightness, scale, screen modes, link to the full settings."""
+    """macOS-style display menu: brightness, appearance + night light tiles, resolution, screen arrangement."""
     outs = json.loads(sh("niri", "msg", "--json", "outputs") or "{}")
-    name = next((n for n, o in outs.items() if o.get("logical")), None)
-    cur = outs.get(name, {}).get("logical", {}).get("scale", 1.0) if name else 1.0
+    name = next((n for n, o in outs.items() if o.get("logical")), None); o = outs.get(name, {}) if name else {}
+    cur = o.get("logical", {}).get("scale", 1.0) if name else 1.0
+    try: m = o["modes"][o["current_mode"]]; pw, ph = m["width"], m["height"]
+    except (KeyError, IndexError, TypeError): pw, ph = 0, 0
     mx = float(sh("brightnessctl", "-c", "backlight", "max") or 0); now = float(sh("brightnessctl", "-c", "backlight", "get") or 0)
-    kids = [label("Display", "title")]
+    kids = [header("Display")]
     if mx:
-        sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 5, 100, 1); sc.set_draw_value(False); sc.set_value(round(now * 100 / mx)); sc.set_size_request(280, 24)
+        sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 5, 100, 1); sc.set_draw_value(False); sc.set_value(round(now * 100 / mx))
         sc.connect("value-changed", lambda s: spawn("brightnessctl", "-c", "backlight", "set", f"{int(s.get_value())}%"))
-        kids += [label("󰃠  Brightness", "sub"), sc]
-    if name:
-        kids += [label("Scale", "sub"), hbox(*[chip(t, lambda v=v: (spawn("niri", "msg", "output", name, "scale", str(v)), close()), on=abs(cur - v) < 0.01) for t, v in (("Large", 2.0), ("1.5×", 1.5), ("Default", 1.0), ("Space", 0.8))], homog=True)]
-    if len(outs) > 1: kids += [label("Screens", "sub"), hbox(chip("Mirror", lambda: (spawn("displaymode", "apply", "mirror"), close())), chip("Extend", lambda: (spawn("displaymode", "apply", "extend"), close())), homog=True),
-             hbox(chip("Only this", lambda: (spawn("displaymode", "apply", "laptop"), close())), chip("Only external", lambda: (spawn("displaymode", "apply", "external"), close())), homog=True)]
-    kids += [Gtk.Separator(), row("Display settings…", lambda: (spawn("nirisettings", "display"), close()))]
-    return box(*kids)
-
-def bluetooth(close):
-    on = "Powered: yes" in sh("bluetoothctl", "show")
-    outer = box(spacing=4)
-    def rebuild():
-        for c in outer.get_children(): outer.remove(c)
-        fresh = bluetooth(close)
-        for k in fresh.get_children(): fresh.remove(k); outer.pack_start(k, False, False, 0)
-        outer.show_all()
-    def toggle(a):
-        spawn("bluetoothctl", "power", "on" if a else "off"); GLib.timeout_add(1200, lambda: (rebuild(), False)[1])
-    kids = [header("Bluetooth", switch(on, toggle))]
-    if on:
-        devs = [l.split(" ", 2) for l in sh("bluetoothctl", "devices").splitlines() if l.startswith("Device ")]
-        info = {d[1]: sh("bluetoothctl", "info", d[1]) for d in devs}
-        paired = [(d[1], d[2], "Connected: yes" in info[d[1]]) for d in devs if "Paired: yes" in info[d[1]]]
-        def act(mac, conn): spawn("bluetoothctl", "disconnect" if conn else "connect", mac); GLib.timeout_add(2500, lambda: (rebuild(), False)[1])
-        if paired:
-            kids.append(section("My devices"))
-            for mac, name, conn in sorted(paired, key=lambda x: not x[2]):
-                kids.append(item("󰂱" if conn else "󰂯", name, "Connected" if conn else "Not connected", conn, lambda m=mac, c=conn: act(m, c)))
-        else: kids.append(section("No paired devices"))
-    else: kids.append(section("Bluetooth is off"))
-    kids += [Gtk.Separator(), item("󰒓", "Bluetooth settings…", cb=lambda: (spawn("nirisettings", "bluetooth"), close()))]
-    for k in kids: outer.pack_start(k, False, False, 0)
-    return outer
-
-def battery(close):
-    rd = lambda f, d="": open(f"{BAT}/{f}").read().strip() if os.path.exists(f"{BAT}/{f}") else d
-    cap, st, lim = rd("capacity", "?"), rd("status"), rd("charge_control_end_threshold", "100")
-    cur = sh("powerprofilesctl", "get")
-    def setlim(v): open(f"{BAT}/charge_control_end_threshold", "w").write(str(v)); close()
-    lvl = Gtk.LevelBar(); lvl.set_min_value(0); lvl.set_max_value(100); lvl.set_value(int(cap) if cap.isdigit() else 0); lvl.set_margin_start(8); lvl.set_margin_end(8)
-    head = Gtk.Box(spacing=8); head.set_margin_start(8); head.pack_start(label(f"{cap}%", "bigpct"), False, False, 0); head.pack_end(label(st, "sub"), False, False, 8)
-    profs = [("power-saver", "󰌪", "Power Saver", "Longer battery life"), ("balanced", "󰗑", "Balanced", "Everyday use"), ("performance", "󱐋", "Performance", "Fastest, uses more power")]
-    kids = [header("Battery"), head, lvl, section("Power mode")]
-    kids += [item(g, t, d, cur == p, lambda p=p: (spawn("powerprofilesctl", "set", p), close())) for p, g, t, d in profs]
-    kids += [section("Charge limit"), hbox(*[chip(f"{v}%", lambda v=v: setlim(v), on=lim == str(v)) for v in (60, 80, 100)], homog=True)]
-    kids += [Gtk.Separator(), item("󰒓", "Battery settings…", cb=lambda: (spawn("nirisettings", "power"), close()))]
+        card = Gtk.Box(spacing=10); card.get_style_context().add_class("slidercard")
+        card.pack_start(label("󰃞", "bglyph", 0.5), False, False, 0); card.pack_start(sc, True, True, 0); card.pack_start(label("󰃠", "bglyph", 0.5), False, False, 0)
+        kids += [section("Brightness"), card]
+    try: dark = json.load(open(f"{HOME}/.config/nirisettings/settings.json")).get("scheme", "dark") != "light"
+    except (OSError, ValueError): dark = True
+    def flip():
+        path = f"{HOME}/.config/nirisettings/settings.json"
+        try: d = json.load(open(path))
+        except (OSError, ValueError): d = {}
+        d["scheme"] = "light" if dark else "dark"; json.dump(d, open(path, "w")); spawn("nirisettings", "--apply-theme"); close()
+    night = subprocess.run(["pgrep", "-x", "wlsunset"], capture_output=True).returncode == 0
+    def toggle_night():
+        if night: subprocess.run(["pkill", "-x", "wlsunset"])
+        else: spawn("wlsunset", "-t", "4000", "-T", "4001")
+        close()
+    def mini(glyph, text, on, cb):
+        b = Gtk.Button(); c = b.get_style_context(); c.add_class("mini")
+        if on: c.add_class("on")
+        b.add(box(label(glyph, "mglyph", 0.5), label(text, None, 0.5), spacing=4)); b.connect("clicked", lambda _b: cb()); return b
+    kids += [hbox(mini("󰔎" if dark else "󰖨", "Dark mode" if dark else "Light mode", dark, flip), mini("󰌵", "Night light", night, toggle_night), homog=True, spacing=8)]
+    if name and pw:
+        kids.append(section("Resolution"))
+        for t, g, v in (("Larger Text", "󰉬", 2.0), ("Large", "󰉫", 1.5), ("Default", "󰉪", 1.0), ("More Space", "󰉩", 0.8)):
+            kids.append(item(g, t, f"{round(pw / v)} × {round(ph / v)}", abs(cur - v) < 0.01, lambda v=v: (spawn("niri", "msg", "output", name, "scale", str(v)), close())))
+    if len(outs) > 1:
+        try: mode = open(os.path.expanduser("~/.local/state/displaymode")).read().strip()
+        except OSError: mode = "extend"
+        kids.append(section("Screens"))
+        for key, g, t, sub in (("mirror", "󰍺", "Mirror", "Same picture on both"), ("extend", "󰍹", "Extend", "Extra desktop space"), ("laptop", "󰌢", "Only this screen", "Turn the other off"), ("external", "󰍹", "Only external", "Turn this one off")):
+            kids.append(item(g, t, sub, mode == key, lambda k=key: (spawn("displaymode", "apply", k), close())))
+    kids += [Gtk.Separator(), item("󰒓", "Display settings…", cb=lambda: (spawn("nirisettings", "display"), close()))]
     return box(*kids, spacing=4)
-
-def power(close):
-    """Centred, macOS-style: big tiles instead of a dropdown."""
-    acts = [("lock", "\U000F033E", "Lock", "swaylock", ["swaylock", "-f"], False), ("sleep", "\U000F04B2", "Sleep", "Suspend to RAM", ["systemctl", "suspend"], False),
-            ("out", "\U000F0343", "Log out", "End this session", ["niri", "msg", "action", "quit", "--skip-confirmation"], False),
-            ("restart", "\U000F0709", "Restart", "Reboot the computer", ["systemctl", "reboot"], False), ("off", "\U000F0425", "Shut down", "Power off", ["systemctl", "poweroff"], True)]
-    def tile(g, t, sub, cmd, danger):
-        b = Gtk.Button(); c = b.get_style_context(); c.add_class("tile")
-        if danger: c.add_class("danger")
-        b.add(box(label(g, "glyph", 0.5), label(t, "dtitle", 0.5), label(sub, "sub", 0.5), spacing=6))
-        b.connect("clicked", lambda _b: (spawn(*cmd), close())); return b
-    return box(label("Power", "dtitle", 0.5), hbox(*[tile(g, t, sub, cmd, d) for _k, g, t, sub, cmd, d in acts], spacing=10, homog=True), label("Esc to close", "sub", 0.5), spacing=16)
 
 ICONS = "apps grid_view rocket_launch home menu dashboard bolt star favorite terminal code public explore widgets hub deployed_code pets spa eco local_fire_department diamond auto_awesome psychology bug_report sports_esports music_note folder search settings memory flutter_dash android token change_history circle square cloud lightbulb shield".split()
 def iconpick(close, module):
@@ -300,8 +279,15 @@ def iconpick(close, module):
         b = Gtk.Button(); b.get_style_context().add_class("flat"); b.get_style_context().add_class("iconbtn")
         if n == cur: b.get_style_context().add_class("on")
         b.add(label(n, "mi", 0.5)); b.set_tooltip_text(n.replace("_", " ")); b.connect("clicked", lambda _b, n=n: save(n)); grid.attach(b, i % 6, i // 6, 1, 1)
+    DISTROS = [("f385", "CachyOS"), ("f303", "Arch"), ("f322", "EndeavourOS"), ("f312", "Manjaro"), ("f337", "Garuda"), ("f306", "Debian"), ("f31b", "Ubuntu"), ("f30e", "Linux Mint"), ("f32a", "Pop!_OS"), ("f327", "Kali"),
+               ("f30a", "Fedora"), ("f313", "NixOS"), ("f314", "openSUSE"), ("f30d", "Gentoo"), ("f300", "Alpine"), ("f31f", "Artix"), ("f17c", "Linux"), ("f179", "Apple"), ("f17a", "Windows")]
+    dg = Gtk.Grid(row_spacing=4, column_spacing=4, column_homogeneous=True)
+    for i, (cp, nm) in enumerate(DISTROS):
+        b = Gtk.Button(); b.get_style_context().add_class("flat"); b.get_style_context().add_class("iconbtn")
+        if cur == "nf:" + cp: b.get_style_context().add_class("on")
+        b.add(label(chr(int(cp, 16)), "nfi", 0.5)); b.set_tooltip_text(nm); b.connect("clicked", lambda _b, cp=cp: save("nf:" + cp)); dg.attach(b, i % 6, i // 6, 1, 1)
     ent = Gtk.Entry(); ent.set_placeholder_text("Other Material icon name"); ent.connect("activate", lambda e: save("".join(c for c in e.get_text() if c.isalnum() or c == "_")))
-    return box(header("Change icon"), grid, ent, hbox(chip("Use default icon", lambda: save("")), chip("Browse names", lambda: (spawn("xdg-open", "https://fonts.google.com/icons?icon.set=Material+Symbols"), close())), homog=True), spacing=10)
+    return box(header("Change icon"), section("Distro logos"), dg, section("Material icons"), grid, ent, hbox(chip("Use default icon", lambda: save("")), chip("Browse names", lambda: (spawn("xdg-open", "https://fonts.google.com/icons?icon.set=Material+Symbols"), close())), homog=True), spacing=10)
 
 def display(close):
     try: cur = open(os.path.expanduser("~/.local/state/displaymode")).read().strip()

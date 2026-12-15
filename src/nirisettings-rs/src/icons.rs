@@ -66,6 +66,7 @@ pub fn override_for(id: &str) -> Option<String> {
 pub fn with_override(name: &str, s: &str) -> String {
     let mut it = s.chars(); let first = it.clone().next().map(|c| (c as u32 >= 0xE000 && (c as u32) <= 0xF8FF) || c as u32 >= 0xF0000).unwrap_or(false);
     let rest = if first { it.next(); it.as_str().to_string() } else { s.to_string() };
+    if let Some(cp) = name.strip_prefix("nf:").and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32) { let esc = rest.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;"); return format!("{cp}{esc}"); }
     let esc = rest.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     format!("<span font_family=\"Material Symbols Rounded\" size=\"large\">{}</span>{}", name.replace(|c: char| !(c.is_ascii_alphanumeric() || c == '_'), ""), esc)
 }

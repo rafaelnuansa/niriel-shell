@@ -165,9 +165,9 @@ fn icon_group() -> adw::PreferencesGroup {
     for (id, title) in mods {
         let r = adw::EntryRow::builder().title(format!("{title} icon")).show_apply_button(true).text(cur[id].as_str().unwrap_or("")).build();
         let pre = gtk::Label::new(None); pre.set_width_chars(2); r.add_prefix(&pre);
-        let show = { let pre = pre.clone(); move |n: &str| pre.set_markup(&format!("<span font_family=\"Material Symbols Rounded\" size=\"16pt\">{}</span>", gtk::glib::markup_escape_text(n))) }; show(cur[id].as_str().unwrap_or(""));
+        let show = { let pre = pre.clone(); move |n: &str| { if let Some(c) = n.strip_prefix("nf:").and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32) { pre.set_markup(&format!("<span size=\"16pt\">{c}</span>")) } else { pre.set_markup(&format!("<span font_family=\"Material Symbols Rounded\" size=\"16pt\">{}</span>", gtk::glib::markup_escape_text(n))) } } }; show(cur[id].as_str().unwrap_or(""));
         r.connect_changed({ let show = show.clone(); move |e| show(e.text().trim()) });
-        r.connect_apply(move |e| { let mut d = json_file(&app_file()); let n: String = e.text().trim().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+        r.connect_apply(move |e| { let mut d = json_file(&app_file()); let n: String = e.text().trim().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == ':').collect();
             if n.is_empty() { if let Some(o) = d["bar_icon"].as_object_mut() { o.remove(id); } } else { d["bar_icon"][id] = serde_json::json!(n); }
             json_set(&app_file(), "bar_icon", d["bar_icon"].clone()); restart_bar(); toast("Changed · press Apply to keep"); });
         rows.push(r.upcast());
