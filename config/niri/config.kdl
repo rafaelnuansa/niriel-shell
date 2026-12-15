@@ -685,7 +685,7 @@ layer-rule {
 }
 // <<< nirisettings glass
 
-// Alt+Tab window switcher (niri built-in). Colours follow the accent from Niri Rust.
+// Alt+Tab window switcher (niri built-in). Colours follow the accent from Niriel.
 recent-windows {
     open-delay-ms 80
     highlight {

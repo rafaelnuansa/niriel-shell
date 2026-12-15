@@ -180,7 +180,7 @@ pub fn behavior_page() -> gtk::Widget {
     let se = adw::EntryRow::builder().title("Screenshot folder").build(); se.set_text(&sdir);
     se.connect_changed(|e| { if !ready() { return; } let t = e.text().to_string(); later("shot", 800, move || { edit(|c| rep(c, &re(r#"(?m)^(screenshot-path ")[^"]*?(/[^/"]*")"#), |m| format!("{}{}{}", &m[1], t.trim_end_matches('/'), &m[2]))); }); });
     page(&[
-        group("Animations", Some("Window, workspace and overview motion in niri, plus the panels and menus of Niri Rust"), &[&inverse_switch("Animations", Some("Turn off for instant changes"), &["animations"], "off"),
+        group("Animations", Some("Window, workspace and overview motion in niri, plus the panels and menus of Niriel"), &[&inverse_switch("Animations", Some("Turn off for instant changes"), &["animations"], "off"),
             &line_spin("Animation speed", Some("1 = normal, higher is slower, lower is faster"), &["animations"], "slowdown", 0.2, 4.0, 0.1, 1.0, 1)]),
         group("Windows and apps", None, &[&w(&switch_row("Ask apps to skip their own title bars", Some("Apps draw cleaner, niri-style borders (restart apps to apply)"), top_get("prefer-no-csd").0, |on| { top_set("prefer-no-csd", None, on); })),
             &inverse_switch("Show shortcut hint at startup", Some("The 'Important hotkeys' pop-up"), &["hotkey-overlay"], "skip-at-startup"),
@@ -258,7 +258,7 @@ pub fn about_page() -> gtk::Widget {
     let osr = rd("/etc/os-release"); let pretty = re(r#"(?m)^PRETTY_NAME="?([^"\n]*)"?"#).captures(&osr).map(|m| m[1].to_string()).unwrap_or("?".into());
     let hero = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).halign(gtk::Align::Center).margin_top(24).margin_bottom(8).build();
     let img = gtk::Image::from_icon_name("preferences-system-symbolic"); img.set_pixel_size(72); hero.append(&img);
-    let t = gtk::Label::new(Some("Niri Rust")); t.add_css_class("hero"); hero.append(&t); let v = gtk::Label::new(Some("Version 2.0 · native Rust")); v.add_css_class("dim-label"); hero.append(&v);
+    let t = gtk::Label::new(Some("Niriel")); t.add_css_class("hero"); hero.append(&t); let v = gtk::Label::new(Some("Version 2.0 · native Rust")); v.add_css_class("dim-label"); hero.append(&v);
     let hb = adw::PreferencesGroup::new(); hb.add(&hero);
     let ab = group("", None, &[&w(&ar("Created by", Some("Rafael Nuansa Ramadhon"))), &w(&ar("From", Some("Indonesia 🇮🇩"))), &w(&ar("What it is", Some("A friendly control panel for the niri compositor, the top bar and the desktop around it. Everything you change is saved in plain config files, so nothing is locked in.")))]);
     let sy = group("This system", None, &[&w(&ar("Distribution", Some(&pretty))), &w(&ar("niri", Some(&run(&["niri", "--version"])))), &w(&ar("Kernel", Some(&run(&["uname", "-r"])))),

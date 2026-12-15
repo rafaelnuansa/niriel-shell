@@ -1,7 +1,7 @@
 [SddmGreeterTheme]
-Name=Niri Rust
-Description=Login screen that follows the Niri Rust theme (scheme, accent, wallpaper)
-Author=Niri Rust
+Name=Niriel
+Description=Login screen that follows the Niriel theme (scheme, accent, wallpaper)
+Author=Niriel
 Type=sddm-theme
 Version=1.0
 Website=

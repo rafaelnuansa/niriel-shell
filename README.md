@@ -1,4 +1,6 @@
-# Niri Rust
+# Niriel
+
+**Niri Shell with Rust by Rafael**: a complete desktop shell for the niri compositor, written in Rust (bar, launcher, notifications and control center, dock, volume and brightness popups, login theme and a settings app).
 
 A pure-niri desktop on CachyOS/Arch, with the shell written in Rust:
 
@@ -8,7 +10,7 @@ A pure-niri desktop on CachyOS/Arch, with the shell written in Rust:
 | **rslauncher** | Command-palette launcher |
 | **rsnotify** | Notification daemon (replaces mako) and control center: `rsnotify toggle` or `Super+N`. Popups can sit in any corner |
 | **rsdock** | Dock: pinned apps, running windows, magnify on hover, bottom/left/right |
-| **nirisettings** ("Niri Rust") | GTK4/libadwaita settings app for all of the above, plus niri itself |
+| **nirisettings** ("Niriel") | GTK4/libadwaita settings app for all of the above, plus niri itself |
 | `wbpanel`, `displaymode` | Python popups (Wi-Fi, volume, battery, power) and the Win+P display switcher, themed from the same settings |
 | `niri-idle` | Starts swayidle from the times saved in settings |
 | `sddm/niri-rust` | Login theme that follows your scheme, accent and wallpaper (installed from Lock & screensaver) |

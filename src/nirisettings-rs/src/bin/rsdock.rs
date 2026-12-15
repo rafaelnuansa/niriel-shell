@@ -1,5 +1,5 @@
 //! Native Rust dock (GTK3 + layer-shell). Pinned apps + running windows from niri; settings live in
-//! ~/.config/nirisettings/settings.json under "dock" and are picked up within a second (edit them in Niri Rust > Dock).
+//! ~/.config/nirisettings/settings.json under "dock" and are picked up within a second (edit them in Niriel > Dock).
 use gio::prelude::*;
 use gtk::prelude::*;
 use gtk_layer_shell::{Edge, Layer, LayerShell};
@@ -29,10 +29,10 @@ fn load() -> Cfg {
 fn default_pins() -> Vec<String> {
     ["brave-browser.desktop", "Alacritty.desktop", "kitty.desktop", "thunar.desktop", "org.gnome.Nautilus.desktop", "nirirust.desktop"].iter().filter(|id| gio::DesktopAppInfo::new(id).is_some()).map(|s| s.to_string()).collect()
 }
-/// A launcher entry for Niri Rust itself, so it can be pinned like any app.
+/// A launcher entry for Niriel itself, so it can be pinned like any app.
 fn ensure_desktop_file() {
     let dir = format!("{}/.local/share/applications", home()); let f = format!("{dir}/nirirust.desktop");
-    if !std::path::Path::new(&f).exists() { let _ = std::fs::create_dir_all(&dir); let _ = std::fs::write(f, "[Desktop Entry]\nType=Application\nName=Niri Rust\nComment=Settings for niri, the bar and the desktop\nExec=nirisettings\nIcon=preferences-system\nCategories=Settings;\nStartupWMClass=local.nirisettings\n"); }
+    if !std::path::Path::new(&f).exists() { let _ = std::fs::create_dir_all(&dir); let _ = std::fs::write(f, "[Desktop Entry]\nType=Application\nName=Niriel\nComment=Settings for niri, the bar and the desktop\nExec=nirisettings\nIcon=preferences-system\nCategories=Settings;\nStartupWMClass=local.nirisettings\n"); }
 }
 
 struct Item { key: String, app: Option<gio::AppInfo>, wins: Vec<(u64, bool, String)>, pinned: bool }

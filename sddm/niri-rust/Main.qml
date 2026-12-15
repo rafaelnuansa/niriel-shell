@@ -1,8 +1,8 @@
 import QtQuick
 import QtQuick.Controls
 
-// Niri Rust login screen, macOS style: no card, big clock, round avatar, pill password field.
-// Colours, wallpaper and corner radius come from theme.conf, written by Niri Rust > Lock & screensaver.
+// Niriel login screen, macOS style: no card, big clock, round avatar, pill password field.
+// Colours, wallpaper and corner radius come from theme.conf, written by Niriel > Lock & screensaver.
 Rectangle {
     id: root
     width: 1920; height: 1080

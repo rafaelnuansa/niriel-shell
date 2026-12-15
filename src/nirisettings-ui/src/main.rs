@@ -1,4 +1,4 @@
-//! Niri Rust: a GTK4/libadwaita app that edits ~/.config/niri/config.kdl (niri live-reloads it).
+//! Niriel: a GTK4/libadwaita app that edits ~/.config/niri/config.kdl (niri live-reloads it).
 //! Every change is validated with `niri validate` and rolled back if invalid. usage: nirisettings [page]
 mod util; mod pages1; mod pages2; mod pages3; mod pages4; mod pages5; mod pages6; mod pages7;
 use gtk4 as gtk; use gtk::prelude::*; use libadwaita as adw; use adw::prelude::*;
@@ -123,12 +123,12 @@ fn main() {
     let app = adw::Application::builder().application_id("local.nirisettings").flags(gtk::gio::ApplicationFlags::NON_UNIQUE).build();
     app.connect_activate(move |app| {
         apply_scheme(json_file(&app_file())["scheme"].as_str() == Some("light"));
-        let win = adw::ApplicationWindow::builder().application(app).title("Niri Rust").default_width(1000).default_height(700).build();
+        let win = adw::ApplicationWindow::builder().application(app).title("Niriel").default_width(1000).default_height(700).build();
         let overlay = adw::ToastOverlay::new(); set_toast(overlay.clone());
         let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).hexpand(true).build();
         let side = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build(); side.add_css_class("sidebar-list");
         let search = gtk::SearchEntry::builder().placeholder_text("Search settings").margin_start(14).margin_end(14).margin_top(6).margin_bottom(4).build();
-        let title = gtk::Label::builder().label("Niri Rust").xalign(0.0).margin_start(22).margin_top(10).margin_bottom(2).build(); title.add_css_class("hero");
+        let title = gtk::Label::builder().label("Niriel").xalign(0.0).margin_start(22).margin_top(10).margin_bottom(2).build(); title.add_css_class("hero");
         let heading = gtk::Label::builder().xalign(0.0).build(); heading.add_css_class("page-title"); stack.set_vexpand(true);
         // pages are built when first opened, so start-up stays light
         let built = std::rc::Rc::new(std::cell::RefCell::new(std::collections::HashSet::<&str>::new()));
@@ -183,7 +183,7 @@ fn main() {
             let (w2, snap, closing) = (w.clone(), snap.clone(), closing.clone());
             d.connect_response(None, move |_, r| { if r == "discard" { for (p, t) in snap.borrow().iter() { put(p, t.as_deref()); } pages3::restart_bar(); } closing.set(true); w2.close(); });
             d.present(Some(w)); gtk::glib::Propagation::Stop }); }
-        let tv = adw::ToolbarView::new(); tv.add_bottom_bar(&actions); tv.add_top_bar(&adw::HeaderBar::builder().title_widget(&gtk::Label::new(Some("Niri Rust"))).build()); tv.set_content(Some(&overlay)); win.set_content(Some(&tv)); win.present();
+        let tv = adw::ToolbarView::new(); tv.add_bottom_bar(&actions); tv.add_top_bar(&adw::HeaderBar::builder().title_widget(&gtk::Label::new(Some("Niriel"))).build()); tv.set_content(Some(&overlay)); win.set_content(Some(&tv)); win.present();
         gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(1200), || READY.with(|r| r.set(true)));
     });
     app.run_with_args::<&str>(&[]);
