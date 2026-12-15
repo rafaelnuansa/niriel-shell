@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Comment=Browse files and folders
+Exec=niriel-files %U
+Icon=system-file-manager
+Categories=Utility;System;FileManager;
+MimeType=inode/directory;

@@ -46,17 +46,17 @@ fn main() {
     let alpha = u8::from_str_radix(bg.get(6..8).unwrap_or("ff"), 16).unwrap_or(255) as f32 / 255.0; let _ = &sel;
     let css = format!("* {{ font-family: \"{family}\"; font-size: {size}px; color: #fafafa; text-shadow: none; box-shadow: none; }} window {{ background: transparent; }} \
         #card {{ background: rgba(9,9,11,{alpha:.2}); border-radius: {radius}px; border: 1px solid #27272a; padding: 0; }} \
-        #head {{ border-bottom: 1px solid #27272a; padding: 4px 14px; }} #head image {{ color: #71717a; }} \
-        entry {{ background: transparent; border: none; padding: 10px 4px; font-size: {}px; min-height: 0; caret-color: #fafafa; }} entry placeholder {{ color: #71717a; }} \
-        #list {{ padding: 6px; }} list, row {{ background: transparent; }} .group {{ color: #71717a; font-size: {}px; font-weight: 500; padding: 8px 10px 4px 10px; }} \
-        row {{ border-radius: {}px; padding: 0 10px; min-height: {lh}px; }} row:selected {{ background: #27272a; }} row:selected label {{ color: #fafafa; }} .sub {{ color: #71717a; font-size: {}px; }} \
-        #foot {{ border-top: 1px solid #27272a; padding: 8px 14px; }} .hint {{ color: #71717a; font-size: {}px; }} .kbd {{ background: #27272a; color: #a1a1aa; border-radius: 4px; padding: 0 5px; font-size: {}px; }}",
+        #head {{ border-bottom: 1px solid #27272a; padding: 4px 14px; }} #head image {{ color: #f4f4f5; opacity: 1; }} \
+        entry {{ background: transparent; border: none; padding: 10px 4px; font-size: {}px; min-height: 0; caret-color: #fafafa; }} entry placeholder {{ color: #c9c9d3; }} \
+        #list {{ padding: 6px; }} list, row {{ background: transparent; }} .group {{ color: #a8a8b3; font-size: {}px; font-weight: 500; padding: 8px 10px 4px 10px; }} \
+        row {{ border-radius: {}px; padding: 0 10px; min-height: {lh}px; }} row:selected {{ background: #27272a; }} row:selected label {{ color: #fafafa; }} .sub {{ color: #a8a8b3; font-size: {}px; }} \
+        #foot {{ border-top: 1px solid #27272a; padding: 8px 14px; }} .hint {{ color: #a8a8b3; font-size: {}px; }} .kbd {{ background: #3f3f46; color: #e4e4e7; border-radius: 4px; padding: 0 5px; font-size: {}px; }}",
         size + 2, (size - 3).max(9), (radius - 8).max(4).min(8), (size - 3).max(9), (size - 3).max(9), (size - 4).max(8));
     // theme: scheme + accent come from niri settings (same file the control center reads)
     let st: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{}/.config/nirisettings/settings.json", home())).unwrap_or_default()).unwrap_or_default();
     let light = st["scheme"].as_str() == Some("light"); let acc = st["accent"].as_str().unwrap_or("#6750a4").to_string();
     let mixc = |a: &str, b: &str, t: f64| { let p = |h: &str| [1, 3, 5].map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0) as f64); let (x, y) = (p(a), p(b)); format!("#{:02x}{:02x}{:02x}", (x[0] + (y[0] - x[0]) * t) as u8, (x[1] + (y[1] - x[1]) * t) as u8, (x[2] + (y[2] - x[2]) * t) as u8) };
-    let css = if light { css.replace("row:selected { background: #27272a; }", &format!("row:selected {{ background: {}; }}", mixc(&acc, "#ffffff", 0.82))).replace("#fafafa", "#1d1b20").replace("rgba(9,9,11,", &format!("rgba({},", st["surf"]["light"].as_str().unwrap_or("254,247,255"))).replace("#27272a", "rgba(0,0,0,.10)").replace("#71717a", "#625b71").replace("#a1a1aa", "#49454f") }
+    let css = if light { css.replace("row:selected { background: #27272a; }", &format!("row:selected {{ background: {}; }}", mixc(&acc, "#ffffff", 0.82))).replace("#fafafa", "#1d1b20").replace("rgba(9,9,11,", &format!("rgba({},", st["surf"]["light"].as_str().unwrap_or("254,247,255"))).replace("#27272a", "rgba(0,0,0,.10)").replace("#a8a8b3", "#625b71").replace("#a1a1aa", "#49454f") }
         else { css.replace("row:selected { background: #27272a; }", &format!("row:selected {{ background: {}; }}", mixc(&acc, "#141218", 0.65))).replace("rgba(9,9,11,", &format!("rgba({},", st["surf"]["dark"].as_str().unwrap_or("9,9,11"))) };
     let grid = !dmenu && st["launcher_layout"].as_str() == Some("grid");
     let geti = |k: &str, d: i64| st[k].as_i64().unwrap_or(d); let getb = |k: &str| st[k].as_bool().unwrap_or(true);
@@ -91,7 +91,7 @@ fn main() {
     let list = gtk::ListBox::new(); let flow = gtk::FlowBox::new(); flow.set_homogeneous(true); flow.set_min_children_per_line(cols as u32); flow.set_max_children_per_line(cols as u32); flow.set_selection_mode(gtk::SelectionMode::Single); flow.set_activate_on_single_click(true);
     let vh = if grid { grid_rows * (grid_icon + size + 34) } else { lh * lines };
     let sw = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).min_content_height(vh).max_content_height(vh).build(); if grid { sw.add(&flow) } else { sw.add(&list) }
-    let head = gtk::Box::new(gtk::Orientation::Horizontal, 8); head.set_widget_name("head"); head.pack_start(&gtk::Image::from_icon_name(Some("system-search-symbolic"), gtk::IconSize::Button), false, false, 0); head.pack_start(&entry, true, true, 0);
+    let head = gtk::Box::new(gtk::Orientation::Horizontal, 8); head.set_widget_name("head"); { let si = gtk::Image::from_icon_name(Some("system-search-symbolic"), gtk::IconSize::Button); si.set_pixel_size(20); head.pack_start(&si, false, false, 0); } head.pack_start(&entry, true, true, 0);
     let group = gtk::Label::new(Some(if dmenu { "Results" } else { "Applications" })); group.set_xalign(0.0); group.style_context().add_class("group");
     let lbox = gtk::Box::new(gtk::Orientation::Vertical, 0); lbox.set_widget_name("list"); lbox.pack_start(&group, false, false, 0); lbox.pack_start(&sw, true, true, 0);
     let foot = gtk::Box::new(gtk::Orientation::Horizontal, 6); foot.set_widget_name("foot");

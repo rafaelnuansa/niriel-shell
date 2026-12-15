@@ -64,6 +64,23 @@ fn edit_layout(f: impl FnOnce(&mut [Vec<String>; 3])) {
     for (i, sec) in secs().iter().enumerate().rev() { if let Some((a, b)) = array_span(&t, sec) { let body = lay[i].iter().map(|x| format!("\"{x}\"")).collect::<Vec<_>>().join(", "); t.replace_range(a..b, &body); } }
     let _ = std::fs::write(cfg_path(), t); spawn("bar-run");
 }
+thread_local! { static EDIT_W: RefCell<std::collections::HashMap<String, gtk::Box>> = RefCell::new(Default::default()); static EDIT_SEC: RefCell<Vec<gtk::Box>> = RefCell::new(vec![]); }
+/// Drop in edit mode: save the new order and move the widget right where it landed. The bar is not restarted, so nothing flashes or jumps.
+/// `at` = Some((target id, after?)) next to a module, None = end of section `si`.
+fn edit_move(dragged: &str, at: Option<(&str, bool)>, si: usize) {
+    let (d, t) = (dragged.to_string(), at.map(|(i, a)| (i.to_string(), a)));
+    let t2 = t.clone();
+    let _ = std::fs::write(cfg_path(), { let mut lay = read_layout(); for sec in lay.iter_mut() { sec.retain(|x| *x != d); }
+        match &t2 { Some((me, after)) => { for sec in lay.iter_mut() { if let Some(p) = sec.iter().position(|x| x == me) { sec.insert(if *after { p + 1 } else { p }, d.clone()); break; } } } None => lay[si].push(d.clone()) }
+        let mut text = std::fs::read_to_string(cfg_path()).unwrap_or_default();
+        for (i, sec) in secs().iter().enumerate().rev() { if let Some((a, b)) = array_span(&text, sec) { let body = lay[i].iter().map(|x| format!("\"{x}\"")).collect::<Vec<_>>().join(", "); text.replace_range(a..b, &body); } } text });
+    EDIT_W.with(|m| { let m = m.borrow(); let Some(w) = m.get(&d) else { return }; let Some(old) = w.parent().and_then(|p| p.downcast::<gtk::Box>().ok()) else { return };
+        match t.and_then(|(id, after)| m.get(&id).map(|o| (o.clone(), after))) {
+            Some((o, after)) => { let Some(par) = o.parent().and_then(|p| p.downcast::<gtk::Box>().ok()) else { return };
+                old.remove(w); if after { par.insert_child_after(w, Some(&o)); } else { par.insert_child_after(w, o.prev_sibling().as_ref()); } }
+            None => { let Some(sb) = EDIT_SEC.with(|v| v.borrow().get(si).cloned()) else { return }; old.remove(w); sb.append(w); } }
+        EDIT_SEC.with(|v| for sb in v.borrow().iter() { if sb.first_child().is_some() { sb.add_css_class("sec"); } else { sb.remove_css_class("sec"); } }); });
+}
 fn overflow_menu(anchor: &gtk::Widget, labels: Vec<String>, cb: Rc<dyn Fn(i32)>) {
     let entries = labels.iter().enumerate().map(|(i, l)| traymenu::Entry { id: i as i32, label: l.clone(), enabled: true, sep: false, check: None, icon: String::new(), kids: vec![] }).collect::<Vec<_>>();
     OVERFLOW.with(|o| *o.borrow_mut() = Some((vec![None; labels.len()], cb))); show_tray_menu(anchor, "__overflow".into(), entries);
@@ -76,11 +93,31 @@ fn edit_menu(anchor: &gtk::Widget, id: String) {
         5 => spawn(&format!("wbpanel iconpick {id}")),
         _ => edit_layout(|l| for sec in l.iter_mut() { sec.retain(|x| *x != id); }) } }));
 }
+/// "+ Add": a small panel under the button with every widget not on the bar yet, two per row, scrolling when long
 fn add_menu(anchor: &gtk::Widget) {
     let used: Vec<String> = read_layout().iter().flatten().cloned().collect(); let free: Vec<(&str, &str)> = ADDABLE.iter().filter(|(i, _)| !used.iter().any(|u| u == i)).cloned().collect();
-    if free.is_empty() { return; }
-    let ids: Vec<String> = free.iter().map(|f| f.0.to_string()).collect();
-    overflow_menu(anchor, free.iter().map(|f| f.1.to_string()).collect(), Rc::new(move |i| { let id = ids[i as usize].clone(); edit_layout(move |l| l[2].push(id)); }));
+    let css = menu_css(); css_extra(&css);
+    let root = anchor.root().map(|r| r.upcast::<gtk::Widget>()); let (cx, bar_h) = match &root { Some(r) => (anchor.compute_point(r, &gtk::graphene::Point::new(0.0, 0.0)).map(|p| p.x() as i32).unwrap_or(0) + anchor.width() / 2, r.height()), None => (0, 28) };
+    let catcher = gtk::Window::new(); catcher.add_css_class("tmenu"); catcher.init_layer_shell(); catcher.set_namespace(Some("wbpanel-catcher")); catcher.set_layer(Layer::Overlay);
+    for e in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] { catcher.set_anchor(e, true); } catcher.set_exclusive_zone(-1);
+    let win = gtk::Window::new(); win.add_css_class("tmenu"); win.init_layer_shell(); win.set_namespace(Some("wbpanel")); win.set_layer(Layer::Overlay); win.set_keyboard_mode(KeyboardMode::OnDemand);
+    let edge = if bar_bottom() { Edge::Bottom } else { Edge::Top }; win.set_anchor(edge, true); win.set_anchor(Edge::Left, true); win.set_margin(edge, bar_h + 4);
+    let (sw, _) = monitor_size(); let w = 360; win.set_margin(Edge::Left, (cx - w / 2).clamp(6, (sw - w - 6).max(6)));
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 6); card.set_widget_name("tmenu"); card.set_size_request(w, -1); win.set_child(Some(&card));
+    let close = { let (c, wn, css) = (catcher.clone(), win.clone(), css.clone()); move || { gtk::style_context_remove_provider_for_display(&display(), &css); wn.close(); c.close(); } }; let close: Rc<dyn Fn()> = Rc::new(close);
+    let title = gtk::Label::new(Some(if free.is_empty() { "Every widget is already on the bar" } else { "Add a widget" })); title.set_xalign(0.0); title.add_css_class("addtitle"); card.append(&title);
+    let grid = gtk::FlowBox::new(); grid.set_min_children_per_line(2); grid.set_max_children_per_line(2); grid.set_selection_mode(gtk::SelectionMode::None); grid.set_homogeneous(true); grid.set_row_spacing(4); grid.set_column_spacing(4);
+    for (id, name) in free { let b = gtk::Button::with_label(name); b.set_has_frame(false); b.add_css_class("addbtn"); if let Some(l) = b.child().and_then(|c| c.downcast::<gtk::Label>().ok()) { l.set_xalign(0.0); l.set_max_width_chars(14); l.set_ellipsize(gtk::pango::EllipsizeMode::End); }
+        let (id, c) = (id.to_string(), close.clone()); b.connect_clicked(move |_| { let id = id.clone(); edit_layout(move |l| l[2].push(id)); c(); }); grid.insert(&b, -1); }
+    let sc = gtk::ScrolledWindow::new(); sc.set_child(Some(&grid)); sc.set_max_content_height(380); sc.set_propagate_natural_height(true); sc.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic); sc.set_kinetic_scrolling(false);
+    { let hs = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::HORIZONTAL); hs.connect_scroll(|_, _, _| glib::Propagation::Stop); sc.add_controller(hs); }  // sideways swipes do nothing
+    card.append(&sc);
+    { let c = close.clone(); let g = gtk::GestureClick::new(); g.connect_pressed(move |_, _, _, _| c()); catcher.add_controller(g); }
+    { let c = close.clone(); let k = gtk::EventControllerKey::new(); k.connect_key_pressed(move |_, key, _, _| { if key == gdk::Key::Escape { c(); } glib::Propagation::Proceed }); win.add_controller(k); }
+    catcher.present(); win.present();
+}
+fn css_extra(_base: &gtk::CssProvider) {
+    let p = gtk::CssProvider::new(); p.load_from_data("#tmenu .addtitle { font-weight: 700; padding: 6px 10px 2px; opacity: .7; } #tmenu .addbtn { padding: 9px 12px; }"); gtk::style_context_add_provider_for_display(&display(), &p, gtk::STYLE_PROVIDER_PRIORITY_USER + 3);
 }
 /// a clickable label (GTK4 has no EventBox: any widget takes a gesture)
 fn pill(text: &str, on_press: impl Fn(&gtk::Widget) + 'static) -> gtk::Box {
@@ -112,7 +149,11 @@ fn draw_battery(w: &gtk::DrawingArea, cr: &gtk::cairo::Context, height: i32, (pc
     cr.save().ok(); cr.rectangle(0.0, 0.0, 2.2 + fw, 100.0); cr.clip(); cr.set_source_rgb(0.08, 0.07, 0.09); cr.move_to(tx, ty); let _ = cr.show_text(&t); cr.restore().ok();
     cr.save().ok(); cr.rectangle(2.2 + fw, 0.0, 100.0, 100.0); cr.clip(); cr.set_source_rgb(cr_, cg, cb); cr.move_to(tx, ty); let _ = cr.show_text(&t); cr.restore().ok();
 }
-thread_local! { static MARGIN_LEFT: Cell<i32> = Cell::new(0); }
+thread_local! { static MARGIN_LEFT: Cell<i32> = Cell::new(0); static CUR_OUT: RefCell<String> = RefCell::new(String::new()); } // connector of the screen whose bar is being built
+thread_local! { static BSCALE: Cell<f64> = Cell::new(0.0); }
+/// Text and icons follow "Bar height": 1.0 at the default 28px, clamped so a tiny or huge bar stays readable
+fn bscale() -> f64 { BSCALE.with(|b| { if b.get() == 0.0 { b.set((load_cfg()["height"].as_f64().unwrap_or(28.0) / 28.0).clamp(0.6, 1.6)); } b.get() }) }
+fn px(n: i32) -> i32 { ((n as f64 * bscale()).round() as i32).max(8) }
 thread_local! { static ACTIVE: RefCell<Option<glib::WeakRef<gtk::Widget>>> = RefCell::new(None); static GEN: Cell<u64> = Cell::new(0); }
 fn clear_active() { if let Some(w) = ACTIVE.with(|a| a.borrow_mut().take()).and_then(|w| w.upgrade()) { w.remove_css_class("active"); } }
 /// Mark the module "active" while the popup it opened (wbpanel / control center) is still on screen. Only one module is ever active:
@@ -142,7 +183,7 @@ fn module_box(id: &str, conf: &Value) -> (gtk::Box, gtk::Label) {
     let base = id.split('#').next().unwrap_or(id);
     let hb = gtk::Box::new(gtk::Orientation::Horizontal, 4); hb.set_widget_name(&base.replace('/', "-").replace("niri-", "")); hb.add_css_class("mod");
     let lbl = gtk::Label::new(None); lbl.set_widget_name(base);
-    let img = gtk::Image::new(); img.set_visible(false); img.set_pixel_size(if base == "custom/distro" { setting("distro_size").as_i64().unwrap_or(16) as i32 } else { 16 }); img.set_widget_name("baricon");
+    let img = gtk::Image::new(); img.set_visible(false); img.set_pixel_size(px(if base == "custom/distro" { setting("distro_size").as_i64().unwrap_or(16) as i32 } else { 16 })); img.set_widget_name("baricon");
     hb.append(&img); hb.append(&lbl);
     let conf2 = conf.clone(); let g = gtk::GestureClick::new(); g.set_button(0);
     g.connect_pressed(move |g, _, _, _| {
@@ -215,13 +256,17 @@ fn menu_fill(card: &gtk::Box, items: Rc<Vec<traymenu::Entry>>, parent: Option<Rc
         else { b.connect_clicked(move |_| { let sub = Rc::new(me.iter().find(|x| x.id == id).map(|x| clone_entries(&x.kids)).unwrap_or_default()); menu_fill(&card2, sub, Some(me.clone()), &key2, close2.clone()); }); }
     }
 }
-fn show_tray_menu(anchor: &gtk::Widget, key: String, entries: Vec<traymenu::Entry>) {
+fn menu_css() -> gtk::CssProvider {
     let st = setting("scheme"); let light = st.as_str() == Some("light"); let acc = setting("accent").as_str().unwrap_or("#6750a4").to_string();
     let sr = |l: bool| setting("surf")[if l { "light" } else { "dark" }].as_str().map(String::from); let (bg, fg, dim, line) = if light { (format!("rgba({},0.93)", sr(true).unwrap_or("254,247,255".into())), "#1d1b20", "rgba(29,27,32,0.55)", "rgba(0,0,0,0.10)") } else { (format!("rgba({},0.92)", sr(false).unwrap_or("32,30,36".into())), "#e6e0e9", "rgba(230,224,233,0.55)", "rgba(255,255,255,0.10)") };
     let css = gtk::CssProvider::new(); css.load_from_data(&format!("window.tmenu {{ background: transparent; }} #tmenu {{ background: {bg}; border-radius: 24px; border: 1px solid {line}; padding: 8px; }} #tmenu * {{ color: {fg}; font-size: 13px; text-shadow: none; }}
         #tmenu button {{ background: transparent; border: none; box-shadow: none; border-radius: 12px; padding: 7px 12px; min-height: 0; }} #tmenu button:hover {{ background: {acc}; }} #tmenu button:hover * {{ color: #ffffff; }} #tmenu button:disabled label {{ color: {dim}; }}
         #tmenu separator {{ background: {line}; min-height: 1px; margin: 5px 8px; }} #tmenu .check {{ color: {acc}; font-weight: bold; }} #tmenu button:hover .check {{ color: #ffffff; }} #tmenu .arrow {{ color: {dim}; }}"));
     gtk::style_context_add_provider_for_display(&display(), &css, gtk::STYLE_PROVIDER_PRIORITY_USER + 2);
+    css
+}
+fn show_tray_menu(anchor: &gtk::Widget, key: String, entries: Vec<traymenu::Entry>) {
+    let css = menu_css();
     let root = anchor.root().map(|r| r.upcast::<gtk::Widget>()); let (cx, bar_h) = match &root { Some(r) => (anchor.compute_point(r, &gtk::graphene::Point::new(0.0, 0.0)).map(|p| p.x() as i32).unwrap_or(0) + anchor.width() / 2, r.height()), None => (0, 28) };
     let catcher = gtk::Window::new(); catcher.add_css_class("tmenu"); catcher.init_layer_shell(); catcher.set_namespace(Some("wbpanel-catcher")); catcher.set_layer(Layer::Overlay);
     for e in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] { catcher.set_anchor(e, true); } catcher.set_exclusive_zone(-1);
@@ -275,7 +320,7 @@ fn tray_widget(cfg: &Value) -> gtk::Widget {
         let (shown, over): (Vec<usize>, Vec<usize>) = if it.len() <= max { (all, vec![]) } else {
             let mut sh: Vec<usize> = all.iter().filter(|i| pinned.contains(&it[**i].id)).cloned().collect(); if sh.is_empty() { sh = all.iter().take(max).cloned().collect(); } sh.truncate(max);
             let rest = all.iter().filter(|i| !sh.contains(i)).cloned().collect(); (sh, rest) };
-        let mk = |t: &TItem| { let img = gtk::Image::new(); img.set_pixel_size(18); if let Some(p) = &t.pb { img.set_paintable(Some(p)); } img.add_css_class("trayicon"); img.set_tooltip_text(Some(&t.title)); attach_tray(img.upcast_ref(), t.key.clone(), tx.clone()); img };
+        let mk = |t: &TItem| { let img = gtk::Image::new(); img.set_pixel_size(px(18)); if let Some(p) = &t.pb { img.set_paintable(Some(p)); } img.add_css_class("trayicon"); img.set_tooltip_text(Some(&t.title)); attach_tray(img.upcast_ref(), t.key.clone(), tx.clone()); img };
         for i in shown { bx.append(&mk(&it[i])); }
         if !over.is_empty() {
             let ch = gtk::Image::from_icon_name("pan-down-symbolic"); ch.add_css_class("trayicon"); ch.set_tooltip_text(Some(&format!("{} more", over.len())));
@@ -385,34 +430,71 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
             let bx = gtk::Box::new(gtk::Orientation::Horizontal, 0); bx.set_widget_name("workspaces");
             let f = conf.get("format").and_then(|v| v.as_str()).unwrap_or("{index}").to_string();
             let icon = |k: &str| conf.pointer(&format!("/format-icons/{k}")).and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let (ia, id_) = (icon("active"), icon("default")); let bx2 = bx.clone();
+            let (ia, id_) = (icon("active"), icon("default")); let bx2 = bx.clone(); let mine = CUR_OUT.with(|c| c.borrow().clone());
             on_niri(move || {
                 let wss = niri_json("workspaces"); let Some(arr) = wss.as_array() else { return };
-                let out = arr.iter().filter_map(|w| w["output"].as_str()).min().unwrap_or("").to_string();
-                let mut list: Vec<&Value> = arr.iter().filter(|w| w["output"].as_str().unwrap_or("") == out).collect(); list.sort_by_key(|w| w["idx"].as_i64().unwrap_or(0));
+                // each bar shows the workspaces of its own screen (the first screen when no connector is known)
+                let out = if !mine.is_empty() && arr.iter().any(|w| w["output"].as_str() == Some(&mine)) { mine.clone() } else { arr.iter().filter_map(|w| w["output"].as_str()).min().unwrap_or("").to_string() };
+                // global numbering (same order as `wsnum`): laptop screen first, then the others left to right; every bar shows all of them
+                let global = setting("ws_global").as_bool().unwrap_or(true);
+                let outs = niri_json("outputs"); let okey = |n: &str| (!(n.starts_with("eDP") || n.starts_with("LVDS")), outs[n]["logical"]["x"].as_i64().unwrap_or(0), outs[n]["logical"]["y"].as_i64().unwrap_or(0), n.to_string());
+                let mut list: Vec<&Value> = arr.iter().filter(|w| global || w["output"].as_str().unwrap_or("") == out).collect();
+                if global { list.sort_by_key(|w| (okey(w["output"].as_str().unwrap_or("")), w["idx"].as_i64().unwrap_or(0))); } else { list.sort_by_key(|w| w["idx"].as_i64().unwrap_or(0)); }
+                let mut gn = 0;
                 while let Some(c) = bx2.first_child() { bx2.remove(&c); }
                 let wins = if f == "apps" { niri_json("windows") } else { Value::Null };
                 for w in list {
-                    let idx = w["idx"].as_i64().unwrap_or(0); let active = w["is_active"].as_bool().unwrap_or(false) || w["is_focused"].as_bool().unwrap_or(false);
+                    gn += 1; let idx = if global { gn } else { w["idx"].as_i64().unwrap_or(0) }; let widx = w["idx"].as_i64().unwrap_or(0); let active = w["is_active"].as_bool().unwrap_or(false) || w["is_focused"].as_bool().unwrap_or(false);
                     let txt = if f.is_empty() { String::new() } else { f.replace("{index}", &idx.to_string()).replace("{icon}", if active { &ia } else { &id_ }) };
                     let b = if f == "apps" {
                         // the workspace shows the icons of the apps on it (a dot when it is empty)
                         let wid = w["id"].as_i64().unwrap_or(-1); let b = gtk::Button::new(); let row = gtk::Box::new(gtk::Orientation::Horizontal, 3);
                         let apps: Vec<String> = wins.as_array().map(|a| a.iter().filter(|x| x["workspace_id"].as_i64() == Some(wid)).filter_map(|x| x["app_id"].as_str().map(String::from)).collect()).unwrap_or_default();
-                        for app in apps.iter().take(3) { let img = gtk::Image::new(); img.set_pixel_size(16); match app_icon(app) { Some(ic) => img.set_from_gicon(&ic), None => img.set_icon_name(Some("application-x-executable")) } row.append(&img); }
+                        for app in apps.iter().take(3) { let img = gtk::Image::new(); img.set_pixel_size(px(16)); match app_icon(app) { Some(ic) => img.set_from_gicon(&ic), None => img.set_icon_name(Some("application-x-executable")) } row.append(&img); }
                         if apps.len() > 3 { let more = gtk::Label::new(Some(&format!("+{}", apps.len() - 3))); more.add_css_class("more"); row.append(&more); }
                         if apps.is_empty() { row.append(&gtk::Label::new(Some(if active { if ia.is_empty() { "●" } else { &ia } } else if id_.is_empty() { "○" } else { &id_ }))); }
                         b.set_child(Some(&row)); b
                     } else { gtk::Button::with_label(&txt) }; b.set_has_frame(false); b.set_focusable(false); b.set_valign(gtk::Align::Center); // shapes (pill, lines, numbers) are sized by CSS and centred in the bar
                     if active { b.add_css_class("active"); b.add_css_class("focused"); }
-                    b.connect_clicked(move |_| spawn(&format!("niri msg action focus-workspace {idx}"))); bx2.append(&b);
+                    let o2 = w["output"].as_str().unwrap_or(&out).to_string(); b.connect_clicked(move |_| spawn(&if global { format!("wsnum focus {idx}") } else { format!("niri msg action focus-monitor '{o2}'; niri msg action focus-workspace {widx}") })); bx2.append(&b);
                 }
             });
             Some(bx.upcast())
         }
         "niri/window" => {
             let (eb, l) = module_box(id, &conf); let mx = conf.get("max-length").and_then(|v| v.as_u64()).unwrap_or(60) as usize;
-            on_niri(move || { let t = niri_json("focused-window")["title"].as_str().unwrap_or("").to_string(); put(&l, &if t.chars().count() > mx { format!("{}…", t.chars().take(mx).collect::<String>()) } else { t }); });
+            let img = eb.first_child().and_then(|w| w.downcast::<gtk::Image>().ok());
+            on_niri(move || { let fw = niri_json("focused-window"); let t = fw["title"].as_str().unwrap_or("").to_string(); put(&l, &if t.chars().count() > mx { format!("{}…", t.chars().take(mx).collect::<String>()) } else { t });
+                // Settings → Modules → Widget options → "App icon in the window title"
+                if let Some(img) = &img { match (setting("window_icon").as_bool().unwrap_or(true), fw["app_id"].as_str().and_then(app_icon)) { (true, Some(ic)) => { img.set_from_gicon(&ic); img.set_visible(true); } _ => img.set_visible(false) } } });
+            Some(eb.upcast())
+        }
+        "custom/media" => {  // now playing, straight from playerctl: hidden when nothing plays; click pause/play, middle next, right previous, scroll next/previous
+            let mut conf = conf.clone(); if !conf.is_object() { conf = serde_json::json!({}); }
+            for (k, v) in [("on-click", "wbpanel media"), ("on-click-middle", "playerctl play-pause"), ("on-click-right", "playerctl next"), ("on-scroll-up", "playerctl next"), ("on-scroll-down", "playerctl previous")] { conf[k] = serde_json::json!(v); }  // always: the old waybar entry in config.jsonc made a click pause
+            let (eb, l) = module_box(id, &conf); let img: Option<gtk::Image> = None; // an equalizer replaces the app icon
+            let (playing, phase) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(0.0f64)));
+            let eq = gtk::DrawingArea::new(); eq.set_content_width(px(18)); eq.set_content_height(px(14)); eq.set_valign(gtk::Align::Center); eb.prepend(&eq);
+            { let (pl, ph) = (playing.clone(), phase.clone()); eq.set_draw_func(move |w, cr, aw, ah| { let c = w.color(); cr.set_source_rgba(c.red() as f64, c.green() as f64, c.blue() as f64, c.alpha() as f64);
+                for i in 0..4 { let k = if pl.get() { 0.25 + 0.75 * ((ph.get() * 1.7 + i as f64 * 1.3).sin() * (ph.get() * 0.9 + i as f64 * 0.7).cos()).abs() } else { 0.2 }; let (bw, h) = (aw as f64 / 4.0, k * ah as f64);
+                    cr.rectangle(i as f64 * bw + 1.0, ah as f64 - h, bw - 2.5, h); let _ = cr.fill(); } }); }
+            { let (eq2, pl, ph) = (eq.clone(), playing.clone(), phase.clone()); glib::timeout_add_local(std::time::Duration::from_millis(110), move || { if pl.get() { ph.set(ph.get() + 0.35); eq2.queue_draw(); } glib::ControlFlow::Continue }); }
+            let upd = { let (eb, l, pl, eq) = (eb.clone(), l.clone(), playing.clone(), eq.clone()); move || {
+                let out = sh("playerctl metadata --format '{{status}}§{{playerName}}§{{artist}}§{{title}}§{{album}}§' 2>/dev/null");
+                let f: Vec<&str> = out.split('§').collect(); if f.len() < 5  // a trailing § keeps empty fields (sh() trims whitespace)
+                     || f[0].is_empty() || f[0] == "Stopped" {  // nothing playing: a dim placeholder (Settings → Modules can hide it instead)
+                    if setting("media_hide_idle").as_bool().unwrap_or(true) { eb.set_visible(false); return; }
+                    pl.set(false); eq.queue_draw(); eb.set_visible(true); eb.add_css_class("paused"); l.set_visible(true); l.set_text("Nothing playing"); eb.set_tooltip_text(Some("No player is running"));
+                    if let Some(img) = &img { img.set_icon_name(Some("audio-x-generic-symbolic")); img.set_visible(true); } return; }
+                let (status, player, artist, title, album) = (f[0], f[1], f[2], f[3], f[4]); eb.set_visible(true);
+                let (mode, mx, icon) = (setting("media_label").as_str().unwrap_or("title_artist").to_string(), setting("media_max").as_i64().unwrap_or(36) as usize, setting("media_icon").as_bool().unwrap_or(true));
+                let text = match mode.as_str() { "icon" => String::new(), "title" => title.to_string(), _ => if artist.is_empty() { title.to_string() } else { format!("{artist} - {title}") } };
+                l.set_text(&if text.chars().count() > mx { format!("{}…", text.chars().take(mx).collect::<String>()) } else { text }); l.set_visible(mode != "icon");
+                if let Some(img) = &img { match (icon, app_icon(&player.to_lowercase())) { (true, Some(ic)) => img.set_from_gicon(&ic), _ => img.set_icon_name(Some(if status == "Playing" { "media-playback-start-symbolic" } else { "media-playback-pause-symbolic" })) } img.set_visible(true); }
+                pl.set(status == "Playing"); eq.queue_draw();
+                if status == "Playing" { eb.remove_css_class("paused"); } else { eb.add_css_class("paused"); }
+                eb.set_tooltip_text(Some(&format!("{title}\n{artist}{}\n{player} · {status}", if album.is_empty() { String::new() } else { format!(" · {album}") }))); } };
+            upd(); glib::timeout_add_seconds_local(2, move || { upd(); glib::ControlFlow::Continue });
             Some(eb.upcast())
         }
         b if b.starts_with("custom/") => {  // waybar "custom" modules: exec + interval, optional JSON {text,class,tooltip}
@@ -422,7 +504,7 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
             let batt = if b == "custom/battery" { Some(setting("battery_label").as_str().unwrap_or("right").to_string()) } else { None };
             let (sign, tint) = (setting("battery_sign").as_bool().unwrap_or(true), setting("battery_color").as_bool().unwrap_or(true));
             let gauge: Option<(gtk::DrawingArea, Rc<Cell<(i32, u8)>>)> = if batt.as_deref() == Some("inside") {
-                let st = Rc::new(Cell::new((0, 0u8))); let da = gtk::DrawingArea::new(); da.set_content_width(32); da.set_content_height(16); da.set_valign(gtk::Align::Center);
+                let st = Rc::new(Cell::new((0, 0u8))); let da = gtk::DrawingArea::new(); da.set_content_width(px(32)); da.set_content_height(px(16)); da.set_valign(gtk::Align::Center);
                 let st2 = st.clone(); da.set_draw_func(move |w, cr, _, h| draw_battery(w, cr, h, st2.get()));
                 eb.append(&da); l.set_visible(false); Some((da, st)) } else { None };
             let upd = move || {
@@ -448,13 +530,62 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
     }
 }
 
+/// one bar window, on the given monitor (or the compositor's choice)
+fn make_bar(cfg: &Value, mon: Option<&gdk::Monitor>) -> gtk::Window {
+    CUR_OUT.with(|c| *c.borrow_mut() = mon.and_then(|m| m.connector()).map(|s| s.to_string()).unwrap_or_default());
+    let win = gtk::Window::new(); win.set_widget_name("waybar"); win.set_decorated(false);
+    win.init_layer_shell(); if let Some(m) = mon { win.set_monitor(Some(m)); } win.set_namespace(Some("waybar")); win.set_layer(Layer::Top);
+    for e in [if bar_bottom() { Edge::Bottom } else { Edge::Top }, Edge::Left, Edge::Right] { win.set_anchor(e, true); }
+    win.auto_exclusive_zone_enable();
+    for (e, k) in [(Edge::Top, "margin-top"), (Edge::Right, "margin-right"), (Edge::Bottom, "margin-bottom"), (Edge::Left, "margin-left")] { win.set_margin(e, cfg[k].as_i64().unwrap_or(0) as i32); }
+    win.set_default_size(-1, cfg["height"].as_i64().unwrap_or(26) as i32); MARGIN_LEFT.with(|m| m.set(cfg["margin-left"].as_i64().unwrap_or(0) as i32));
+    let sp = cfg["spacing"].as_i64().unwrap_or(8) as i32; let root = gtk::CenterBox::new();
+    let mut parts = vec![]; let edit = std::path::Path::new(&edit_marker()).exists();
+    for sec in ["left", "center", "right"] {
+        if sec == "left" { EDIT_W.with(|m| m.borrow_mut().clear()); EDIT_SEC.with(|v| v.borrow_mut().clear()); }
+        let b = gtk::Box::new(gtk::Orientation::Horizontal, sp); b.set_valign(gtk::Align::Fill);
+        if edit && sec == "left" { b.append(&edit_toolbar()); }
+        if edit { b.set_size_request(60, -1); let si = secs().iter().position(|x| *x == sec).unwrap_or(2);
+            let dt = gtk::DropTarget::new(String::static_type(), gdk::DragAction::MOVE);
+            { let b2 = b.clone(); dt.connect_enter(move |_, _, _| { b2.add_css_class("sec-drop"); gdk::DragAction::MOVE }); } { let b2 = b.clone(); dt.connect_leave(move |_| b2.remove_css_class("sec-drop")); }
+            { let b2 = b.clone(); dt.connect_drop(move |_, v, _, _| { b2.remove_css_class("sec-drop"); let Ok(d) = v.get::<String>() else { return false }; edit_move(&d, None, si); true }); } b.add_controller(dt); EDIT_SEC.with(|v| v.borrow_mut().push(b.clone())); }
+        for m in cfg[format!("modules-{sec}")].as_array().cloned().unwrap_or_default() { if let Some((id, w)) = m.as_str().and_then(|id| build(id, &cfg).map(|w| (id, w))) {
+            if edit { let o = gtk::Box::new(gtk::Orientation::Horizontal, 0); o.add_css_class("editing"); w.set_can_target(false); o.append(&w); o.set_tooltip_text(Some(id)); let id = id.to_string();
+                let ds = gtk::DragSource::new(); ds.set_actions(gdk::DragAction::MOVE); { let id = id.clone(); ds.connect_prepare(move |_, _, _| Some(gdk::ContentProvider::for_value(&id.to_value()))); }
+                { let o2 = o.clone(); ds.connect_drag_begin(move |src, _| { src.set_icon(Some(&gtk::WidgetPaintable::new(Some(&o2))), (o2.width() / 2) as i32, (o2.height() / 2) as i32); o2.add_css_class("dragging"); }); }   // the real module follows the pointer
+                { let o2 = o.clone(); ds.connect_drag_end(move |_, _, _| o2.remove_css_class("dragging")); } o.add_controller(ds);
+                let dt = gtk::DropTarget::new(String::static_type(), gdk::DragAction::MOVE);
+                { let o2 = o.clone(); let me = id.clone(); dt.connect_motion(move |t, x, _| { let after = x > o2.width() as f64 / 2.0; o2.remove_css_class(if after { "drop-before" } else { "drop-after" }); o2.add_css_class(if after { "drop-after" } else { "drop-before" }); let _ = (&t, &me); gdk::DragAction::MOVE }); }
+                { let o2 = o.clone(); dt.connect_leave(move |_| { o2.remove_css_class("drop-before"); o2.remove_css_class("drop-after"); }); }
+                { let me = id.clone(); let o2 = o.clone(); dt.connect_drop(move |_, v, x, _| { o2.remove_css_class("drop-before"); o2.remove_css_class("drop-after"); let Ok(dragged) = v.get::<String>() else { return false }; if dragged == me { return false; } edit_move(&dragged, Some((&me, x > o2.width() as f64 / 2.0)), 0); true }); }
+                o.add_controller(dt);
+                EDIT_W.with(|m| m.borrow_mut().insert(id.clone(), o.clone()));
+                let g = gtk::GestureClick::new(); g.set_button(1); { let id = id.clone(); g.connect_released(move |g, _, _, _| { if let Some(w) = g.widget() { edit_menu(&w, id.clone()); } }); } o.add_controller(g);
+                b.append(&o); }
+            else { b.append(&w); } } }
+        if b.first_child().is_some() { b.add_css_class("sec"); } // "island" style draws each section as a pill
+        parts.push(b);
+    }
+    root.set_start_widget(Some(&parts[0])); root.set_center_widget(Some(&parts[1])); root.set_end_widget(Some(&parts[2]));
+    // a ScrolledWindow reports no minimum height, so "Bar height" can go below what the font and padding ask for (the extra is clipped)
+    let clip = gtk::ScrolledWindow::new(); clip.set_policy(gtk::PolicyType::Never, gtk::PolicyType::External); clip.set_propagate_natural_height(false); clip.set_child(Some(&root)); root.set_vexpand(true);
+    { let va = clip.vadjustment(); let c = Cell::new(false); va.connect_changed(move |v| { if !c.get() && v.upper() > 0.0 { c.set(true); } let m = ((v.upper() - v.page_size()) / 2.0).max(0.0); if (v.value() - m).abs() > 0.5 { v.set_value(m); } }); }   // when the content is taller than the bar, clip top and bottom evenly
+    win.set_child(Some(&clip)); win.present();
+    win
+}
+
 fn main() {
     if std::env::var_os("GSK_RENDERER").is_none() { std::env::set_var("GSK_RENDERER", "cairo"); } // software renderer: far less memory for a bar that rarely changes
     gtk::init().expect("gtk");
-    let cfg = load_cfg();
+    // keep RSS low: one malloc arena, and hand freed heap back to the OS every 30s
+    extern "C" { fn mallopt(p: i32, v: i32) -> i32; fn malloc_trim(pad: usize) -> i32; }
+    unsafe { mallopt(-8, 1); } // M_ARENA_MAX
+    glib::timeout_add_seconds_local(30, || { unsafe { malloc_trim(0); } glib::ControlFlow::Continue });
     let css = gtk::CssProvider::new(); css.load_from_path(format!("{}/.config/waybar/style.css", home()));
     gtk::style_context_add_provider_for_display(&display(), &css, gtk::STYLE_PROVIDER_PRIORITY_USER);
-    { let acc = setting("accent").as_str().unwrap_or("#6750a4").to_string(); let dsz = setting("distro_size").as_i64().unwrap_or(16);
+    { let acc = setting("accent").as_str().unwrap_or("#6750a4").to_string(); let dsz = (setting("distro_size").as_i64().unwrap_or(16) as f64 * bscale()).round() as i64;
+        let bf = setting("bar_font_size").as_f64().unwrap_or(13.0) * bscale();   // text follows the bar height too
+        let mm = (3.0 * bscale()).floor().max(0.0) as i32; let scale_css = if (bscale() - 1.0).abs() < 0.02 { String::new() } else { format!("window#waybar label {{ font-size: {bf:.1}px; }} #workspaces button label {{ font-size: inherit; }} #custom-distro label {{ font-size: {dsz}px; }} .mod {{ margin-top: {mm}px; margin-bottom: {mm}px; }}") };
       // what a module looks like while its popup is open (Niriel > Top bar > Active effect)
       // same corner radius and the same selector weight as the Widget look / Hover settings, so "active" is part of the same set and also wins over hover
       let rad = setting("widget_radius").as_i64().unwrap_or(10); let sel = "box.mod.active, box.mod.active:hover";
@@ -463,37 +594,19 @@ fn main() {
           "glow" => format!("{sel} {{ box-shadow: 0 0 10px 1px {acc}; border-radius: {rad}px; }}"), "soft" => format!("{sel} {{ background: alpha({acc}, 0.28); border-radius: {rad}px; }}"), "none" => String::new(),
           _ => format!("{sel} {{ background: {acc}; border-radius: {rad}px; }} box.mod.active label, box.mod.active image {{ color: #ffffff; }}") };
       let p = gtk::CssProvider::new(); p.load_from_data(&format!("#tray {{ background: rgba(128,128,128,0.14); border-radius: 14px; padding: 2px 6px; }} #tray .trayicon {{ padding: 2px 4px; border-radius: 10px; transition: background 150ms; }} #tray .trayicon:hover {{ background: rgba(128,128,128,0.3); }}
-        window#waybar {{ padding: 0; }} /* GTK3 ignored the old window padding in style.css; GTK4 would honour it and leave an empty strip */ #custom-distro label {{ font-size: {dsz}px; }} box.editing {{ border: 1px dashed {acc}; border-radius: 8px; margin: 3px 1px; }} box.editing:hover {{ background: alpha({acc}, 0.25); }}
-        #editbar {{ background: {acc}; border-radius: 12px; padding: 0 4px; margin: 3px 6px 3px 0; }} #editbar label {{ color: #ffffff; font-weight: bold; padding: 0 6px; }}
+        #custom-distro label {{ font-size: {dsz}px; }} {scale_css} box.editing {{ border: 1px solid alpha({acc}, 0.45); background: alpha({acc}, 0.07); border-radius: {rad}px; margin: 3px 1px; transition: background 120ms, opacity 120ms; }} box.editing:hover {{ background: alpha({acc}, 0.25); }} box.editing.dragging {{ opacity: 0.3; }} box.editing.drop-before {{ box-shadow: inset 3px 0 0 {acc}; background: alpha({acc}, 0.18); }} box.editing.drop-after {{ box-shadow: inset -3px 0 0 {acc}; background: alpha({acc}, 0.18); }} box.sec-drop {{ background: alpha({acc}, 0.14); border-radius: 12px; }}
+        #editbar {{ background: {acc}; border-radius: {rad}px; padding: 0 6px; margin: 3px 8px 3px 0; box-shadow: 0 1px 6px rgba(0,0,0,.35); }} #editbar button {{ border-radius: {rad}px; }} #editbar label {{ color: #ffffff; font-weight: bold; padding: 0 6px; }}
         {active_css} box.ai-warn label, box.ai-warn image {{ color: #f9a825; }} box.ai-crit label, box.ai-crit image {{ color: #ff5449; font-weight: bold; }}"));
       gtk::style_context_add_provider_for_display(&display(), &p, gtk::STYLE_PROVIDER_PRIORITY_USER + 1); }
-    let win = gtk::Window::new(); win.set_widget_name("waybar"); win.set_decorated(false);
-    win.init_layer_shell(); win.set_namespace(Some("waybar")); win.set_layer(Layer::Top);
-    for e in [if bar_bottom() { Edge::Bottom } else { Edge::Top }, Edge::Left, Edge::Right] { win.set_anchor(e, true); }
-    win.auto_exclusive_zone_enable();
-    for (e, k) in [(Edge::Top, "margin-top"), (Edge::Right, "margin-right"), (Edge::Bottom, "margin-bottom"), (Edge::Left, "margin-left")] { win.set_margin(e, cfg[k].as_i64().unwrap_or(0) as i32); }
-    win.set_default_size(-1, cfg["height"].as_i64().unwrap_or(26) as i32); MARGIN_LEFT.with(|m| m.set(cfg["margin-left"].as_i64().unwrap_or(0) as i32));
-    let sp = cfg["spacing"].as_i64().unwrap_or(8) as i32; let root = gtk::CenterBox::new();
-    let mut parts = vec![]; let edit = std::path::Path::new(&edit_marker()).exists();
-    for sec in ["left", "center", "right"] {
-        let b = gtk::Box::new(gtk::Orientation::Horizontal, sp); b.set_valign(gtk::Align::Fill);
-        if edit && sec == "left" { b.append(&edit_toolbar()); }
-        if edit { b.set_size_request(60, -1); let si = secs().iter().position(|x| *x == sec).unwrap_or(2);
-            let dt = gtk::DropTarget::new(String::static_type(), gdk::DragAction::MOVE);
-            dt.connect_drop(move |_, v, _, _| { let Ok(d) = v.get::<String>() else { return false }; edit_layout(move |l| { for s in l.iter_mut() { s.retain(|x| *x != d); } l[si].push(d); }); true }); b.add_controller(dt); }
-        for m in cfg[format!("modules-{sec}")].as_array().cloned().unwrap_or_default() { if let Some((id, w)) = m.as_str().and_then(|id| build(id, &cfg).map(|w| (id, w))) {
-            if edit { let o = gtk::Box::new(gtk::Orientation::Horizontal, 0); o.add_css_class("editing"); w.set_can_target(false); o.append(&w); o.set_tooltip_text(Some(id)); let id = id.to_string();
-                let ds = gtk::DragSource::new(); ds.set_actions(gdk::DragAction::MOVE); { let id = id.clone(); ds.connect_prepare(move |_, _, _| Some(gdk::ContentProvider::for_value(&id.to_value()))); } o.add_controller(ds);
-                let dt = gtk::DropTarget::new(String::static_type(), gdk::DragAction::MOVE);
-                { let me = id.clone(); let o2 = o.clone(); dt.connect_drop(move |_, v, x, _| { let Ok(dragged) = v.get::<String>() else { return false }; if dragged == me { return false; } let after = x > o2.width() as f64 / 2.0; let me = me.clone();
-                    edit_layout(move |l| { for sec in l.iter_mut() { sec.retain(|x| *x != dragged); } for sec in l.iter_mut() { if let Some(p) = sec.iter().position(|x| *x == me) { sec.insert(if after { p + 1 } else { p }, dragged.clone()); break; } } }); true }); }
-                o.add_controller(dt);
-                let g = gtk::GestureClick::new(); g.set_button(1); { let id = id.clone(); g.connect_released(move |g, _, _, _| { if let Some(w) = g.widget() { edit_menu(&w, id.clone()); } }); } o.add_controller(g);
-                b.append(&o); }
-            else { b.append(&w); } } }
-        parts.push(b);
-    }
-    root.set_start_widget(Some(&parts[0])); root.set_center_widget(Some(&parts[1])); root.set_end_widget(Some(&parts[2]));
-    win.set_child(Some(&root)); win.present();
+    // bar_monitors: "all" (default) puts a bar on every screen; "primary" only on the first. Rebuilt when screens are plugged in or out.
+    let bars: Rc<RefCell<Vec<gtk::Window>>> = Default::default();
+    let rebuild = { let bars = bars.clone(); move || {
+        for w in bars.borrow_mut().drain(..) { w.close(); }
+        let cfg = load_cfg(); let mons = display().monitors(); let all = setting("bar_monitors").as_str() != Some("primary");
+        let n = if all { mons.n_items() } else { mons.n_items().min(1) };
+        for i in 0..n { if let Some(m) = mons.item(i).and_then(|m| m.downcast::<gdk::Monitor>().ok()) { bars.borrow_mut().push(make_bar(&cfg, Some(&m))); } }
+        if n == 0 { bars.borrow_mut().push(make_bar(&cfg, None)); } } };
+    rebuild();
+    { let r = rebuild.clone(); display().monitors().connect_items_changed(move |_, _, _, _| { let r = r.clone(); glib::timeout_add_local_once(std::time::Duration::from_millis(600), move || r()); }); }
     glib::MainLoop::new(None, false).run();
 }

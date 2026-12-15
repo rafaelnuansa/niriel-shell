@@ -158,9 +158,9 @@ pub fn layout_page() -> gtk::Widget {
 // ---------- Glass ----------
 const GB: &str = "// >>> nirisettings glass (managed block, edit in the app)";
 const GE: &str = "// <<< nirisettings glass";
-const GKEYS: [&str; 10] = ["bar", "launcher", "popups", "notif", "windows", "strength", "noise", "sat", "osd", "cc"];
+const GKEYS: [&str; 12] = ["bar", "launcher", "popups", "notif", "windows", "strength", "noise", "sat", "osd", "cc", "dock", "desk"];
 fn glass_read() -> Vec<i64> {
-    let mut d = vec![1, 1, 1, 1, 0, 5, 2, 120, 1, 1];
+    let mut d = vec![1, 1, 1, 1, 0, 5, 2, 120, 1, 1, 1, 1];
     if let Some(m) = re(r"// glass: ([^\n]*)").captures(&read()) { let old = !m[1].contains("osd="); for kv in m[1].split_whitespace() { if let Some((k, v)) = kv.split_once('=') { if let (Some(i), Ok(n)) = (GKEYS.iter().position(|x| *x == k), v.parse()) { d[i] = n; } } } if old { d[3] = 1; } } // older files: notifications, OSD and control center join the glass
     d
 }
@@ -168,11 +168,13 @@ pub fn glass_refresh() { glass_write(&glass_read()); }
 fn glass_write(d: &[i64]) {
     let (passes, offset) = (1 + (d[5] + 1) / 3, ((1.0 + d[5] as f64 * 0.6) * 10.0).round() / 10.0);
     let mut body = format!("{GB}\n// glass: {}\nblur {{\n    passes {passes}\n    offset {offset}\n    noise {:.2}\n    saturation {:.2}\n}}\n", GKEYS.iter().zip(d).map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" "), d[6] as f64 / 100.0, d[7] as f64 / 100.0);
-    let ns: Vec<&str> = [(0, "waybar"), (1, "launcher"), (2, "wbpanel|wbpanel-display"), (3, "notifications"), (8, "osd"), (9, "controlcenter")].iter().filter(|(i, _)| d[*i] != 0).map(|(_, n)| *n).collect();
+    let ns: Vec<&str> = [(0, "waybar"), (1, "launcher"), (2, "wbpanel|wbpanel-display"), (3, "notifications"), (8, "osd"), (9, "controlcenter"), (10, "dock|dock-glass"), (11, "desktop-menu|desktop-widgets")].iter().filter(|(i, _)| d[*i] != 0 && !(*i == 0 && json_file(&app_file())["bar_style"].as_str() == Some("island"))).map(|(_, n)| *n).collect();
     if !ns.is_empty() { body += &format!("layer-rule {{\n    match namespace=\"^({})$\"\n    background-effect {{\n        blur true\n    }}\n}}\n", ns.join("|")); }
     // niri blurs the whole rectangle of a layer surface: tell it the corner radius so rounded cards don't get square blurred corners
     let rad = ini_get(&format!("{}/.config/fuzzel/fuzzel.ini", home()), "border", "radius", "18");
     body += &format!("layer-rule {{\n    match namespace=\"^(launcher|wbpanel-display)$\"\n    geometry-corner-radius {rad}\n}}\nlayer-rule {{\n    match namespace=\"^(notifications|osd)$\"\n    geometry-corner-radius 18\n}}\nlayer-rule {{\n    match namespace=\"^(controlcenter|wbpanel)$\"\n    geometry-corner-radius 24\n}}\n");
+    body += "layer-rule {\n    match namespace=\"^desktop-widgets$\"\n    geometry-corner-radius 22\n}\nlayer-rule {\n    match namespace=\"^desktop-menu$\"\n    geometry-corner-radius 14\n}\n";
+    { let st = json_file(&app_file()); let dk = &st["dock"]; let r = if dk["style"].as_str() == Some("panel") { 0 } else { dk["radius"].as_i64().unwrap_or(22) }; body += &format!("layer-rule {{\n    match namespace=\"^(dock|dock-glass)$\"\n    geometry-corner-radius {r}\n}}\n"); }
     if json_file(&app_file())["bar_style"].as_str() == Some("floating") { body += "layer-rule {\n    match namespace=\"^waybar$\"\n    geometry-corner-radius 18\n}\n"; }
     if d[4] != 0 { body += "window-rule {\n    background-effect {\n        blur true\n    }\n}\n"; }
     body += &format!("{GE}\n");
@@ -192,14 +194,16 @@ pub fn glass_page() -> gtk::Widget {
     let (fz2, wbp2, wbp3) = (fz.clone(), wbp.clone(), wbp.clone());
     page(&[
         group("Frosted glass", Some("Blur the wallpaper and windows behind see-through surfaces. Only visible when opacity is below 100."), &[&sp("Blur strength", "Higher = frostier, a bit heavier on the GPU", 1.0, 10.0, 1.0, 5), &sp("Grain", "Fine noise that makes the glass look real, in %", 0.0, 10.0, 1.0, 6), &sp("Colour boost", "Saturation of what shows through, in %", 100.0, 200.0, 10.0, 7)]),
-        group("Where to use it", None, &[&sw("Top bar", None, 0), &sw("App launcher", None, 1), &sw("Popups", Some("Wi-Fi, volume, calendar and other panels"), 2), &sw("Notifications", None, 3), &sw("On-screen display", Some("Volume, brightness and keyboard backlight popup"), 8), &sw("Control center", None, 9), &sw("Windows", Some("Blur behind transparent windows such as the terminal"), 4)]),
+        group("Where to use it", None, &[&sw("Top bar", None, 0), &sw("App launcher", None, 1), &sw("Popups", Some("Wi-Fi, volume, calendar and other panels"), 2), &sw("Notifications", None, 3), &sw("On-screen display", Some("Volume, brightness and keyboard backlight popup"), 8), &sw("Control center", None, 9), &sw("Dock", Some("Needs the dock opacity below 100"), 10), &sw("Desktop menu and widget sheet", Some("The right-click menu and the Edit widgets panel on the desktop"), 11), &sw("Windows", Some("Blur behind transparent windows such as the terminal"), 4)]),
         group("Opacity", Some("100 = solid, lower = more see-through"), &[
             &w(&scale_row("Top bar", None, 20.0, 100.0, 5.0, bar_a, move |v| { json_set(&app_file(), "bar_alpha", serde_json::json!(v / 100.0)); pages3::bar_theme_write(); toast("Saved"); })),
             &w(&scale_row("App launcher", None, 20.0, 100.0, 5.0, fz_a, move |v| { let b = ini_get(&fz2, "colors", "background", "1e1e1ed9"); ini_set(&fz2, "colors", "background", &format!("{}{:02x}", &b[..6], (v * 2.55).round() as u8)); toast("Saved"); })),
             &w(&scale_row("Popups", Some("Wi-Fi, volume, display, calendar and the other bar popups"), 20.0, 100.0, 5.0, pop_a, move |v| { json_set(&wbp2, "opacity", serde_json::json!(v / 100.0)); json_set(&app_file(), "popup_opacity", serde_json::json!(v / 100.0)); toast("Saved"); })),
             &w(&scale_row("Notifications", None, 20.0, 100.0, 5.0, mk_a, move |v| { json_set(&wbp3, "notif_opacity", serde_json::json!(v / 100.0)); toast("Saved"); })),
             &w(&scale_row("On-screen display", None, 20.0, 100.0, 5.0, osd_a, |v| { json_set(&app_file(), "osd_opacity", serde_json::json!(v / 100.0)); toast("Saved"); })),
-            &w(&scale_row("Control center", None, 20.0, 100.0, 5.0, cc_a, |v| { json_set(&app_file(), "cc_opacity", serde_json::json!(v / 100.0)); toast("Saved"); }))])])
+            &w(&scale_row("Control center", None, 20.0, 100.0, 5.0, cc_a, |v| { json_set(&app_file(), "cc_opacity", serde_json::json!(v / 100.0)); toast("Saved"); })),
+            &w(&scale_row("Desktop menu and sheet", None, 20.0, 100.0, 5.0, (st0["desk_opacity"].as_f64().unwrap_or(0.82) * 100.0).round(), |v| { json_set(&app_file(), "desk_opacity", serde_json::json!(v / 100.0)); toast("Saved"); })),
+            &w(&scale_row("Dock", None, 20.0, 100.0, 5.0, (st0["dock"]["opacity"].as_f64().unwrap_or(0.85) * 100.0).round(), |v| { let mut dk = json_file(&app_file())["dock"].clone(); if !dk.is_object() { dk = serde_json::json!({}); } dk["opacity"] = serde_json::json!(v / 100.0); json_set(&app_file(), "dock", dk); toast("Saved"); }))])])
 }
 
 // ---------- Mouse & keyboard ----------

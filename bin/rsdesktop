@@ -1,0 +1,598 @@
+#!/usr/bin/env python3
+"""Desktop layer with macOS-style widgets.
+   Right-click the wallpaper: Edit widgets / Edit wallpaper / Display / Settings (a glass menu that follows the compositor blur).
+   Edit mode opens a floating sheet on the left: search and add widgets, and for the selected widget pick its size (S, M, L) and style (with previews).
+   Widgets live in settings.json -> desktop.items: {id, type, x, y, size, style}.
+   usage: rsdesktop            run the desktop layer
+          rsdesktop edit       ask the running layer to enter edit mode"""
+import json, os, signal, subprocess, sys, calendar, datetime, math, warnings
+warnings.filterwarnings("ignore")
+RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp") + "/rsdesktop.pid"
+if len(sys.argv) > 1 and sys.argv[1] == "edit":
+    try: os.kill(int(open(RUN).read()), signal.SIGUSR1)
+    except Exception: subprocess.Popen([sys.argv[0]], start_new_session=True)
+    sys.exit(0)
+import gi
+gi.require_version("Gtk", "3.0"); gi.require_version("GtkLayerShell", "0.1")
+from gi.repository import Gtk, Gdk, GLib, Gio, GtkLayerShell as LS
+SET = os.environ.get("RSDESKTOP_SET") or os.path.expanduser("~/.config/nirisettings/settings.json")  # the override is for tests
+SIZES = {"s": (158, 158), "m": (338, 158), "l": (338, 338)}   # macOS widget grid: small, medium, large
+STYLES = [("glass", "Glass"), ("solid", "Solid"), ("accent", "Accent"), ("clear", "Clear")]
+FACES = [("digital", "Digital"), ("analog", "Analog"), ("stacked", "Stacked"), ("minimal", "Minimal"), ("day", "Day bar")]
+DEFSIZE = {"clock": "m", "calendar": "s", "system": "m", "disk": "s", "battery": "s", "uptime": "s", "note": "m", "media": "m"}
+
+def load():
+    try: return json.load(open(SET))
+    except Exception: return {}
+def items_get():
+    d = load().get("desktop", {})
+    if "items" in d: return d["items"]
+    return [{"id": "clock", "type": "clock", "x": 420, "y": 80, "size": "m", "style": "glass"}, {"id": "system", "type": "system", "x": 420, "y": 260, "size": "m", "style": "glass"}]
+def items_save(items):
+    d = load(); d.setdefault("desktop", {})["items"] = items; tmp = SET + ".dk"; json.dump(d, open(tmp, "w"), indent=2); os.replace(tmp, SET); state["wrote"] = GLib.get_monotonic_time()
+def spawn(*a): subprocess.Popen(list(a), start_new_session=True)
+def dims(it):   # drag-resized cards keep their own w x h; picking S/M/L clears it
+    w, h = it.get("w"), it.get("h")
+    return (int(w), int(h)) if isinstance(w, int) and isinstance(h, int) else SIZES[size_of(it)]
+def size_of(it): return it.get("size") if it.get("size") in SIZES else DEFSIZE.get(it["type"], "s")
+MEDIA_FACES = [("card", "Card"), ("cover", "Cover"), ("minimal", "Minimal"), ("wave", "Equalizer")]
+FACES_BY = {"clock": FACES, "media": MEDIA_FACES}
+def face_of(it): opts = FACES_BY.get(it.get("type"), FACES); return it.get("face") if it.get("face") in dict(opts) else opts[0][0]
+def style_of(it): return it.get("style") if it.get("style") in dict(STYLES) else "glass"
+
+# ---- theme: accent, scheme and the glass opacity chosen in Niriel
+def theme():
+    s = load(); acc = s.get("accent", "#6750a4"); light = s.get("scheme") == "light"; op = float(s.get("desk_opacity", 0.82)); return acc, light, op
+def rgb(h): h = h.lstrip("#"); return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+def mixc(a, b, t): x, y = rgb(a), rgb(b); return "#%02x%02x%02x" % tuple(int((x[i] + (y[i] - x[i]) * t) * 255) for i in range(3))
+AUTO = {}   # item id -> True when the wallpaper behind the card is bright (so the text turns dark); filled by rebuild()
+_WALL = {}
+def wall_lum(desk_name, x, y, w, h):
+    """mean brightness (0..1) of the wallpaper under a card, as swaybg draws it (fill: scaled to cover, centred). None when unknown."""
+    try:
+        gi.require_version("GdkPixbuf", "2.0"); from gi.repository import GdkPixbuf
+        d = desks[desk_name]; g = d["gm"].get_geometry(); W, H = g.width, g.height; key = (desk_name, W, H)
+        if key not in _WALL:
+            import re
+            path = re.search(r'spawn-at-startup "swaybg" "-i" "([^"]*)"', open(os.path.expanduser("~/.config/niri/config.kdl")).read())[1]
+            pb = GdkPixbuf.Pixbuf.new_from_file(path); k = max(W / pb.get_width(), H / pb.get_height()) / 8
+            sc = pb.scale_simple(max(1, int(pb.get_width() * k)), max(1, int(pb.get_height() * k)), GdkPixbuf.InterpType.BILINEAR); _WALL[key] = (sc, (sc.get_width() - W / 8) / 2, (sc.get_height() - H / 8) / 2)
+        sc, ox, oy = _WALL[key]; px, n, rs, ch = sc.get_pixels(), 0, sc.get_rowstride(), sc.get_n_channels(); tot = 0.0
+        for yy in range(max(0, int(oy + y / 8)), min(sc.get_height(), int(oy + (y + h) / 8)), 2):
+            for xx in range(max(0, int(ox + x / 8)), min(sc.get_width(), int(ox + (x + w) / 8)), 2):
+                o = yy * rs + xx * ch; tot += (.2126 * px[o] + .7152 * px[o + 1] + .0722 * px[o + 2]) / 255; n += 1
+        return tot / n if n else None
+    except Exception: return None
+_BLUR = {}
+def wall_blur(desk_name):
+    """the wallpaper, heavily blurred and aligned to the screen: what the glass cards show (niri cannot blur a background layer per card)"""
+    try:
+        gi.require_version("GdkPixbuf", "2.0"); from gi.repository import GdkPixbuf
+        g = desks[desk_name]["gm"].get_geometry(); W, H = g.width, g.height; key = (desk_name, W, H)
+        if key not in _BLUR:
+            import re
+            path = re.search(r'spawn-at-startup "swaybg" "-i" "([^"]*)"', open(os.path.expanduser("~/.config/niri/config.kdl")).read())[1]
+            pb = GdkPixbuf.Pixbuf.new_from_file(path); k = max(W / pb.get_width(), H / pb.get_height()) / BLUR_DIV
+            sc = pb.scale_simple(max(1, int(pb.get_width() * k + .999)), max(1, int(pb.get_height() * k + .999)), GdkPixbuf.InterpType.HYPER)
+            cw, ch = max(1, int(W / BLUR_DIV)), max(1, int(H / BLUR_DIV)); ox, oy = max(0, (sc.get_width() - cw) // 2), max(0, (sc.get_height() - ch) // 2)
+            _BLUR[key] = sc.new_subpixbuf(ox, oy, min(cw, sc.get_width() - ox), min(ch, sc.get_height() - oy))
+        return _BLUR[key], W, H
+    except Exception: return None
+BLUR_DIV = 36
+def glass_bg(frame, it, desk_name, dark_text):
+    """a rounded card of blurred wallpaper with a light or dark tint, so text stays readable; no border, no shadow"""
+    da = Gtk.DrawingArea()
+    def draw(w, cr):
+        aw, ah = w.get_allocated_width(), w.get_allocated_height(); rrect(cr, 0, 0, aw, ah, 26); cr.clip()
+        b = wall_blur(desk_name)
+        if b and frame.get_parent():
+            fx, fy = frame_pos(frame); pb, W, H = b; cr.save(); sx = W / pb.get_width(); sy = H / pb.get_height(); cr.scale(sx, sy); Gdk.cairo_set_source_pixbuf(cr, pb, -fx / sx, -fy / sy); cr.get_source().set_filter(4); cr.paint(); cr.restore()
+        cr.set_source_rgba(1, 1, 1, .42) if dark_text else cr.set_source_rgba(0, 0, 0, .30); cr.paint()
+    da.connect("draw", draw); frame.bg = da; return da
+def text_color(style, light, it=None):  # dark text only where the card is light
+    if it is not None and style in ("glass", "clear") and AUTO.get(it["id"]) is not None: return "#1d1b20" if AUTO[it["id"]] else "#ffffff"
+    return "#1d1b20" if light and style in ("glass", "solid") else "#e6e0e9" if style == "solid" else "#ffffff"
+def ring_color(style, acc, light): return "#ffffff" if style == "accent" else (acc if light else mixc(acc, "#ffffff", 0.55))
+
+def css_text():
+    acc, light, op = theme(); fg = "#1d1b20" if light else "#e6e0e9"; surf = f"rgba(247,242,250,{op + .1:.2f})" if light else f"rgba(29,27,32,{op + .1:.2f})"
+    glass = "rgba(255,255,255,.55)" if light else "rgba(255,255,255,.14)"; acc2 = mixc(acc, "#000000", .45)
+    return f"""window {{ background: transparent; }} .card {{ border-radius: 26px; border: none; box-shadow: none; }} .card label, .card textview, .card text {{ text-shadow: none; }}
+.st-glass {{ background: transparent; }} .st-solid {{ background: {surf}; }}
+.st-accent {{ background: linear-gradient(150deg, {acc}, {acc2}); }} .st-clear {{ background: transparent; }}
+.tx-w label, .tx-w textview, .tx-w text {{ color: #ffffff; }} .tx-d label, .tx-d textview, .tx-d text {{ color: #1d1b20; }} .tx-s label, .tx-s textview, .tx-s text {{ color: #e6e0e9; }}
+textview, textview text {{ background: transparent; }} .big {{ font-weight: 800; }} .big.thin {{ font-weight: 200; }} .handle {{ background: alpha({fg}, .28); border-radius: 3px; min-height: 5px; min-width: 48px; }} .med {{ font-weight: 600; }} .dim {{ opacity: .65; }} .big2 {{ font-size: 24px; font-weight: 700; }} .cal-wd {{ font-size: 12px; opacity: .55; font-weight: 600; padding-bottom: 4px; }} .cal-d {{ font-size: 14px; }} .cal-we {{ opacity: .7; }} .card label.cal-today {{ background: {acc}; color: #ffffff; border-radius: 999px; font-weight: 700; }} .mc {{ padding: 2px 6px; min-width: 0; min-height: 0; background: transparent; box-shadow: none; border: none; border-radius: 999px; }} .mc:hover {{ background: rgba(255,255,255,.18); }}
+.sz-s .big {{ font-size: 40px; }} .sz-s .big.stk {{ font-size: 38px; }} .sz-m .big.stk {{ font-size: 48px; }} .sz-l .big.stk {{ font-size: 110px; }} .sz-s .med {{ font-size: 15px; }} .sz-s .small {{ font-size: 12px; }} .sz-s .mono {{ font-size: 11px; }}
+.sz-m .big {{ font-size: 52px; }} .sz-m .med {{ font-size: 17px; }} .sz-m .small {{ font-size: 13px; }} .sz-m .mono {{ font-size: 12px; }}
+.sz-l .big {{ font-size: 60px; }} .sz-l .med {{ font-size: 19px; }} .sz-l .small {{ font-size: 14px; }} .sz-l .mono {{ font-size: 15px; }}
+.sel {{ box-shadow: 0 0 0 3px {acc}; }} .editing {{ border: 2px dashed rgba(255,255,255,.8); }}
+.grip {{ background: {acc}; border-radius: 999px; min-width: 18px; min-height: 18px; border: 2px solid white; }}
+.del {{ background: #e5484d; color: white; border-radius: 999px; min-width: 22px; min-height: 22px; padding: 0; border: 2px solid white; box-shadow: none; text-shadow: none; }}
+#dpanel, #dmenu {{ background: rgba({'247,242,250' if light else '29,27,32'},{op:.2f}); border: 1px solid alpha({fg}, .14); }} #dpanel {{ border-radius: 22px; }} #dpanel .title {{ font-size: 18px; }} #dmenu {{ border-radius: 14px; padding: 6px; min-width: 200px; }}
+#dpanel label, #dmenu label, #dpanel button, #dmenu button, #dpanel entry {{ font-family: inherit; font-weight: 400; font-size: 14px; }} #dpanel label, #dmenu label {{ color: {fg}; text-shadow: none; }} #dpanel label.sub {{ opacity: .65; font-size: 12px; }} #dpanel label.title {{ font-size: 18px; font-weight: 600; }} #dpanel label.head {{ font-weight: 600; opacity: .7; font-size: 11px; letter-spacing: 1px; }} #dpanel button.on label, #dpanel button.accent label {{ font-weight: 500; }}
+#dpanel entry {{ border-radius: 12px; padding: 6px 10px; background: alpha({fg}, .08); color: {fg}; border: none; box-shadow: none; }}
+#dpanel button, #dmenu button {{ border-radius: 10px; box-shadow: none; background: alpha({fg}, .08); color: {fg}; border: none; text-shadow: none; padding: 6px 12px; }} #dmenu button {{ background: transparent; padding: 7px 10px; }} #dmenu button:hover {{ background: alpha({fg}, .12); }}
+#dpanel button.accent, #dpanel button.on {{ background: {acc}; color: white; }} #dpanel button.accent label, #dpanel button.on label {{ color: white; }} #dpanel .row {{ background: alpha({fg}, .06); border-radius: 16px; padding: 12px 14px; }}
+#dpanel button.pv {{ padding: 4px; background: alpha({fg}, .06); border: 2px solid transparent; border-radius: 14px; }} #dpanel button.pv.on {{ border-color: {acc}; background: alpha({acc}, .22); }} #dmenu separator {{ background: alpha({fg}, .12); min-height: 1px; margin: 4px 6px; }}"""
+
+# ---- cairo bits shared by the widgets and the previews
+def rrect(cr, x, y, w, h, r):
+    r = min(r, w / 2, h / 2); cr.new_sub_path(); cr.arc(x + w - r, y + r, r, -math.pi / 2, 0); cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2); cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi); cr.arc(x + r, y + r, r, math.pi, 1.5 * math.pi); cr.close_path()
+def card_bg(cr, x, y, w, h, r, style, acc, light):
+    rrect(cr, x, y, w, h, r)
+    if style == "glass": cr.set_source_rgba(1, 1, 1, .55 if light else .16)
+    elif style == "solid": c = rgb("#f7f2fa" if light else "#1d1b20"); cr.set_source_rgba(*c, .95)
+    elif style == "accent":
+        import cairo
+        g = cairo.LinearGradient(x, y, x + w, y + h); a = rgb(acc); b = rgb(mixc(acc, "#000000", .45)); g.add_color_stop_rgb(0, *a); g.add_color_stop_rgb(1, *b); cr.set_source(g)
+    else: cr.set_source_rgba(0, 0, 0, 0)
+    cr.fill_preserve(); cr.set_source_rgba(1, 1, 1, .3) if style != "solid" else cr.set_source_rgba(*rgb("#1d1b20" if light else "#e6e0e9"), .14); cr.set_line_width(1); cr.stroke() if style != "clear" else cr.new_path()
+def ctext(cr, txt, cx, cy, size, bold=True):
+    cr.select_font_face("Sans", 0, 1 if bold else 0); cr.set_font_size(size); e = cr.text_extents(txt); cr.move_to(cx - e.width / 2 - e.x_bearing, cy - e.height / 2 - e.y_bearing); cr.show_text(txt)
+def draw_ring(cr, cx, cy, r, frac, col, track, text, sub=None):
+    cr.set_line_width(max(5, r * .2)); cr.set_line_cap(1); cr.set_source_rgba(*track); cr.arc(cx, cy, r, 0, 2 * math.pi); cr.stroke()
+    cr.set_source_rgba(*col, 1); cr.arc(cx, cy, r, -math.pi / 2, -math.pi / 2 + 2 * math.pi * max(0.02, min(1, frac))); cr.stroke(); return text
+
+# ---- the widgets. Each builder fills `inner` for the given size and starts its own refresh timers.
+def lab(inner, cls, xalign=0.0, extra=""):
+    l = Gtk.Label(); ctx = l.get_style_context(); [ctx.add_class(c) for c in (cls + " " + extra).split()]; l.set_xalign(xalign); l.set_halign(Gtk.Align.START if xalign == 0 else Gtk.Align.CENTER); inner.pack_start(l, 0, 0, 0); return l
+def every(sec, fn):
+    def run():  # a widget that was rebuilt away raises on its dead children: stop its timer instead of polling forever
+        try: fn(); return bool(state.get("alive"))
+        except Exception: return False
+    run() and GLib.timeout_add_seconds(sec, run)
+def ring_area(it, getters, size):
+    """one or more rings side by side: getters = [(label, fn -> (fraction, text))]"""
+    acc, light, _ = theme(); st = style_of(it); fgc = rgb(text_color(st, light, it)); col = rgb(ring_color(st, acc, light or text_color(st, light, it) == "#1d1b20")); da = Gtk.DrawingArea(); n = len(getters)
+    da.set_size_request(size * n, size)
+    def draw(w, cr):
+        aw, ah = w.get_allocated_width(), w.get_allocated_height(); r = min(aw / n, ah) / 2 - 10
+        for i, (name, fn) in enumerate(getters):
+            fr, tx = fn(); cx, cy = aw / n * (i + .5), ah / 2 - 4; draw_ring(cr, cx, cy, r, fr, col, (*fgc, .18), tx); cr.set_source_rgba(*fgc, 1); ctext(cr, tx, cx, cy, r * .52)
+            cr.set_source_rgba(*fgc, .65); ctext(cr, name, cx, ah - 7, 11, False)
+    da.connect("draw", draw); GLib.timeout_add_seconds(3, lambda: (da.queue_draw(), True)[1] if state.get("alive") else False); return da
+_prev = [None]
+def cpu_frac():
+    try:
+        a = list(map(int, open("/proc/stat").readline().split()[1:])); idle, tot = a[3] + a[4], sum(a); p = _prev[0]; _prev[0] = (idle, tot)
+        return 1 - (idle - p[0]) / max(1, tot - p[1]) if p else 0
+    except Exception: return 0
+_cpu = [0.0]
+def cpu(): 
+    v = cpu_frac(); _cpu[0] = v if v else _cpu[0]; return _cpu[0], f"{_cpu[0] * 100:.0f}%"
+def ram():
+    try: m = {k: int(v.split()[0]) for k, v in (x.split(":") for x in open("/proc/meminfo").read().splitlines()[:3])}; f = 1 - m["MemAvailable"] / m["MemTotal"]; return f, f"{f * 100:.0f}%"
+    except Exception: return 0, "-"
+def disk():
+    try: s = os.statvfs("/"); t = s.f_blocks * s.f_frsize; f = s.f_bavail * s.f_frsize; return 1 - f / t, f"{100 * (1 - f / t):.0f}%"
+    except Exception: return 0, "-"
+def batt():
+    try: c = int(open("/sys/class/power_supply/BAT0/capacity").read()); return c / 100, f"{c}%"
+    except Exception: return 0, "-"
+def draw_analog(cr, cx, cy, r, fg, accent, now, ticks=True):
+    cr.set_source_rgba(*fg, .18); cr.set_line_width(max(2, r * .04)); cr.arc(cx, cy, r, 0, 2 * math.pi); cr.stroke()
+    if ticks:
+        for k in range(12): a = k * math.pi / 6; r0 = r * (.82 if k % 3 == 0 else .9); cr.set_source_rgba(*fg, .75 if k % 3 == 0 else .4); cr.set_line_width(max(1.5, r * .035)); cr.move_to(cx + r0 * math.sin(a), cy - r0 * math.cos(a)); cr.line_to(cx + r * .97 * math.sin(a), cy - r * .97 * math.cos(a)); cr.stroke()
+    h = (now.hour % 12 + now.minute / 60) * math.pi / 6; m = (now.minute + now.second / 60) * math.pi / 30; cr.set_line_cap(1)
+    cr.set_source_rgba(*fg, 1); cr.set_line_width(max(3, r * .08)); cr.move_to(cx, cy); cr.line_to(cx + r * .5 * math.sin(h), cy - r * .5 * math.cos(h)); cr.stroke()
+    cr.set_line_width(max(2.5, r * .06)); cr.move_to(cx, cy); cr.line_to(cx + r * .76 * math.sin(m), cy - r * .76 * math.cos(m)); cr.stroke()
+    cr.set_source_rgba(*accent, 1); cr.arc(cx, cy, max(3, r * .07), 0, 2 * math.pi); cr.fill()
+def month_grid(box, it):
+    """a real month: weekday header, day cells, today in an accent circle"""
+    n = datetime.date.today(); g = Gtk.Grid(); g.set_column_homogeneous(True); g.set_row_spacing(2); g.set_halign(Gtk.Align.FILL); g.get_style_context().add_class("cal")
+    for c, wd in enumerate(("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")):
+        l = Gtk.Label(label=wd); l.get_style_context().add_class("cal-wd"); g.attach(l, c, 0, 1, 1)
+    for r, wk in enumerate(calendar.Calendar(0).monthdayscalendar(n.year, n.month), 1):
+        for c, d in enumerate(wk):
+            l = Gtk.Label(label=str(d) if d else ""); l.set_size_request(-1, 28); ctx = l.get_style_context(); ctx.add_class("cal-d")
+            if d == n.day: ctx.add_class("cal-today"); l.set_halign(Gtk.Align.CENTER); l.set_size_request(28, 28)
+            elif c >= 5: ctx.add_class("cal-we")
+            g.attach(l, c, r, 1, 1)
+    box.pack_start(g, 0, 0, 0)
+def w_clock(inner, it, sz):
+    face = face_of(it); acc, light, _ = theme(); st = style_of(it); fg = rgb(text_color(st, light, it)); ac = rgb(ring_color(st, acc, light or text_color(st, light, it) == "#1d1b20"))
+    if face == "analog":
+        d = 118 if sz != "l" else 230; da = Gtk.DrawingArea(); da.set_size_request(d, d); da.set_halign(Gtk.Align.CENTER)
+        da.connect("draw", lambda w, cr: draw_analog(cr, w.get_allocated_width() / 2, w.get_allocated_height() / 2, min(w.get_allocated_width(), w.get_allocated_height()) / 2 - 4, fg, ac, datetime.datetime.now()))
+        GLib.timeout_add_seconds(15, lambda: (da.queue_draw(), True)[1] if state.get("alive") else False)
+        if sz == "m":
+            row = Gtk.Box(spacing=18); row.set_halign(Gtk.Align.CENTER); row.pack_start(da, 0, 0, 0); col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); col.set_valign(Gtk.Align.CENTER)
+            a = lab(col, "big"); b = lab(col, "med", extra="dim"); n = datetime.date.today(); a.set_text(str(n.day)); b.set_text(n.strftime("%A")); row.pack_start(col, 0, 0, 0); inner.pack_start(row, 1, 1, 0)
+        else:
+            inner.pack_start(da, 1, 1, 0)
+            if sz == "l": b = lab(inner, "med", xalign=.5, extra="dim"); b.set_text(datetime.date.today().strftime("%A, %d %B"))
+        return
+    if face == "stacked":
+        l = Gtk.Label(); l.set_use_markup(True); l.set_xalign(0); l.set_halign(Gtk.Align.START); l.get_style_context().add_class("big"); l.get_style_context().add_class("stk"); inner.pack_start(l, 0, 0, 0); d = lab(inner, "med", extra="dim")
+        def tick():
+            n = datetime.datetime.now(); l.set_markup(f"{n:%H}\n<span foreground='{acc if not light and st != 'accent' else '#ffffff' if st == 'accent' else acc}'>{n:%M}</span>"); d.set_text(n.strftime("%a %d %b"))
+        every(10, tick); return
+    if face == "minimal":
+        t, d = lab(inner, "big", extra="thin"), lab(inner, "small", extra="dim")
+        def tick(): n = datetime.datetime.now(); t.set_text(n.strftime("%H:%M")); d.set_text(n.strftime("%A  %d %B").upper())
+        every(10, tick); return
+    t, d = lab(inner, "big"), lab(inner, "med", extra="dim"); cal = True if (sz == "l" and face == "digital") else None
+    if cal: month_grid(inner, it)
+    bar = None
+    if face == "day":
+        bar = Gtk.DrawingArea(); bar.set_size_request(-1, 10); bar.set_margin_top(8); inner.pack_start(bar, 0, 0, 0)
+        bar.connect("draw", lambda w, cr: (rrect(cr, 0, 0, w.get_allocated_width(), 10, 5), cr.set_source_rgba(*fg, .2), cr.fill(), rrect(cr, 0, 0, max(10, w.get_allocated_width() * (lambda n: (n.hour * 60 + n.minute) / 1440)(datetime.datetime.now())), 10, 5), cr.set_source_rgba(*ac, 1), cr.fill()))
+        pct = lab(inner, "small", extra="dim")
+    def tick():
+        n = datetime.datetime.now(); t.set_text(n.strftime("%H:%M")); d.set_text(n.strftime("%a %d %b") if sz == "s" else n.strftime("%A, %d %B"))
+        if bar: bar.queue_draw(); pct.set_text(f"{(n.hour * 60 + n.minute) / 14.4:.0f}% of the day")
+    every(10, tick)
+def w_calendar(inner, it, sz):
+    n = datetime.date.today()
+    if sz == "l":
+        h = lab(inner, "med"); h.set_text(n.strftime("%B %Y")); h.set_margin_bottom(6); month_grid(inner, it); return
+    a = lab(inner, "small", extra="dim"); a.set_text(n.strftime("%A").upper() + ("  ·  " + n.strftime("%B").upper() if sz == "m" else "")); b = lab(inner, "big"); b.set_text(str(n.day))
+    if sz != "m": c = lab(inner, "med", extra="dim"); c.set_text(n.strftime("%B"))
+    if sz == "m":
+        wk = lab(inner, "mono"); start = n - datetime.timedelta(days=n.weekday()); wk.set_text("  ".join(f"{(start + datetime.timedelta(days=i)).day:2d}" for i in range(7)))
+def w_system(inner, it, sz):
+    g = [("CPU", cpu)] + ([("RAM", ram)] if sz != "s" else []) + ([("Disk", disk)] if sz == "l" else [])
+    inner.pack_start(ring_area(it, g, {"s": 108, "m": 100, "l": 92}[sz]), 1, 1, 0)
+def w_disk(inner, it, sz):
+    inner.pack_start(ring_area(it, [("Disk", disk)], 108 if sz == "s" else 84), 1, 1, 0)
+    if sz != "s":
+        l = lab(inner, "med", extra="dim")
+        def tick():
+            try: s = os.statvfs("/"); l.set_text(f"{s.f_bavail * s.f_frsize / 2**30:.0f} GB free")
+            except Exception: pass
+        every(30, tick)
+def w_battery(inner, it, sz):
+    inner.pack_start(ring_area(it, [("Battery", batt)], 108 if sz == "s" else 84), 1, 1, 0)
+    if sz != "s":
+        l = lab(inner, "med", extra="dim")
+        def tick():
+            try: l.set_text(open("/sys/class/power_supply/BAT0/status").read().strip())
+            except Exception: l.set_text("No battery")
+        every(30, tick)
+def w_uptime(inner, it, sz):
+    a = lab(inner, "small", extra="dim"); a.set_text("UPTIME"); b = lab(inner, "big")
+    def tick():
+        try: s = int(float(open("/proc/uptime").read().split()[0])); b.set_text(f"{s // 3600}h" if sz == "s" else f"{s // 3600}h {s % 3600 // 60}m")
+        except Exception: pass
+    every(30, tick)
+ART_DIR = os.path.expanduser("~/.cache/rsdesktop/art")
+def art_path(url):
+    """cover art of the playing track: a file:// url is used as it is, http(s) is downloaded once into the cache (in a thread)"""
+    import hashlib, threading, urllib.request
+    if url.startswith("file://"): return url[7:]
+    if not url.startswith("http"): return None
+    f = os.path.join(ART_DIR, hashlib.md5(url.encode()).hexdigest())
+    if os.path.exists(f): return f
+    def get():
+        try: os.makedirs(ART_DIR, exist_ok=True); urllib.request.urlretrieve(url, f + ".part"); os.replace(f + ".part", f)
+        except Exception: pass
+    threading.Thread(target=get, daemon=True).start(); return None
+def media_info():
+    try: o = subprocess.run(["playerctl", "metadata", "--format", "{{status}}§{{artist}}§{{title}}§{{mpris:artUrl}}§"], capture_output=True, text=True, timeout=2).stdout.rstrip("\n").split("§")
+    except Exception: return None
+    return None if len(o) < 5 or not o[0] or o[0] == "Stopped" else {"status": o[0], "artist": o[1], "title": o[2], "art": o[3]}
+def w_media(inner, it, sz):
+    """now playing through playerctl. Faces: card (text and buttons), cover (album art), minimal (title only), equalizer (moving bars). Nothing playing: no text, just dim controls."""
+    face = face_of(it); acc, light, _ = theme(); st = style_of(it); fg = rgb(text_color(st, light, it)); ac = rgb(ring_color(st, acc, light or text_color(st, light, it) == "#1d1b20"))
+    t, a = lab(inner, "med"), lab(inner, "small", extra="dim"); t.set_ellipsize(3); a.set_ellipsize(3); t.set_max_width_chars(24 if sz != "s" else 12); a.set_max_width_chars(28)
+    btns = {}; row = Gtk.Box(spacing=6); row.set_halign(Gtk.Align.START); row.set_margin_top(6)
+    for k, ic, cmd in (("prev", "media-skip-backward-symbolic", "previous"), ("play", "media-playback-start-symbolic", "play-pause"), ("next", "media-skip-forward-symbolic", "next")):
+        b = Gtk.Button(); b.set_relief(Gtk.ReliefStyle.NONE); b.get_style_context().add_class("mc"); b.add(Gtk.Image.new_from_icon_name(ic, Gtk.IconSize.LARGE_TOOLBAR)); b.connect("clicked", lambda _b, c=cmd: subprocess.Popen(["playerctl", c], stderr=subprocess.DEVNULL)); btns[k] = b; row.pack_start(b, 0, 0, 0)
+    ms = {"pb": None, "playing": False, "ph": 0.0}
+    art = Gtk.DrawingArea(); side = {"s": 58, "m": 96, "l": 180}[sz]; art.set_size_request(side, side)
+    def draw_art(w, cr):
+        aw, ah = w.get_allocated_width(), w.get_allocated_height(); rrect(cr, 0, 0, aw, ah, 14); cr.clip()
+        if ms["pb"]:
+            import gi; gi.require_version("GdkPixbuf", "2.0"); from gi.repository import GdkPixbuf
+            pb = ms["pb"].scale_simple(aw, ah, GdkPixbuf.InterpType.BILINEAR); Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0); cr.paint()
+        else: cr.set_source_rgba(*ac, .85); cr.paint(); cr.set_source_rgba(1, 1, 1, .9); ctext(cr, "♪", aw / 2, ah / 2, aw * .45)
+    art.connect("draw", draw_art)
+    wave = Gtk.DrawingArea(); wave.set_size_request(-1, {"s": 24, "m": 26, "l": 90}[sz])
+    def draw_wave(w, cr):
+        aw, ah = w.get_allocated_width(), w.get_allocated_height(); n = max(8, aw // 10); cr.set_source_rgba(*ac, 1)
+        for i in range(n):
+            h = (.22 + .78 * abs(math.sin(ms["ph"] * 1.7 + i * .55) * math.cos(ms["ph"] * .9 + i * .21))) * ah if ms["playing"] else 3
+            rrect(cr, i * aw / n + 1, ah - h, aw / n - 3, max(3, h), 2.5); cr.fill()
+    wave.connect("draw", draw_wave)
+    if face == "cover":
+        if sz == "l": art.set_halign(Gtk.Align.CENTER); inner.pack_start(art, 0, 0, 0); inner.reorder_child(art, 0); art.set_margin_bottom(8)
+        else:
+            top = Gtk.Box(spacing=12); inner.remove(t); inner.remove(a); col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2); col.set_valign(Gtk.Align.CENTER); col.pack_start(t, 0, 0, 0); col.pack_start(a, 0, 0, 0); col.pack_start(row, 0, 0, 0); row.set_margin_top(4)
+            top.pack_start(art, 0, 0, 0); top.pack_start(col, 1, 1, 0); inner.pack_start(top, 0, 0, 0); inner.reorder_child(top, 0)
+        if sz == "s": btns["prev"].hide(); btns["next"].hide(); btns["prev"].set_no_show_all(True); btns["next"].set_no_show_all(True)
+        if sz == "l": inner.pack_start(row, 0, 0, 0)
+    elif face == "minimal": t.get_style_context().add_class("big2"); a.set_margin_top(2)
+    elif face == "wave": inner.pack_start(wave, 1, 1, 0); inner.reorder_child(wave, 0); inner.pack_start(row, 0, 0, 0)
+    else:
+        if sz == "s": btns["prev"].hide(); btns["next"].hide(); btns["prev"].set_no_show_all(True); btns["next"].set_no_show_all(True)
+        inner.pack_start(row, 0, 0, 0)
+    def tick():
+        m = media_info(); ms["playing"] = bool(m and m["status"] == "Playing")
+        if not m: t.set_text(""); a.set_text(""); icon = "media-playback-start-symbolic"; ms["pb"] = None; row.set_opacity(.5)
+        else:
+            t.set_text(m["title"] or "Unknown"); a.set_text(m["artist"]); a.set_visible(bool(m["artist"])); row.set_opacity(1); icon = "media-playback-pause-symbolic" if ms["playing"] else "media-playback-start-symbolic"
+            p = art_path(m["art"]) if m["art"] else None
+            try:
+                gi.require_version("GdkPixbuf", "2.0"); from gi.repository import GdkPixbuf
+                ms["pb"] = GdkPixbuf.Pixbuf.new_from_file(p) if p and os.path.exists(p) else None
+            except Exception: ms["pb"] = None
+        btns["play"].get_child().set_from_icon_name(icon, Gtk.IconSize.LARGE_TOOLBAR); art.queue_draw(); wave.queue_draw()
+    every(2, tick)
+    if face == "wave":
+        def anim(): ms["ph"] += .12; wave.queue_draw() if ms["playing"] else None; return wave.get_parent() is not None
+        GLib.timeout_add(80, anim)
+def w_note(inner, it, sz):
+    h = lab(inner, "small", extra="dim"); h.set_text("NOTE")
+    tv = Gtk.TextView(); tv.set_wrap_mode(Gtk.WrapMode.WORD_CHAR); tv.get_style_context().add_class("med"); b = tv.get_buffer(); b.set_text(it.get("text", "")); inner.pack_start(tv, 1, 1, 0)
+    def save(*_):
+        its = items_get()
+        for i in its:
+            if i["id"] == it["id"]: i["text"] = b.get_text(b.get_start_iter(), b.get_end_iter(), False)
+        items_save(its)
+    tv.connect("focus-out-event", lambda *_: (save(), False)[1])
+CAT = {"clock": ("Clock", "Big time and the date", "preferences-system-time", w_clock), "calendar": ("Calendar", "Today, the week or the month", "x-office-calendar", w_calendar),
+       "system": ("CPU and memory", "Live usage rings", "utilities-system-monitor", w_system), "disk": ("Disk", "Used and free space", "drive-harddisk", w_disk),
+       "battery": ("Battery", "Charge level ring", "battery", w_battery), "uptime": ("Uptime", "How long the computer has been on", "appointment-soon", w_uptime), "media": ("Now playing", "Song, artist and playback buttons", "multimedia-player", w_media), "note": ("Sticky note", "Type anything, it is saved", "accessories-text-editor", w_note)}
+
+state = {"edit": False, "wrote": 0, "cur": None, "sel": None, "alive": True, "panel": None, "frames": {}}
+def niri_json(*a):
+    try: return json.loads(subprocess.run(["niri", "msg", "--json", *a], capture_output=True, text=True, timeout=3).stdout or "null")
+    except Exception: return None
+desks = {}   # output name -> {"win", "fixed", "gm"}: one background layer per screen, widgets live on the screen in their "out"
+def make_desk(name, gm):
+    w = Gtk.Window(); LS.init_for_window(w); LS.set_layer(w, LS.Layer.BOTTOM); LS.set_namespace(w, "desktop"); LS.set_monitor(w, gm)
+    for e in (LS.Edge.TOP, LS.Edge.BOTTOM, LS.Edge.LEFT, LS.Edge.RIGHT): LS.set_anchor(w, e, True)
+    LS.set_exclusive_zone(w, -1); w.set_app_paintable(True)
+    if w.get_screen().get_rgba_visual(): w.set_visual(w.get_screen().get_rgba_visual())
+    fx = Gtk.Fixed(); w.add(fx); desks[name] = {"win": w, "fixed": fx, "gm": gm}
+_outs = niri_json("outputs") or {}; _dsp = Gdk.Display.get_default()
+for _i in range(_dsp.get_n_monitors()):
+    _gm = _dsp.get_monitor(_i); _g = _gm.get_geometry()
+    _name = next((n for n, o in _outs.items() if (o.get("logical") or {}).get("x") == _g.x and (o.get("logical") or {}).get("y") == _g.y), f"mon{_i}"); make_desk(_name, _gm)
+MAIN = next((n for n in desks if n.startswith(("eDP", "LVDS"))), next(iter(desks)))   # widgets without an "out" live here
+win = desks[MAIN]["win"]
+def desk_of(it): return desks.get(it.get("out")) or desks[MAIN]
+def focused_out():
+    o = (niri_json("focused-output") or {}).get("name"); return o if o in desks else MAIN
+prov = Gtk.CssProvider(); Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+def reload_css(): prov.load_from_data(css_text().encode())
+
+# ---- edit mode overlays: drag to move, click to select, grip snaps to S/M/L, x removes
+def frame_pos(frame): fx = frame.get_parent(); return fx.child_get_property(frame, "x"), fx.child_get_property(frame, "y")
+def persist(it, **kw):
+    if "size" in kw and "w" not in kw: kw.update(w=None, h=None)
+    its = items_get()
+    for i in its:
+        if i["id"] == it["id"]: i.update(kw)
+    it.update(kw); items_save(its)
+def remove(iid):
+    items_save([i for i in items_get() if i["id"] != iid])
+    if state["sel"] == iid: state["sel"] = None
+    def later():  # destroy the cards only after the gesture that asked for it has finished
+        rebuild(); state["panel"] and state["panel"].refresh(); return False
+    GLib.idle_add(later)
+def select(iid): state["sel"] = iid; rebuild(); state["panel"] and state["panel"].refresh()
+def cover(frame, it, ov):
+    """edit-mode decorations. They only look the part: one gesture on the window does the moving (see `wg` below), because a
+    gesture attached to the widget being moved measures the pointer against a target that moves with it and jitters."""
+    layer = Gtk.EventBox(); layer.set_visible_window(False); layer.set_above_child(True)
+    layer.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.BUTTON1_MOTION_MASK); ov.add_overlay(layer)
+    for txt, cls, ha, va in (("✕", "del", Gtk.Align.END, Gtk.Align.START), ("", "grip", Gtk.Align.END, Gtk.Align.END)):   # inside the corners, on the right: the text of a card starts on the left
+        d = Gtk.Label(label=txt); d.get_style_context().add_class(cls); d.set_halign(ha); d.set_valign(va); d.set_margin_end(8); d.set_margin_top(8) if cls == "del" else d.set_margin_bottom(8)
+        ov.add_overlay(d); ov.set_overlay_pass_through(d, True)
+SNAP = lambda v: max(0, round(v / 8) * 8)
+def free(w, h):   # any size on the 8px grid, sticking to the S/M/L sizes when close
+    w, h = max(158, min(760, SNAP(w))), max(158, min(760, SNAP(h)))
+    for sw, sh in SIZES.values():
+        w, h = (sw if abs(w - sw) < 14 else w), (sh if abs(h - sh) < 14 else h)
+    return w, h
+def nearest(w, h): return min(SIZES, key=lambda k: (SIZES[k][0] - w) ** 2 + (SIZES[k][1] - h) ** 2)
+drag = {}
+def g_begin(g, x, y, dn):
+    drag.clear()
+    if not state["edit"]: return
+    for iid, frame in reversed(list(state["frames"].items())):  # topmost first
+        it = next((i for i in state["cur"] if i["id"] == iid), None)
+        if not it or frame.get_parent() is not desks[dn]["fixed"]: continue
+        fx, fy = frame_pos(frame); w, h = dims(it)
+        if fx + w - 38 <= x <= fx + w and fy <= y <= fy + 38: drag.update(mode="del", it=it); return
+        if fx + w - 36 <= x <= fx + w and fy + h - 36 <= y <= fy + h: drag.update(mode="grip", it=it, frame=frame, w=w, h=h); return
+        if fx <= x <= fx + w and fy <= y <= fy + h: drag.update(mode="move", it=it, frame=frame, p=(fx, fy), moved=False); return
+def g_update(g, dx, dy):
+    m = drag.get("mode")
+    if m == "move":
+        if abs(dx) + abs(dy) > 4: drag["moved"] = True
+        if drag["moved"]: drag["frame"].get_parent().move(drag["frame"], max(0, drag["p"][0] + dx), max(0, drag["p"][1] + dy)); getattr(drag["frame"], "bg", None) and drag["frame"].bg.queue_draw()   # free while dragging, snapped on release
+    elif m == "grip": drag["frame"].set_size_request(*free(drag["w"] + dx, drag["h"] + dy))
+def g_end(g, dx, dy):
+    m = drag.get("mode"); it = drag.get("it")
+    if m == "move":
+        if drag["moved"]: persist(it, x=SNAP(drag["p"][0] + dx), y=SNAP(drag["p"][1] + dy)); drag["frame"].get_parent().move(drag["frame"], SNAP(drag["p"][0] + dx), SNAP(drag["p"][1] + dy)); getattr(drag["frame"], "bg", None) and drag["frame"].bg.queue_draw()
+        elif state["sel"] != it["id"]: select(it["id"])
+    elif m == "grip": w, h = free(drag["w"] + dx, drag["h"] + dy); persist(it, size=nearest(w, h), w=w, h=h); rebuild(); state["panel"] and state["panel"].refresh()
+    elif m == "del": remove(it["id"])
+    drag.clear()
+wgs = []
+for _dn, _d in desks.items():
+    _g = Gtk.GestureDrag.new(_d["win"]); _g.set_button(1); _g.set_propagation_phase(Gtk.PropagationPhase.CAPTURE); _g.connect("drag-begin", lambda g, x, y, dn=_dn: g_begin(g, x, y, dn)); _g.connect("drag-update", g_update); _g.connect("drag-end", g_end); wgs.append(_g)
+
+def rebuild():
+    for d in desks.values():
+        for ch in d["fixed"].get_children(): d["fixed"].remove(ch)
+    acc, light, _ = theme(); state["cur"] = items_get(); state["frames"] = {}; AUTO.clear()
+    for it in state["cur"]:
+        if it.get("style", "glass") in ("glass", "clear"):
+            l = wall_lum(next((n for n, d in desks.items() if d is desk_of(it)), MAIN), it.get("x", 420), it.get("y", 100), *dims(it))
+            if l is not None: AUTO[it["id"]] = l > .56   # bright wallpaper: dark text; otherwise white
+    for it in state["cur"]:
+        if it["type"] not in CAT: continue
+        sz, st = size_of(it), style_of(it); frame = Gtk.Box(); ctx = frame.get_style_context()
+        for c in ("card", f"st-{st}", f"sz-{sz}", "tx-d" if text_color(st, light, it) == "#1d1b20" else "tx-s" if st == "solid" else "tx-w"): ctx.add_class(c)
+        if state["edit"]: ctx.add_class("editing")
+        if state["edit"] and state["sel"] == it["id"]: ctx.add_class("sel")
+        frame.set_size_request(*dims(it)); ov = Gtk.Overlay(); inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2); inner.set_valign(Gtk.Align.CENTER if it["type"] in ("system", "disk", "battery") else Gtk.Align.START); (ov.add(glass_bg(frame, it, next((n for n, d in desks.items() if d is desk_of(it)), MAIN), text_color(st, light, it) == "#1d1b20")), ov.add_overlay(inner)) if st == "glass" else ov.add(inner); frame.pack_start(ov, 1, 1, 0)
+        pv, ph = {"s": (12, 14), "m": (18, 20), "l": (22, 24)}[sz]; inner.set_margin_top(pv); inner.set_margin_bottom(pv); inner.set_margin_start(ph); inner.set_margin_end(ph)   # the card padding lives on the content, so the edit controls sit on the true corners
+        CAT[it["type"]][3](inner, it, sz); desk_of(it)["fixed"].put(frame, it.get("x", 420), it.get("y", 100))
+        if state["edit"]: cover(frame, it, ov)
+        state["frames"][it["id"]] = frame
+    for d in desks.values(): d["fixed"].show_all()
+
+# ---- previews: a miniature card in a style, with a type-specific sample
+def preview(style, typ, w=84, h=56, face="digital"):
+    da = Gtk.DrawingArea(); da.set_size_request(w, h)
+    def draw(wd, cr):
+        acc, light, _ = theme(); aw, ah = wd.get_allocated_width(), wd.get_allocated_height(); card_bg(cr, 2, 2, aw - 4, ah - 4, 11, style, acc, light); fg = rgb(text_color(style, light)); col = rgb(ring_color(style, acc, light)); cr.set_source_rgba(*fg, 1)
+        if typ in ("system", "disk", "battery"):
+            draw_ring(cr, aw / 2, ah / 2, min(aw, ah) / 2 - 12, .68, col, (*fg, .2), ""); cr.set_source_rgba(*fg, 1); ctext(cr, "68%", aw / 2, ah / 2, 10)
+        elif typ == "calendar": cr.set_source_rgba(*fg, .6); ctext(cr, "TUE", aw / 2, ah / 2 - 14, 8, False); cr.set_source_rgba(*fg, 1); ctext(cr, "15", aw / 2, ah / 2 + 4, 22)
+        elif typ == "media" and face == "cover":
+            rrect(cr, 9, 9, ah - 18, ah - 18, 7); cr.set_source_rgba(*col, .9); cr.fill(); cr.set_source_rgba(*fg, 1); ctext(cr, "Song", ah + 14, ah / 2 - 5, 9); cr.set_source_rgba(*fg, .55); ctext(cr, "Artist", ah + 14, ah / 2 + 7, 7, False)
+        elif typ == "media" and face == "minimal": cr.set_source_rgba(*fg, 1); ctext(cr, "Song title", aw / 2, ah / 2 - 4, 14); cr.set_source_rgba(*fg, .55); ctext(cr, "Artist", aw / 2, ah / 2 + 12, 8, False)
+        elif typ == "media" and face == "wave":
+            cr.set_source_rgba(*col, 1)
+            for i in range(9): hh = 6 + 22 * abs(math.sin(i * 1.3)); rrect(cr, 14 + i * 6.5, ah / 2 + 6 - hh, 4, hh, 2); cr.fill()
+            cr.set_source_rgba(*fg, .9); ctext(cr, "Song title", aw / 2, ah - 12, 8, False)
+        elif typ == "media":
+            cr.set_source_rgba(*fg, 1); ctext(cr, "Song title", aw / 2, ah / 2 - 9, 11); cr.set_source_rgba(*fg, .55); ctext(cr, "Artist", aw / 2, ah / 2 + 5, 8, False); cr.set_source_rgba(*fg, .9); ctext(cr, "⏮  ⏯  ⏭", aw / 2, ah / 2 + 20, 9, False)
+        elif typ == "note":
+            for k in range(3): cr.set_source_rgba(*fg, .55); rrect(cr, 12, 14 + k * 11, aw - 24 - (k == 2) * 20, 4, 2); cr.fill()
+        elif typ == "uptime": cr.set_source_rgba(*fg, .6); ctext(cr, "UPTIME", aw / 2, ah / 2 - 12, 8, False); cr.set_source_rgba(*fg, 1); ctext(cr, "5h", aw / 2, ah / 2 + 6, 20)
+        elif face == "analog": draw_analog(cr, aw / 2, ah / 2, min(aw, ah) / 2 - 8, fg, col, datetime.datetime(2000, 1, 1, 10, 10, 0))
+        elif face == "stacked": ctext(cr, "12", aw / 2, ah / 2 - 11, 22); cr.set_source_rgba(*col, 1); ctext(cr, "30", aw / 2, ah / 2 + 11, 22)
+        elif face == "minimal": cr.select_font_face("Sans", 0, 0); ctext(cr, "12:30", aw / 2, ah / 2 - 4, 22, False); cr.set_source_rgba(*fg, .55); ctext(cr, "TUESDAY", aw / 2, ah / 2 + 14, 7, False)
+        elif face == "day": ctext(cr, "12:30", aw / 2, ah / 2 - 8, 18); rrect(cr, 12, ah / 2 + 8, aw - 24, 6, 3); cr.set_source_rgba(*fg, .22); cr.fill(); rrect(cr, 12, ah / 2 + 8, (aw - 24) * .52, 6, 3); cr.set_source_rgba(*col, 1); cr.fill()
+        else: ctext(cr, "12:30", aw / 2, ah / 2 - 3, 20); cr.set_source_rgba(*fg, .6); ctext(cr, "Tue 15 Dec", aw / 2, ah / 2 + 13, 8, False)
+    da.connect("draw", draw); return da
+
+class Panel(Gtk.Window):
+    """bottom sheet: slides up from the bottom edge. Top: title, search, Done. Middle: controls of the selected widget (size, style, clock face).
+    Bottom: a row of widget cards to add, scrolling sideways."""
+    def __init__(self, out):
+        super().__init__(); LS.init_for_window(self); LS.set_monitor(self, desks[out]["gm"]); LS.set_layer(self, LS.Layer.TOP); LS.set_namespace(self, "desktop-widgets"); LS.set_keyboard_mode(self, LS.KeyboardMode.ON_DEMAND); LS.set_exclusive_zone(self, -1)
+        for e in (LS.Edge.LEFT, LS.Edge.RIGHT, LS.Edge.BOTTOM): LS.set_anchor(self, e, True); LS.set_margin(self, e, 12)
+        LS.set_margin(self, LS.Edge.BOTTOM, -600); self.set_app_paintable(True)
+        if self.get_screen().get_rgba_visual(): self.set_visual(self.get_screen().get_rgba_visual())
+        outer = Gtk.Box(); outer.set_name("dpanel"); self.add(outer); card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14); outer.pack_start(card, 1, 1, 0)
+        for m in ("start", "end"): getattr(card, f"set_margin_{m}")(28)
+        card.set_margin_top(14); card.set_margin_bottom(24)
+        hd = Gtk.Box(); hd.set_halign(Gtk.Align.CENTER); hd.get_style_context().add_class("handle"); card.pack_start(hd, 0, 0, 0)
+        top = Gtk.Box(spacing=10); t = Gtk.Label(label="Desktop widgets"); t.get_style_context().add_class("title"); t.set_xalign(0); top.pack_start(t, 0, 0, 0)
+        self.q = Gtk.SearchEntry(); self.q.set_placeholder_text("Search widgets"); self.q.set_size_request(280, -1); self.q.connect("search-changed", lambda _e: self.refresh_list()); top.pack_start(self.q, 0, 0, 12)
+        done = Gtk.Button(label="Done"); done.get_style_context().add_class("accent"); done.connect("clicked", lambda _b: set_edit(False)); top.pack_end(done, 0, 0, 0)
+        rs = Gtk.Button(label="Remove all"); rs.connect("clicked", lambda _b: (items_save([]), state.update(sel=None), rebuild(), self.refresh())); top.pack_end(rs, 0, 0, 0); card.pack_start(top, 0, 0, 0)
+        self.sel_box = Gtk.Box(spacing=22); card.pack_start(self.sel_box, 0, 0, 0)
+        card.pack_start(Gtk.Separator(), 0, 0, 0)
+        sc = Gtk.ScrolledWindow(); sc.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER); sc.set_min_content_height(170); self.box = Gtk.Box(spacing=12); sc.add(self.box); card.pack_start(sc, 0, 0, 0)
+        self.refresh()
+        def key(_w, e):
+            if e.keyval == Gdk.KEY_Escape: set_edit(False); return True
+            if e.keyval == Gdk.KEY_Delete and state["sel"] and not self.q.has_focus(): remove(state["sel"]); return True
+            return False
+        self.connect("key-press-event", key)
+    def refresh(self): self.refresh_sel(); self.refresh_list()
+    def group(self, title, row):
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6); h = Gtk.Label(label=title); h.get_style_context().add_class("head"); h.set_xalign(0); v.pack_start(h, 0, 0, 0); v.pack_start(row, 0, 0, 0); return v
+    def refresh_sel(self):
+        for c in self.sel_box.get_children(): self.sel_box.remove(c)
+        it = next((i for i in items_get() if i["id"] == state["sel"]), None)
+        if not it or it["type"] not in CAT:
+            h = Gtk.Label(label="Click a widget on the desktop to change its size and style. Drag it to move, pull its corner to resize."); h.get_style_context().add_class("sub"); h.set_xalign(0); h.set_margin_top(4); h.set_margin_bottom(4); self.sel_box.pack_start(h, 1, 1, 0); self.sel_box.show_all(); return
+        def seg(opts, cur, key):
+            row = Gtk.Box(spacing=6)
+            for k, name in opts:
+                b = Gtk.Button(label=name); (b.get_style_context().add_class("on") if cur == k else None); b.connect("clicked", lambda _b, k=k: (persist(it, **{key: k}), rebuild(), self.refresh())); row.pack_start(b, 0, 0, 0)
+            return row
+        def cards(opts, cur, key, typ, face_of_k=False):
+            row = Gtk.Box(spacing=8)
+            for k, name in opts:
+                b = Gtk.Button(); b.get_style_context().add_class("pv"); (b.get_style_context().add_class("on") if cur == k else None)
+                v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2); v.pack_start(preview(style_of(it) if face_of_k else k, typ, 78, 54, face=k if face_of_k else "digital"), 0, 0, 0); l = Gtk.Label(label=name); l.get_style_context().add_class("sub"); v.pack_start(l, 0, 0, 0); b.add(v)
+                b.connect("clicked", lambda _b, k=k: (persist(it, **{key: k}), rebuild(), self.refresh())); row.pack_start(b, 0, 0, 0)
+            return row
+        nm = Gtk.Label(label=CAT[it["type"]][0]); nm.get_style_context().add_class("title"); nm.set_xalign(0); rm = Gtk.Button(label="Remove"); rm.connect("clicked", lambda _b: remove(it["id"]))
+        info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8); info.set_valign(Gtk.Align.START); info.pack_start(nm, 0, 0, 0); info.pack_start(rm, 0, 0, 0); self.sel_box.pack_start(info, 0, 0, 0)
+        self.sel_box.pack_start(self.group("SIZE", seg((("s", "Small"), ("m", "Medium"), ("l", "Large")), size_of(it), "size")), 0, 0, 0)
+        self.sel_box.pack_start(self.group("STYLE", cards(STYLES, style_of(it), "style", it["type"])), 0, 0, 0)
+        if it["type"] in FACES_BY:
+            sc = Gtk.ScrolledWindow(); sc.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER); sc.add(cards(FACES_BY[it["type"]], face_of(it), "face", it["type"], True)); sc.set_min_content_width(300); self.sel_box.pack_start(self.group("CLOCK FACE" if it["type"] == "clock" else "LOOK", sc), 1, 1, 0)
+        self.sel_box.show_all()
+    def refresh_list(self):
+        for c in self.box.get_children(): self.box.remove(c)
+        q = self.q.get_text().lower(); have = {}
+        for i in items_get(): have[i["type"]] = have.get(i["type"], 0) + 1
+        for k, (name, desc, icon, _b) in CAT.items():
+            if q and q not in (name + " " + desc).lower(): continue
+            b = Gtk.Button(); b.get_style_context().add_class("pv"); v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4); v.set_size_request(150, -1)
+            v.pack_start(preview("glass", k, 138, 86), 0, 0, 0); a = Gtk.Label(label=name); v.pack_start(a, 0, 0, 0); d = Gtk.Label(label=("+ Add" if not have.get(k) else f"+ Add another  ·  {have[k]} on desktop")); d.get_style_context().add_class("sub"); v.pack_start(d, 0, 0, 0); b.add(v)
+            b.connect("clicked", lambda _b, k=k: add(k)); self.box.pack_start(b, 0, 0, 0)
+        if not self.box.get_children(): l = Gtk.Label(label="No widget matches"); l.get_style_context().add_class("sub"); self.box.pack_start(l, 0, 0, 0)
+        self.box.show_all()
+    def slide(self, show):
+        if show: self.show_all()
+        h = self.get_preferred_height()[1]; hidden = -(h + 24); start, goal = (hidden, 12) if show else (12, hidden); t0 = GLib.get_monotonic_time()
+        def step():
+            k = min(1.0, (GLib.get_monotonic_time() - t0) / 260000); e = 1 - (1 - k) ** 3; LS.set_margin(self, LS.Edge.BOTTOM, int(start + (goal - start) * e))
+            if k >= 1.0:
+                if not show: self.hide()
+                return False
+            return True
+        GLib.timeout_add(16, step)
+def add(typ):
+    its = items_get(); n = 1
+    while any(i["id"] == f"{typ}-{n}" for i in its): n += 1
+    k = len(its) % 8; it = {"id": f"{typ}-{n}", "type": typ, "x": 420 + 32 * k, "y": 100 + 32 * k, "size": DEFSIZE[typ], "style": "glass", "out": state.get("edit_out") or MAIN}; its.append(it); items_save(its); state["sel"] = it["id"]; rebuild(); state["panel"] and state["panel"].refresh()
+def set_edit(on):
+    state["edit"] = on; state["sel"] = None; rebuild()
+    if on:
+        out = focused_out()
+        if state["panel"] and state.get("edit_out") != out: state["panel"].destroy(); state["panel"] = None
+        state["edit_out"] = out
+        if not state["panel"]: state["panel"] = Panel(out)
+        state["panel"].refresh(); state["panel"].slide(True)
+    elif state["panel"]: state["panel"].slide(False)
+
+# ---- right-click menu: its own layer surface (so the compositor can blur it) with a catcher behind to close it
+class Menu:
+    def __init__(self, x, y, dn):
+        self.dn = dn; gm = desks[dn]["gm"]
+        self.catch = Gtk.Window(); LS.init_for_window(self.catch); LS.set_monitor(self.catch, gm); LS.set_layer(self.catch, LS.Layer.OVERLAY); LS.set_namespace(self.catch, "desktop-catcher"); [LS.set_anchor(self.catch, e, True) for e in (LS.Edge.TOP, LS.Edge.BOTTOM, LS.Edge.LEFT, LS.Edge.RIGHT)]
+        LS.set_exclusive_zone(self.catch, -1); LS.set_keyboard_mode(self.catch, LS.KeyboardMode.ON_DEMAND); self.catch.set_app_paintable(True)
+        if self.catch.get_screen().get_rgba_visual(): self.catch.set_visual(self.catch.get_screen().get_rgba_visual())
+        eb = Gtk.EventBox(); eb.set_visible_window(False); eb.add_events(Gdk.EventMask.BUTTON_PRESS_MASK); eb.connect("button-press-event", lambda *_: (self.close(), True)[1]); self.catch.add(eb)
+        self.catch.connect("key-press-event", lambda _w, e: (self.close(), True)[1] if e.keyval == Gdk.KEY_Escape else False); self.catch.show_all()
+        self.win = Gtk.Window(); LS.init_for_window(self.win); LS.set_monitor(self.win, gm); LS.set_layer(self.win, LS.Layer.OVERLAY); LS.set_namespace(self.win, "desktop-menu"); LS.set_anchor(self.win, LS.Edge.TOP, True); LS.set_anchor(self.win, LS.Edge.LEFT, True)
+        self.win.set_app_paintable(True)
+        if self.win.get_screen().get_rgba_visual(): self.win.set_visual(self.win.get_screen().get_rgba_visual())
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); box.set_name("dmenu"); self.box = box; self.win.add(box); self.xy = (x, y)
+    def item(self, icon, text, cb):
+        b = Gtk.Button(); b.set_relief(Gtk.ReliefStyle.NONE); h = Gtk.Box(spacing=10); h.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.MENU), 0, 0, 0); l = Gtk.Label(label=text); l.set_xalign(0); h.pack_start(l, 1, 1, 0); b.add(h); b.connect("clicked", lambda _b: (self.close(), cb())); self.box.pack_start(b, 0, 0, 0)
+    def sep(self): self.box.pack_start(Gtk.Separator(), 0, 0, 2)
+    def show(self):
+        self.box.show_all(); w, h = self.box.get_preferred_width()[1], self.box.get_preferred_height()[1]; dw = desks[self.dn]["win"]; sw, sh = dw.get_allocated_width() or 1920, dw.get_allocated_height() or 1080
+        x, y = self.xy; w += 24; h += 24   # the CSS padding and border are not in the preferred size
+        if x + w > sw - 8: LS.set_anchor(self.win, LS.Edge.LEFT, False); LS.set_anchor(self.win, LS.Edge.RIGHT, True); LS.set_margin(self.win, LS.Edge.RIGHT, max(8, int(sw - x)))
+        else: LS.set_margin(self.win, LS.Edge.LEFT, int(x))
+        if y + h > sh - 8: LS.set_anchor(self.win, LS.Edge.TOP, False); LS.set_anchor(self.win, LS.Edge.BOTTOM, True); LS.set_margin(self.win, LS.Edge.BOTTOM, max(8, int(sh - y)))
+        else: LS.set_margin(self.win, LS.Edge.TOP, int(y))
+        self.win.show_all()
+    def close(self):
+        self.win.destroy(); self.catch.destroy(); state["menu"] = None
+def menu(e, dn):
+    if state.get("menu"): state["menu"].close()
+    m = Menu(e.x_root if e.x_root else e.x, e.y_root if e.y_root else e.y, dn); state["menu"] = m
+    if state["edit"]: m.item("object-select-symbolic", "Done editing", lambda: set_edit(False))
+    else:
+        m.item("view-grid-symbolic", "Edit widgets", lambda: set_edit(True)); m.item("preferences-desktop-wallpaper-symbolic", "Edit wallpaper…", lambda: spawn("wbpanel", "wallpaper")); m.sep()
+        m.item("video-display-symbolic", "Display settings…", lambda: spawn("nirisettings", "display")); m.item("preferences-system-symbolic", "Niriel settings…", lambda: spawn("nirisettings"))
+    m.show()
+for _dn, _d in desks.items():
+    _d["win"].add_events(Gdk.EventMask.BUTTON_PRESS_MASK); _d["win"].connect("button-press-event", lambda _w, e, dn=_dn: (menu(e, dn), True)[1] if e.button == 3 else False)
+
+# settings changed elsewhere (Niriel adds a widget, changes the accent or glass opacity): refresh, ignoring our own writes
+def on_change(*_):
+    reload_css()
+    if GLib.get_monotonic_time() - state["wrote"] < 700000: return
+    if items_get() != state["cur"]: rebuild(); state["panel"] and state["panel"].refresh()
+mon = Gio.File.new_for_path(SET).monitor_file(Gio.FileMonitorFlags.NONE, None); mon.connect("changed", lambda *_: GLib.timeout_add(300, lambda: (on_change(), False)[1]))
+open(RUN, "w").write(str(os.getpid())); GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, lambda: (set_edit(True), True)[1])
+win.connect("destroy", Gtk.main_quit); reload_css(); rebuild(); [d["win"].show_all() for d in desks.values()]; Gtk.main()

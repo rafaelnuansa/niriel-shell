@@ -144,18 +144,20 @@ impl Editor {
 }
 
 // ----- bar theme: scheme (dark/light) + style, written as one managed block at the end of style.css -----
-pub const BAR_STYLES: [(&str, &str); 4] = [("glass", "Glass"), ("solid", "Solid"), ("floating", "Floating"), ("minimal", "Minimal")];
+pub const BAR_STYLES: [(&str, &str); 5] = [("glass", "Glass"), ("solid", "Solid"), ("floating", "Floating"), ("minimal", "Minimal"), ("island", "Island")];
 pub fn bar_alpha() -> f64 { json_file(&app_file())["bar_alpha"].as_f64().or_else(|| re(r"window#waybar \{ background: rgba\(\d+,\d+,\d+,([\d.]+)").captures(&rd(&bar_css())).and_then(|m| m[1].parse().ok())).unwrap_or(0.43) }
 pub fn bar_theme_write() {
     let st = json_file(&app_file()); let light = st["scheme"].as_str() == Some("light"); let style = st["bar_style"].as_str().unwrap_or("glass").to_string(); let a = bar_alpha();
     let acc = accent(); let accl = if light { acc.clone() } else { mix(&acc, "#ffffff", 0.6) };
     let (c, fg, dim, rgb, hi) = if light { (surf_rgb(&acc, true), "#1d1b20", "#49454f", "0,0,0", "#ece6f0") } else { (surf_rgb(&acc, false), "#e6e0e9", "#cac4d0", "255,255,255", "#2b2930") }; let c = c.as_str();
     let (bg, border, radius) = match style.as_str() { "solid" => (format!("rgba({c},0.96)"), format!("border-bottom: 1px solid rgba({rgb},.10);"), 0), "floating" => (format!("rgba({c},{a})"), format!("border: 1px solid rgba({rgb},.12);"), 18),
-        "minimal" => ("transparent".to_string(), "border: none;".to_string(), 0), _ => (format!("rgba({c},{a})"), format!("border-bottom: 1px solid rgba({rgb},.10);"), 0) };
+        "minimal" | "island" => ("transparent".to_string(), "border: none;".to_string(), 0), _ => (format!("rgba({c},{a})"), format!("border-bottom: 1px solid rgba({rgb},.10);"), 0) };
     let shadow = if light { "none".to_string() } else if style == "minimal" { "0 1px 3px rgba(0,0,0,.95)".into() } else { "0 1px 2px rgba(0,0,0,.9)".into() };
     let mut b = format!("@define-color on-surface {fg};\n@define-color on-variant {dim};\n@define-color container-hi {hi};\n@define-color primary {accl};\n* {{ text-shadow: {shadow}; }}\n\
 window#waybar {{ background: {bg}; color: {fg}; {border} border-radius: {radius}px; }}\n#window, #network, #cpu, #memory, #custom-battery, #clock, #custom-notify, #custom-display, #custom-media, #custom-disk, #custom-netspeed, #custom-ai, #custom-resources, #custom-nightlight, #custom-screenshot, #custom-colorpicker, #temperature, #idle_inhibitor {{ color: {fg}; }}\n#clock {{ text-shadow: {shadow}; }}\n\
 #workspaces button {{ color: {dim}; }}\n#workspaces button:hover {{ color: {fg}; }}\n#workspaces button.active, #workspaces button.focused {{ color: {accl}; }}\n#custom-sep {{ background: rgba({rgb},.3); }}\ntooltip label {{ color: {fg}; }}\n");
+    // island: the bar itself is see-through and each section (left, centre, right) is its own rounded pill
+    if style == "island" { b += &format!(".sec {{ background: rgba({c},{a}); border: 1px solid rgba({rgb},.12); border-radius: 18px; padding: 0 12px; margin: 2px 0; }}\n"); }
     if let Some(fam) = st["bar_font"].as_str().filter(|f| !f.is_empty()) {
         let (sz, wt) = (st["bar_font_size"].as_f64().unwrap_or(13.0), st["bar_font_weight"].as_i64().unwrap_or(400));
         b += &format!("#clock label, #cpu label, #memory label, #window label, #network label, #pulseaudio label, #custom-battery label, #custom-media label, #custom-disk label, #custom-netspeed label, #custom-ai label, #custom-resources label, #temperature label, #backlight label {{ font-family: \"{fam}\"; font-size: {sz}px; font-weight: {wt}; }}\n");
@@ -216,7 +218,7 @@ fn icon_group() -> adw::PreferencesGroup {
 fn tray_group() -> adw::PreferencesGroup {
     let st = json_file(&app_file()); let max = st["tray_max"].as_f64().unwrap_or(4.0);
     let pinned: Vec<String> = st["tray_pinned"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-    let mut rows: Vec<gtk::Widget> = vec![w(&spin_row("Icons on the bar", Some("More than this and the rest hide behind a chevron. The tray disappears when it is empty"), 1.0, 12.0, 1.0, 0, max, |v| { json_set(&app_file(), "tray_max", serde_json::json!(v as i64)); restart_bar(); toast("Saved"); }))];
+    let mut rows: Vec<gtk::Widget> = vec![w(&slider_row("Icons on the bar", Some("More than this and the rest hide behind a chevron. The tray disappears when it is empty"), 1.0, 12.0, 1.0, 0, max, |v| { json_set(&app_file(), "tray_max", serde_json::json!(v as i64)); restart_bar(); toast("Saved"); }))];
     let known: Vec<serde_json::Value> = serde_json::from_str(&rd(&format!("{}/.cache/niri-rust/tray-items.json", home()))).unwrap_or_default();
     if known.is_empty() { rows.push(w(&ar("No tray apps right now", Some("Apps that are running with a tray icon appear here so you can pin them")))); }
     for k in known { let (id, title) = (k["id"].as_str().unwrap_or("").to_string(), k["title"].as_str().unwrap_or("").to_string()); if id.is_empty() { continue; }
@@ -226,12 +228,13 @@ fn tray_group() -> adw::PreferencesGroup {
             v.retain(|x| *x != id); if on { v.push(id.clone()); } d["tray_pinned"] = serde_json::json!(v); json_set(&app_file(), "tray_pinned", d["tray_pinned"].clone()); restart_bar(); toast("Saved"); }))); }
     group("System tray", Some("Pinned apps always stay visible"), &rows.iter().collect::<Vec<_>>())
 }
-fn option_groups() -> Vec<adw::PreferencesGroup> {
+/// (Top bar groups, Modules groups)
+fn option_groups() -> (Vec<adw::PreferencesGroup>, Vec<adw::PreferencesGroup>) {
     let sty = json_file(&app_file())["bar_style"].as_str().unwrap_or("glass").to_string();
     let style = crate::previews::style_picker("Bar style", &BAR_STYLES.map(|s| s.1), BAR_STYLES.iter().position(|s| s.0 == sty).unwrap_or(0), crate::previews::bar, |i| {
         let old = json_file(&app_file())["bar_style"].as_str().unwrap_or("glass").to_string(); let new = BAR_STYLES[i].0;
         json_set(&app_file(), "bar_style", serde_json::json!(new));
-        if new == "floating" { margin_write([6, 10, 0, 10]); } else if old == "floating" { margin_write([0, 0, 0, 0]); }
+        let lifted = |s: &str| s == "floating" || s == "island"; if lifted(new) && !lifted(&old) { margin_write([6, 10, 0, 10]); } else if !lifted(new) && lifted(&old) { margin_write([0, 0, 0, 0]); }
         bar_theme_write(); crate::pages1::glass_refresh(); toast("Saved"); });
     let clocks: [(&str, &str); 4] = [("Mon 15 Dec  13:09", "{:%a %d %b  %H:%M}"), ("13:09", "{:%H:%M}"), ("13:09:42", "{:%H:%M:%S}"), ("15 Dec 2026", "{:%d %b %Y}")];
     let cur = cfg_get("clock", "format").unwrap_or_default(); let clock = combo_row("Clock shows", Some("The 24-hour switch above also applies"), &clocks.map(|c| c.0), clocks.iter().position(|c| c.1 == cur).unwrap_or(0) as u32, move |i| cfg_set("clock", "format", clocks[i as usize].1));
@@ -249,25 +252,36 @@ fn option_groups() -> Vec<adw::PreferencesGroup> {
     let batt = crate::previews::style_picker("Battery", &["Percentage inside", "Icon and %", "% and icon", "Icon only", "Percentage only"], bopts.iter().position(|b| *b == bcur).unwrap_or(1), crate::previews::battery, move |i| { json_set(&app_file(), "battery_label", serde_json::json!(bopts[i])); restart_bar(); toast("Saved"); });
     let bsign = switch_row("Show the % sign", None, json_file(&app_file())["battery_sign"].as_bool().unwrap_or(true), |on| { json_set(&app_file(), "battery_sign", serde_json::json!(on)); restart_bar(); toast("Saved"); });
     let btint = switch_row("Colour by state", Some("Green while charging, red when low"), json_file(&app_file())["battery_color"].as_bool().unwrap_or(true), |on| { json_set(&app_file(), "battery_color", serde_json::json!(on)); restart_bar(); toast("Saved"); });
-    let dsz = spin_row("Logo icon size", Some("The button next to the workspaces, in pixels"), 10.0, 40.0, 1.0, 0, json_file(&app_file())["distro_size"].as_f64().unwrap_or(16.0), |v| { json_set(&app_file(), "distro_size", serde_json::json!(v as i64)); restart_bar(); toast("Saved"); });
+    let dsz = slider_row("Logo icon size", Some("The button next to the workspaces, in pixels"), 10.0, 40.0, 1.0, 0, json_file(&app_file())["distro_size"].as_f64().unwrap_or(16.0), |v| { json_set(&app_file(), "distro_size", serde_json::json!(v as i64)); restart_bar(); toast("Saved"); });
+    let st1 = json_file(&app_file());
+    let wicon = switch_row("App icon in the window title", Some("Shows the icon of the focused app before its title"), st1["window_icon"].as_bool().unwrap_or(true), |on| { json_set(&app_file(), "window_icon", serde_json::json!(on)); toast("Saved"); });
+    let ml = ["title_artist", "title", "icon"]; let mlab = combo_row("Media shows", Some("Now playing on the bar; click opens the player panel, middle click pauses, right click skips"), &["Artist and title", "Title only", "Icon only"], ml.iter().position(|x| Some(*x) == st1["media_label"].as_str()).unwrap_or(0) as u32, move |i| { json_set(&app_file(), "media_label", serde_json::json!(ml[i as usize])); toast("Saved"); });
+    let mmax = slider_row("Media text length", Some("Characters before the title is cut with …"), 10.0, 80.0, 1.0, 0, st1["media_max"].as_f64().unwrap_or(36.0), |v| { json_set(&app_file(), "media_max", serde_json::json!(v as i64)); toast("Saved"); });
+    let micon = switch_row("Media player icon", Some("Off shows a play or pause symbol instead"), st1["media_icon"].as_bool().unwrap_or(true), |on| { json_set(&app_file(), "media_icon", serde_json::json!(on)); toast("Saved"); });
+    let mhide = switch_row("Hide media when nothing plays", Some("Off keeps a dim Nothing playing label on the bar"), st1["media_hide_idle"].as_bool().unwrap_or(true), |on| { json_set(&app_file(), "media_hide_idle", serde_json::json!(on)); toast("Saved"); });
     let marker = format!("{}/.cache/niri-rust/bar-edit", home());
     let edit = action_row("Edit the bar on the bar", Some("Click a widget on the bar to move, remove or re-icon it. Use + Add and Done on the bar"), "Start", move || { let _ = std::fs::create_dir_all(std::path::Path::new(&marker).parent().unwrap()); let _ = std::fs::write(&marker, "1"); restart_bar(); });
-    let mut v = vec![group("Edit mode", None, &[&w(&edit)])]; v.extend(bar_font_groups());
-    let (wl, wh) = widget_look_pickers(); let pop = popup_group();
-    v.extend([icon_group(), tray_group(), group("Style", Some("Light and dark follow Appearance. Floating also needs the margins, they are set for you"), &[&style]), group("Widget look", Some("How each widget on the bar is drawn"), &[&wl]), group("Hover effect", Some("What a widget does when the pointer is over it"), &[&wh, &w(&wrad())])]); v.extend(pop); v.extend([group("Widget options", None, &[&w(&clock), &w(&cpu), &w(&mem), &ai_label_row(), &batt, &w(&bsign), &w(&btint), &w(&dsz)]), group("Click actions", Some("What each widget opens when you click it"), &rows.iter().collect::<Vec<_>>())]); v
+    let mut bar = bar_font_groups(); let (wl, wh) = widget_look_pickers(); let pop = popup_group();
+    bar.extend([group("Style", Some("Light and dark follow Appearance. Floating also needs the margins, they are set for you"), &[&style]), group("Widget look", Some("How each widget on the bar is drawn"), &[&wl]), group("Hover effect", Some("What a widget does when the pointer is over it"), &[&wh, &w(&wrad())])]); bar.extend(pop);
+    let mods = vec![group("Edit mode", None, &[&w(&edit)]), icon_group(), tray_group(), group("Widget options", None, &[&w(&clock), &w(&cpu), &w(&mem), &ai_label_row(), &batt, &w(&bsign), &w(&btint), &w(&dsz), &w(&wicon), &w(&mlab), &w(&mmax), &w(&micon), &w(&mhide)]), group("Click actions", Some("What each widget opens when you click it"), &rows.iter().collect::<Vec<_>>())];
+    (bar, mods)
 }
 
-pub fn bar_page() -> gtk::Widget {
+pub fn bar_page() -> gtk::Widget { let (g, _) = bar_all(); page(&g) }
+pub fn modules_page() -> gtk::Widget { let (_, g) = bar_all(); page(&g) }
+fn bar_all() -> (Vec<adw::PreferencesGroup>, Vec<adw::PreferencesGroup>) {
     let cfg0 = rd(&bar_cfg()); let h0 = bar_height() as f64;
+    let mon = combo_row("Show on", Some("Which screens get a bar"), &["All screens", "Main screen only"], (json_file(&app_file())["bar_monitors"].as_str() == Some("primary")) as u32, |i| { json_set(&app_file(), "bar_monitors", serde_json::json!(if i == 1 { "primary" } else { "all" })); restart_bar(); toast("Saved"); });
     let look = group("Bar", Some("Transparency and blur are under Glass"), &[
-        &w(&spin_row("Bar height", Some("In pixels"), 20.0, 48.0, 1.0, 0, h0, |v| { write_file(&bar_cfg(), &rep(&rd(&bar_cfg()), &re(r#"("height": )\d+"#), |m| format!("{}{}", &m[1], v as i64))); restart_bar(); toast("Saved"); })),
+        &w(&mon),
+        &w(&slider_row("Bar height", Some("In pixels"), 20.0, 48.0, 1.0, 0, h0, |v| { write_file(&bar_cfg(), &rep(&rd(&bar_cfg()), &re(r#"("height": )\d+"#), |m| format!("{}{}", &m[1], v as i64))); restart_bar(); toast("Saved"); })),
         &w(&switch_row("24-hour clock", Some("Off shows 12-hour time with AM/PM"), !cfg0.contains("%I:%M %p"), |on| { let t = rd(&bar_cfg()); write_file(&bar_cfg(), &if on { t.replace("%I:%M %p", "%H:%M") } else { t.replace("%H:%M", "%I:%M %p") }); restart_bar(); toast("Saved"); }))]);
     // padding / margin: four spin rows each, edited together
     let pad = Rc::new(RefCell::new(pad_read())); let mar = Rc::new(RefCell::new(margin_read())); let names = ["Top", "Right", "Bottom", "Left"];
     let mut prow: Vec<gtk::Widget> = vec![]; let mut mrow: Vec<gtk::Widget> = vec![];
     for i in 0..4 {
-        let p = pad.clone(); prow.push(w(&spin_row(&format!("{} padding", names[i]), if i == 0 { Some("Space inside the bar, around the widgets, in pixels") } else { None }, 0.0, 60.0, 1.0, 0, pad.borrow()[i] as f64, move |v| { p.borrow_mut()[i] = v as i64; pad_write(*p.borrow()); })));
-        let m = mar.clone(); mrow.push(w(&spin_row(&format!("{} margin", names[i]), if i == 0 { Some("Space between the bar and the screen edge (makes it float)") } else { None }, 0.0, 60.0, 1.0, 0, mar.borrow()[i] as f64, move |v| { m.borrow_mut()[i] = v as i64; margin_write(*m.borrow()); })));
+        let p = pad.clone(); prow.push(w(&slider_row(&format!("{} padding", names[i]), if i == 0 { Some("Space inside the bar, around the widgets, in pixels") } else { None }, 0.0, 60.0, 1.0, 0, pad.borrow()[i] as f64, move |v| { p.borrow_mut()[i] = v as i64; pad_write(*p.borrow()); })));
+        let m = mar.clone(); mrow.push(w(&slider_row(&format!("{} margin", names[i]), if i == 0 { Some("Space between the bar and the screen edge (makes it float)") } else { None }, 0.0, 60.0, 1.0, 0, mar.borrow()[i] as f64, move |v| { m.borrow_mut()[i] = v as i64; margin_write(*m.borrow()); })));
     }
     let g_pad = group("Padding", None, &prow.iter().collect::<Vec<_>>()); let g_mar = group("Margin", Some("Works in every bar engine"), &mrow.iter().collect::<Vec<_>>());
     // workspace dots
@@ -288,11 +302,10 @@ pub fn bar_page() -> gtk::Widget {
     let root = gtk::Box::builder().spacing(12).homogeneous(true).margin_top(4).build(); let ed = Rc::new(Editor { lay: RefCell::new(bar_layout()), root: root.clone() }); ed.rebuild();
     let wg = adw::PreferencesGroup::builder().title("Widgets").description("Drag a widget to move it or change its order. Use Add for more widgets, spacers and separators, and × to remove one.").build(); wg.add(&root);
     let restart = group("Bar", None, &[&w(&action_row("Restart bar", Some("Use this if the bar looks wrong"), "Restart", || { restart_bar(); toast("Bar restarted"); }))]);
-    let mut groups = option_groups(); groups.extend([look, g_pad, g_mar, dots_style, dots, wg, restart]); page(&groups)
+    let (mut bar, mut mods) = option_groups(); bar.splice(0..0, [look, g_pad, g_mar]); bar.push(restart);
+    mods.splice(1..1, [wg, dots_style, dots]); mods.extend(desktop_groups()); (bar, mods)
 }
-fn adw_spin(title: &str, sub: &str, lo: f64, hi: f64, v: f64, f: impl Fn(f64) + 'static) -> adw::SpinRow {
-    let r = adw::SpinRow::with_range(lo, hi, 1.0); r.set_title(title); r.set_subtitle(sub); r.set_value(v); r.connect_value_notify(move |x| f(x.value())); r
-}
+fn adw_spin(title: &str, sub: &str, lo: f64, hi: f64, v: f64, f: impl Fn(f64) + 'static) -> adw::ActionRow { slider_row(title, Some(sub), lo, hi, 1.0, 0, v, f) }
 
 // ----- bar font: previewed families, weight and size -----
 fn bar_font_set(f: impl FnOnce(&mut serde_json::Value)) { let mut o = json_file(&app_file()); f(&mut o); let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&o).unwrap_or_default()); bar_theme_write(); toast("Saved"); }
@@ -307,7 +320,7 @@ fn bar_font_groups() -> Vec<adw::PreferencesGroup> {
     let wts = [400i64, 500, 700]; let curw = st["bar_font_weight"].as_i64().unwrap_or(400); let curfam = if cur.is_empty() { "sans".to_string() } else { cur.clone() };
     let weight = crate::previews::style_picker_with("Weight", &["Regular", "Medium", "Bold"], wts.iter().position(|x| *x == curw).unwrap_or(0), move |i| { let l = gtk::Label::new(None); l.set_markup(&format!("<span font_family='{}' weight='{}' size='15000'>12:30  Wi-Fi</span>", gtk::glib::markup_escape_text(&curfam), wts[i])); l.set_height_request(76); l.upcast() },
         move |i| bar_font_set(|o| o["bar_font_weight"] = serde_json::json!(wts[i])));
-    let size = spin_row("Text size", Some("In pixels"), 9.0, 24.0, 1.0, 0, st["bar_font_size"].as_f64().unwrap_or(13.0), |v| bar_font_set(|o| o["bar_font_size"] = serde_json::json!(v as i64)));
+    let size = slider_row("Text size", Some("In pixels"), 9.0, 24.0, 1.0, 0, st["bar_font_size"].as_f64().unwrap_or(13.0), |v| bar_font_set(|o| o["bar_font_size"] = serde_json::json!(v as i64)));
     let more = gtk::FontDialogButton::new(Some(gtk::FontDialog::new())); more.set_valign(gtk::Align::Center); more.set_level(gtk::FontLevel::Family); if !cur.is_empty() { more.set_font_desc(&gtk::pango::FontDescription::from_string(&cur)); }
     more.connect_font_desc_notify(|b| { if !ready() { return; } if let Some(fam) = b.font_desc().and_then(|d| d.family().map(|f| f.to_string())) { bar_font_set(move |o| o["bar_font"] = serde_json::json!(fam)); } });
     let more_row = ar("Another font", Some("Any installed font, if it is not in the list above")); more_row.add_suffix(&more);
@@ -320,7 +333,7 @@ fn widget_look_pickers() -> (gtk::Widget, gtk::Widget) {
     let hover = crate::previews::style_picker("Hover effect", &["None", "Highlight", "Glow", "Underline"], hk.iter().position(|x| Some(*x) == st["widget_hover"].as_str()).unwrap_or(1), crate::previews::whover, move |i| { json_set(&app_file(), "widget_hover", serde_json::json!(hk[i])); wl_write(); });
     (look, hover)
 }
-fn wrad() -> adw::SpinRow { spin_row("Widget corner roundness", Some("In pixels, for Chips and Outlined"), 0.0, 20.0, 1.0, 0, json_file(&app_file())["widget_radius"].as_f64().unwrap_or(10.0), |v| { json_set(&app_file(), "widget_radius", serde_json::json!(v as i64)); wl_write(); }) }
+fn wrad() -> adw::ActionRow { slider_row("Widget corner roundness", Some("In pixels, for Chips and Outlined"), 0.0, 20.0, 1.0, 0, json_file(&app_file())["widget_radius"].as_f64().unwrap_or(10.0), |v| { json_set(&app_file(), "widget_radius", serde_json::json!(v as i64)); wl_write(); }) }
 // ----- dropdown (popup) style, read by wbpanel every time a popup opens -----
 /// AI usage widget: which providers it reads, an optional 5-hour limit and any number of custom commands
 /// The text next to the robot on the bar: tokens, percent of the limit, both, or nothing
@@ -383,4 +396,22 @@ fn popup_group() -> Vec<adw::PreferencesGroup> {
     let ga = group("Active effect", Some("How a bar widget looks while its popup is open"), &[&act]);
     let main = group("Dropdown style", Some("The popups of the clock, volume, Wi-Fi, battery and power buttons"), &[&pick, &w(&rad), &w(&op)]);
     { let mut v = vec![main, gm, ga, res]; v.extend(ai_groups()); v }
+}
+
+// ----- desktop widgets (drawn by rsdesktop; its edit mode has the search-and-add panel) -----
+const DESK: [(&str, &str); 7] = [("clock", "Clock"), ("calendar", "Calendar"), ("system", "CPU and memory"), ("disk", "Disk"), ("battery", "Battery"), ("uptime", "Uptime"), ("note", "Sticky note")];
+fn desk_items_set(f: impl FnOnce(&mut Vec<serde_json::Value>)) {
+    let mut d = json_file(&app_file())["desktop"].clone(); if !d.is_object() { d = serde_json::json!({}); }
+    // no list yet: start from the two widgets rsdesktop shows by default, so adding one does not remove them
+    let mut v = d["items"].as_array().cloned().unwrap_or_else(|| vec![serde_json::json!({"id":"clock","type":"clock","x":420,"y":80,"s":1.0}), serde_json::json!({"id":"system","type":"system","x":420,"y":260,"s":1.0})]);
+    f(&mut v); d["items"] = serde_json::json!(v); json_set(&app_file(), "desktop", d);
+}
+fn desktop_groups() -> Vec<adw::PreferencesGroup> {
+    let items = json_file(&app_file())["desktop"]["items"].as_array().cloned().unwrap_or_else(|| vec![serde_json::json!({"id":"clock","type":"clock"}), serde_json::json!({"id":"system","type":"system"})]);
+    let mut cur: Vec<gtk::Widget> = vec![w(&action_row("Edit on the desktop", Some("Opens a floating panel on the left of the desktop: search and add widgets, drag them, pull a corner to resize, ✕ to remove"), "Edit", || { spawn(&["rsdesktop", "edit"]); }))];
+    for it in items { let (id, ty) = (it["id"].as_str().unwrap_or("").to_string(), it["type"].as_str().unwrap_or("")); let name = DESK.iter().find(|d| d.0 == ty).map(|d| d.1).unwrap_or(ty);
+        let id2 = id.clone(); cur.push(w(&action_row(name, Some(&id2), "Remove", move || { let id = id.clone(); desk_items_set(move |v| v.retain(|x| x["id"].as_str() != Some(&id))); toast("Removed from the desktop"); }))); }
+    let mut add: Vec<gtk::Widget> = vec![];
+    for (ty, name) in DESK { add.push(w(&action_row(name, None, "Add", move || { desk_items_set(|v| { let mut n = 1; while v.iter().any(|x| x["id"].as_str() == Some(&format!("{ty}-{n}"))) { n += 1; } let k = v.len() as i64 % 8; v.push(serde_json::json!({"id": format!("{ty}-{n}"), "type": ty, "x": 400 + 32 * k, "y": 100 + 32 * k, "s": 1.0})); }); toast("Added to the desktop"); }))); }
+    vec![group("Desktop widgets", Some("Widgets drawn on the wallpaper. Right-click the desktop → Edit widgets works too. Reopen this page to refresh the list."), &cur.iter().collect::<Vec<_>>()), group("Add a desktop widget", None, &add.iter().collect::<Vec<_>>())]
 }

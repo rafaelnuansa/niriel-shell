@@ -147,12 +147,13 @@ install_all() {
     [ -n "$src" ] || die "built program $b not found"
     put_file "$src" "$BIN/$b"; [ "$DRY" = 1 ] || chmod 755 "$BIN/$b"
   done
-  local scripts="bar-run wbpanel wbmenu launcher osd powermenu system-menu projection displaymode fetch netspeed wbai niriel-capture"
+  local scripts="bar-run wbpanel wbmenu launcher osd powermenu system-menu projection displaymode fetch netspeed wbai niriel-capture rsdesktop niriel-files wsnum"
   [ "$PROFILE" = full ] && scripts="$scripts niri-idle battery-limit clipmenu"
   for s in $scripts; do put_file "$here/bin/$s" "$BIN/$s"; [ "$DRY" = 1 ] || chmod 755 "$BIN/$s"; done
   put_file "$here/assets/niriel.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/niriel.svg"
   put_file "$here/assets/niriel.desktop" "$HOME/.local/share/applications/niriel-settings.desktop"
   put_file "$here/assets/niriel-capture.desktop" "$HOME/.local/share/applications/niriel-capture.desktop"
+  put_file "$here/assets/niriel-files.desktop" "$HOME/.local/share/applications/niriel-files.desktop"; [ "$DRY" = 1 ] || xdg-mime default niriel-files.desktop inode/directory 2>/dev/null || true
   [ "$DRY" = 1 ] || { gtk-update-icon-cache -q -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true; }
   local wp="$HOME/Pictures/Wallpapers/niriel-default.png"; [ -e "$wp" ] || put_file "$here/assets/wallpaper.png" "$wp"
   if [ "$CONFIG" = 1 ]; then

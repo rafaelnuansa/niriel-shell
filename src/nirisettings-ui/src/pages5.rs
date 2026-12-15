@@ -17,7 +17,7 @@ pub fn datetime_page() -> gtk::Widget {
         if !ok { toast("Unknown time zone. Format: Region/City"); return; } toast(if run_ok(&["timedatectl", "set-timezone", &v]) { "Time zone changed" } else { "Not allowed: authentication was cancelled" }); });
     let ntp = switch_row("Set the time automatically", Some("Keep the clock in sync over the internet"), run(&["timedatectl", "show", "-p", "NTP", "--value"]) == "yes", |on| { if !run_ok(&["timedatectl", "set-ntp", if on { "true" } else { "false" }]) { toast("Not allowed: authentication was cancelled"); } });
     let now = run(&["date", "+%A, %d %B %Y · %H:%M"]);
-    let clock_note = ar("Bar clock format", Some("Dates and 24-hour time are in Top bar → Widget options")); 
+    let clock_note = ar("Bar clock format", Some("Dates and 24-hour time are in Modules → Widget options")); 
     // language: generated locales; a few common ones can be generated on demand
     let cur = run(&["sh", "-c", "localectl status | sed -n 's/.*LANG=\\([^ ]*\\).*/\\1/p' | head -1"]);
     let have: Vec<String> = run(&["locale", "-a"]).lines().filter(|l| l.contains("utf8") && !l.starts_with("C")).map(String::from).collect();

@@ -27,6 +27,11 @@ pub fn dock(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
 /// Top bar: glass, solid, floating, minimal
 pub fn bar(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
     rr(cr, 0.0, 0.0, w, h, 8.0); fill(cr, ac, 0.22); rr(cr, 0.0, h * 0.45, w, h * 0.2, 0.0); fill(cr, ac, 0.25); // something behind the bar, so transparency shows
+    if i == 4 { // island: three separate pills
+        for (px, pw) in [(6.0, w * 0.3), (w * 0.5 - w * 0.12, w * 0.24), (w - 6.0 - w * 0.26, w * 0.26)] { rr(cr, px, 5.0, pw, 18.0, 9.0); fill(cr, fg, 0.22); }
+        for k in 0..3 { cr.arc(16.0 + k as f64 * 8.0, 14.0, 2.2, 0.0, TAU); fill(cr, if k == 0 { ac } else { fg }, if k == 0 { 1.0 } else { 0.5 }); }
+        rr(cr, w / 2.0 - 10.0, 12.0, 20.0, 4.0, 2.0); fill(cr, fg, 0.7); rr(cr, w - 6.0 - w * 0.26 + 8.0, 12.0, 12.0, 4.0, 2.0); fill(cr, fg, 0.5); return;
+    }
     let bh = 16.0; let (x, y, bw) = if i == 2 { (8.0, 7.0, w - 16.0) } else { (0.0, 0.0, w) };
     match i { 0 => { cr.rectangle(x, y, bw, bh); fill(cr, fg, 0.12); cr.rectangle(x, y + bh - 1.0, bw, 1.0); fill(cr, fg, 0.25); } 1 => { cr.rectangle(x, y, bw, bh); fill(cr, fg, 0.38); } 2 => { rr(cr, x, y, bw, bh, 8.0); fill(cr, fg, 0.2); } _ => {} }
     let cy = y + bh / 2.0; for k in 0..3 { cr.arc(x + 12.0 + k as f64 * 8.0, cy, 2.2, 0.0, TAU); fill(cr, if k == 0 { ac } else { fg }, if k == 0 { 1.0 } else { 0.5 }); }

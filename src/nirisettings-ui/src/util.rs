@@ -158,6 +158,14 @@ pub fn spin_row(title: &str, sub: Option<&str>, lo: f64, hi: f64, step: f64, dig
     let key = title.to_string() + &sub.unwrap_or("").to_string(); let f = std::rc::Rc::new(f);
     r.connect_value_notify(move |w| { if !ready() { return; } let (v, f) = (w.value(), f.clone()); later(&key, 450, move || f(v)); }); r
 }
+/// Number setting as a slider with the value shown; same debounce as spin_row (a drag writes once, when it settles).
+pub fn slider_row(title: &str, sub: Option<&str>, lo: f64, hi: f64, step: f64, _digits: u32, v: f64, f: impl Fn(f64) + 'static) -> adw::ActionRow {
+    let r = ar(title, sub); let sc = gtk::Scale::with_range(gtk::Orientation::Horizontal, lo, hi, step); sc.set_value(v.clamp(lo, hi)); sc.set_draw_value(true); sc.set_value_pos(gtk::PositionType::Right); sc.set_digits(0);
+    sc.set_hexpand(true); sc.set_size_request(240, -1); sc.set_valign(gtk::Align::Center);
+    let key = title.to_string() + sub.unwrap_or(""); let f = std::rc::Rc::new(f);
+    sc.connect_value_changed(move |w| { if !ready() { return; } let (v, f) = (w.value(), f.clone()); later(&key, 450, move || f(v)); });
+    r.add_suffix(&sc); r
+}
 pub fn action_row(title: &str, sub: Option<&str>, button: &str, f: impl Fn() + 'static) -> adw::ActionRow {
     let r = ar(title, sub); let b = gtk::Button::builder().label(button).valign(gtk::Align::Center).build(); b.connect_clicked(move |_| f()); r.add_suffix(&b); r
 }

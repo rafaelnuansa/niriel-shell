@@ -114,7 +114,7 @@ fn card(ui: &Rc<Ui>, n: &N, in_panel: bool) -> gtk::Widget {
     let t = gtk::Label::new(Some(&plain(&n.summary))); t.set_xalign(0.0); t.set_ellipsize(gtk::pango::EllipsizeMode::End); t.style_context().add_class("nsum"); top.pack_start(&t, true, true, 0);
     let meta = gtk::Label::new(Some(&format!("{}{}", n.app, if n.time.is_empty() { String::new() } else { format!(" · {}", n.time) }))); meta.style_context().add_class("nmeta"); top.pack_end(&meta, false, false, 0);
     col.pack_start(&top, false, false, 0);
-    if !n.body.is_empty() && style != "compact" { let b = gtk::Label::new(Some(&plain(&n.body))); b.set_xalign(0.0); b.set_line_wrap(true); b.set_lines(4); b.set_ellipsize(gtk::pango::EllipsizeMode::End); b.set_max_width_chars(40); b.style_context().add_class("nbody"); col.pack_start(&b, false, false, 0); }
+    if !n.body.is_empty() && style != "compact" { let b = gtk::Label::new(Some(&plain(&n.body))); b.set_xalign(0.0); b.set_line_wrap(true); b.set_lines(2); b.set_ellipsize(gtk::pango::EllipsizeMode::End); b.set_max_width_chars(40); b.style_context().add_class("nbody"); col.pack_start(&b, false, false, 0); }
     row.pack_start(&col, true, true, 0);
     if in_panel {
         let x = gtk::Button::new(); { let l = gtk::Label::new(None); l.set_markup(&icons::markup("\u{F0156}")); x.add(&l); } x.style_context().add_class("flat"); x.set_valign(gtk::Align::Start); let (ui2, id) = (ui.clone(), n.id);

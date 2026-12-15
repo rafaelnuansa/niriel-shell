@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Workspaces numbered across all monitors: laptop screen first, then the others left to right, so 1-3 may be on one screen and 4-6 on the next.
+   usage: wsnum focus N | wsnum move N      (Mod+N and Mod+Shift+N)
+   "ws_global": false in settings.json turns it off (then N means the Nth workspace of the focused monitor, as niri does)."""
+import json, os, subprocess, sys
+def niri(*a): return subprocess.run(["niri", "msg", *a], capture_output=True, text=True)
+def js(*a):
+    try: return json.loads(niri("--json", *a).stdout or "null")
+    except ValueError: return None
+def enabled():
+    try: return json.load(open(os.path.expanduser("~/.config/nirisettings/settings.json"))).get("ws_global", True)
+    except Exception: return True
+def order(outs):
+    def key(n):
+        l = (outs[n].get("logical") or {}); return (0 if n.startswith(("eDP", "LVDS")) else 1, l.get("x", 0), l.get("y", 0), n)
+    return sorted(outs, key=key)
+def table():  # [(output, idx)] for global number 1, 2, 3 ...
+    outs, wss = js("outputs") or {}, js("workspaces") or []
+    return [(o, w["idx"]) for o in order(outs) for w in sorted((w for w in wss if w["output"] == o), key=lambda w: w["idx"])]
+def main():
+    if len(sys.argv) != 3 or sys.argv[1] not in ("focus", "move") or not sys.argv[2].isdigit(): sys.exit(__doc__)
+    cmd, n = sys.argv[1], int(sys.argv[2]); act = ("focus-workspace" if cmd == "focus" else "move-column-to-workspace")
+    if not enabled(): niri("action", act, str(n)); return
+    t = table()
+    if not 1 <= n <= len(t): return
+    out, idx = t[n - 1]; here = (js("focused-output") or {}).get("name")
+    if cmd == "focus": niri("action", "focus-monitor", out); niri("action", "focus-workspace", str(idx))
+    else:
+        if out != here: niri("action", "move-column-to-monitor", out)   # focus follows the column to the other screen
+        niri("action", "move-column-to-workspace", str(idx))
+main()

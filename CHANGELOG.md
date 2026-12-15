@@ -1,5 +1,53 @@
 # Changelog
 
+## Unreleased
+- Changing the wallpaper no longer hides the desktop widgets: the widgets were on the same background layer as the wallpaper, and the freshly started wallpaper surface landed on top of them. They now sit on the layer above (still under windows), and rsdesktop restarts to pick up the new wallpaper for its glass.
+- Top bar edit mode: dragging shows the real module under the pointer, the original dims, a bar marks where it will land (before/after a module, or the whole section when dropped on empty space), and the drop is applied in place instead of restarting the bar, so nothing flashes or jumps. Edit outlines and the toolbar now use your Widget corner radius and accent.
+- Top bar: text, icons, tray, app icons and the distro logo scale with "Bar height" (1× at 28px, between 0.6× and 1.6×), and content that is still taller than the bar is clipped evenly top and bottom. The battery gauge drawing is the only part that keeps its size.
+- Top bar: "Bar height" now really shrinks the bar. The bar used to stay at the height its font and padding asked for (about 40px) whatever the setting; it follows the setting now and clips the extra, so lower the bar font/padding too if content looks cut.
+- Desktop widgets: drag the corner grip to resize freely (8px steps, snaps to Small/Medium/Large when close); the S/M/L buttons reset it.
+- Dock: after the separator come Downloads and Settings (before Trash). Choose them with `dock.extras` in settings.json: any of `downloads`, `files`, `settings`, `terminal`; `[]` hides them.
+- Dock glass follows light/dark and the accent: light = a #cecece veil fading from the top, dark = black, with a bright edge and highlight. Material values come from the published presets of macos-golden-gate-liquid-kde (GPL-3.0, https://github.com/lestercorderomurillo/macos-golden-gate-liquid-kde); no code or artwork was copied.
+- Dock: closer to macOS. The launcher button is your distro logo (the one set for the bar logo, else detected from /etc/os-release); right-click it → Change icon… to pick another logo. Trash at the end after a separator (click opens it, right-click empties it).
+- Dock glass: the frosted pill is its own surface that is exactly the size of the pill (niri blurs a whole layer surface, and the icon surface is much taller, so the blur used to cover the empty headroom too). Light frosted tint, bright 1px edge and a top highlight. The niri glass rules now cover `dock-glass` (Niriel rewrites them at the next apply).
+- Desktop widgets: no borders and no shadows on the cards; Glass cards now really look frosted: they show a heavily blurred copy of the wallpaper behind them with a light or dark tint (niri cannot blur a background layer per card, so it is drawn by the widget).
+- Bar: the media module shows a small animated equalizer instead of the player icon (still while paused). The + Add panel no longer scrolls sideways.
+- Bar media: clicking no longer pauses, it opens a player panel (cover, title, artist, seekable progress, previous / play-pause / next); middle click pauses, right click skips. With nothing playing the module hides itself (Settings → Modules can show a placeholder instead).
+- Desktop widgets: Now playing has four looks (Card, Cover with album art, Minimal, Equalizer); with nothing playing it shows no text. Glass and Clear cards pick dark or white text from the wallpaper behind them, and no text has a shadow anymore. The large clock and the large calendar draw a real month grid with today in an accent circle.
+- Bar: the + Add panel in bar edit mode is a tidy two-column panel that scrolls, instead of one long menu.
+- Bar: the media module showed Nothing playing for players without an artist (browsers); fixed.
+- Desktop widgets: in edit mode the delete and resize handles sit on the real corners (top right and bottom right), so Remove works; the card padding moved to the content. Finished timers of removed widgets stop.
+- Notifications: the body is cut at 2 lines.
+- Bar: the media module stays visible with a dim "Nothing playing" when no player runs (Settings → Modules → "Hide media when nothing plays" hides it instead).
+- Desktop widgets: new Now playing widget (title, artist, previous, play/pause, next).
+- Desktop: every screen has its own desktop layer, so the right-click menu works on all monitors; the Edit widgets sheet opens on the screen you are on, and widgets you add land on that screen. Existing widgets stay on the laptop screen.
+- Files: icon size changes live: Ctrl+scroll, Ctrl+plus, Ctrl+minus, Ctrl+0, or the new zoom button in the header (slider plus Small, Medium, Large and Huge presets). The list view icons scale with it too.
+- Files: the icon theme set in Niriel (Appearance → Icon theme) is applied to the file manager live, and the sidebar uses the theme's full-colour icons when it has them.
+- Files: clicking the address bar (or the pencil) now really switches to typing a path; the Preferences window opens again (it crashed); Open With submenu in the right-click menu (default app first, Other Application… too); Overview pane (F3 or the header button) describing the selected item or the folder; the window is see-through with a faint desktop wallpaper behind it, both set in Preferences → Appearance. The blur behind the window comes from Glass & blur → Windows.
+- Desktop widgets: cards no longer overflow their size (CPU and memory, Disk, Battery and Calendar grew past Small/Medium/Large after the extra padding).
+- Top bar settings: bar padding now takes effect (rsbar was forcing it to 0), and the numeric options (height, padding, margin, text size, icon sizes, workspace dot sizes) are sliders with the value shown.
+- Bar: the workspace indicator is global too: every monitor shows all workspaces with the same numbers as Mod+N, and clicking one goes there (`"ws_global": false` returns to per-monitor).
+- Workspaces count across monitors: Mod+N and Mod+Shift+N use one global number (laptop screen first, then the others left to right), via the new `wsnum` helper. Set `"ws_global": false` in settings.json for niri's per-monitor numbering.
+- Desktop: the right-click menu opens upward or leftward when it would be cut off, and the menu and widget sheet use the system font at normal weight; the sheet has proper padding.
+- Shortcuts: Mod+Alt+Arrows (or H/L) move just the focused window to the monitor in that direction (Mod+Shift+Ctrl still moves the whole column).
+- Bar: the window title can show the app icon (Settings → Modules → Widget options).
+- Bar: the media module (`custom/media`) is native now: player icon or play/pause symbol, artist and title, hidden when nothing plays; click pauses, middle click skips, right click goes back, scroll skips; options for label, length and icon.
+- Desktop widgets: the Edit widgets sheet is now a bottom sheet that slides up (size, style and clock face of the selected widget, and a row of widget cards to add). Removing a widget (✕, the Remove button, or the Delete key) no longer destroys cards inside the gesture that asked for it.
+- Clock widget: five faces, Digital, Analog, Stacked, Minimal and Day bar, each with a preview.
+- Top bar: new Island style, the bar is see-through and the left, centre and right sections are separate rounded pills.
+- Desktop widgets: the Edit widgets sheet is full height with more padding, cards have roomier padding, and dragging or resizing a widget no longer jitters (one gesture on the window measures the pointer instead of the moving card).
+- Desktop widgets are macOS-style cards in three sizes (Small, Medium, Large; drag the corner grip to snap between them) and four styles (Glass, Solid, Accent, Clear). Click a widget in edit mode to change its size and style in the sheet, which previews each style; the catalog shows a preview of every widget. CPU, memory, disk and battery are rings.
+- The desktop right-click menu and the Edit widgets sheet follow the compositor glass: Glass & blur has a switch and an opacity slider for them.
+- Display popup: shows a preview of every screen (click one to pick it), Resolution applies to the picked screen, brightness only for the built-in one.
+- Dock: app launcher button (Settings → Dock → App launcher button: Hidden, Start or End).
+- App launcher: brighter search icon, placeholder, section titles, descriptions and key hints.
+- Glass & blur now applies to the dock (switch and opacity); the blur follows the dock corner roundness.
+- Desktop widgets: seven kinds (clock, calendar, CPU and memory, disk, battery, uptime, sticky note). Edit mode opens a floating panel on the left with search and Add; widgets can be dragged, resized from a corner grip and removed. Modules page in Settings lists and edits them too.
+- Fix: with a bar on each screen, every bar showed the first screen's workspaces and a click focused a workspace on the wrong screen; each bar now shows and switches its own screen.
+- Files (`niriel-files`, Mod+E): a Finder-style file manager and the default for folders. Follows the Niriel theme live, disk-usage bars in the sidebar, breadcrumbs, icon and list views, Quick Look, Get Info, copy/move with progress, drag and drop, trash with restore, bookmarks, preferences.
+- Top bar: Modules page split from Top bar settings; bars on every screen (Show on); dock on every screen.
+- Desktop: right-click menu and draggable widgets (`rsdesktop`); Capture: dimmed area picker with annotation; Mod+P disables modes that need an external screen when none is plugged in.
+
 ## 2.10.0
 - Icon styles: Material rounded, outlined, sharp, filled and bold join Nerd Font and the icon theme, with previews.
 - Themes: 24 Material palettes (12 new: Teal, Mint, Lime, Amber, Coral, Ruby, Magenta, Lavender, Indigo, Sky, Slate, Mocha).

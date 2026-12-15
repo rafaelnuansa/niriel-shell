@@ -75,7 +75,7 @@ type Build = fn() -> gtk::Widget;
 /// Material Symbols name for a page, so every sidebar icon has the same weight and size
 fn symbol(key: &str) -> &'static str {
     match key { "overview" => "home", "profile" => "account_circle", "niriel" => "display_settings", "network" => "wifi", "bluetooth" => "bluetooth", "display" => "desktop_windows", "sound" => "volume_up", "power" => "battery_full", "input" => "mouse", "appearance" => "palette", "wallpaper" => "wallpaper",
-        "glass" => "blur_on", "fonts" => "text_fields", "icons" => "category", "layout" => "grid_view", "bar" => "dock_to_bottom", "dock" => "apps", "launcher" => "search", "notify" => "notifications",
+        "glass" => "blur_on", "fonts" => "text_fields", "icons" => "category", "layout" => "grid_view", "bar" => "dock_to_bottom", "modules" => "widgets", "dock" => "apps", "launcher" => "search", "notify" => "notifications",
         "behavior" => "tune", "shortcuts" => "keyboard", "startup" => "play_circle", "datetime" => "schedule", "lock" => "lock", "system" => "settings", _ => "info" }
 }
 /// sidebar section and its macOS-style tile colour for a page key
@@ -84,7 +84,7 @@ fn section(key: &str) -> (&'static str, &'static str) {
         "overview" | "profile" => ("Niriel", "#30d158"),
         "network" | "bluetooth" | "display" | "sound" | "power" | "input" => ("Connectivity & devices", "#0a84ff"),
         "appearance" | "wallpaper" | "glass" | "fonts" | "icons" | "layout" => ("Look & feel", "#bf5af2"),
-        "bar" | "dock" | "launcher" | "notify" | "behavior" | "shortcuts" | "startup" => ("Desktop", "#ff9f0a"),
+        "bar" | "modules" | "dock" | "launcher" | "notify" | "behavior" | "shortcuts" | "startup" => ("Desktop", "#ff9f0a"),
         _ => ("System", "#8e8e93"),
     }
 }
@@ -104,6 +104,7 @@ const PAGES: &[(&str, &str, &str, Build)] = &[
     ("icons", "Icons & cursor", "applications-graphics-symbolic", pages5::icons_page),
     ("layout", "Layout", "view-grid-symbolic", pages1::layout_page),
     ("bar", "Top bar", "view-list-symbolic", pages3::bar_page),
+    ("modules", "Modules", "view-list-symbolic", pages3::modules_page),
     ("dock", "Dock", "view-app-grid-symbolic", pages6::dock_page),
     ("launcher", "App launcher", "system-search-symbolic", pages1::launcher_page),
     ("notify", "Notifications", "preferences-system-notifications-symbolic", pages4::notify_page),
@@ -119,7 +120,7 @@ const PAGES: &[(&str, &str, &str, Build)] = &[
 
 /// a page, with a reset-to-default button on each row for the pages that edit config files
 fn build_page(p: &(&'static str, &'static str, &'static str, Build)) -> gtk::Widget {
-    if matches!(p.0, "appearance" | "glass" | "fonts" | "icons" | "layout" | "bar" | "dock" | "launcher" | "notify" | "behavior" | "input" | "lock" | "niriel") { defaults::build(p.3) } else { (p.3)() }
+    if matches!(p.0, "appearance" | "glass" | "fonts" | "icons" | "layout" | "bar" | "modules" | "dock" | "launcher" | "notify" | "behavior" | "input" | "lock" | "niriel") { defaults::build(p.3) } else { (p.3)() }
 }
 
 fn collect_rows(w: &gtk::Widget, page: &str, idx: usize, out: &mut Vec<(String, String, usize)>) {

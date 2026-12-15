@@ -13,8 +13,9 @@ shots = os.path.expanduser(cap.get("shots", "~/Pictures/Screenshots")); vids = o
 def now(ext, d): os.makedirs(d, exist_ok=True); return f"{d}/{'Screenshot' if ext == 'png' else 'Recording'} {datetime.datetime.now():%Y-%m-%d %H-%M-%S}.{ext}"
 def notify(app, title, body, icon):
     sp.Popen(["notify-send", "-a", app, "-i", icon, title, body])
-def area():
-    g = sp.run(["slurp"], capture_output=True, text=True).stdout.strip(); return g or None
+def area():  # dimmed screen, accent outline, live size label (the Omarchy look)
+    acc = st.get("accent", "#6750a4").lstrip("#")
+    g = sp.run(["slurp", "-d", "-b", "00000099", "-c", acc + "ff", "-s", "00000000", "-w", "2"], capture_output=True, text=True).stdout.strip(); return g or None
 def recording():
     try: os.kill(int(open(PID).read().split()[0]), 0); return True
     except Exception: return False
@@ -25,7 +26,10 @@ def shot(mode, delay=0):
     if g is None: return
     f = now("png", shots); sp.run(["grim"] + (["-g", g] if g else []) + [f])
     if os.path.exists(f):
-        sp.run(["wl-copy", "--type", "image/png"], stdin=open(f, "rb")); notify("Screenshot", "Screenshot saved", "Copied to the clipboard · " + os.path.basename(f), f)
+        sp.run(["wl-copy", "--type", "image/png"], stdin=open(f, "rb"))
+        if cap.get("edit", True) and sp.run(["which", "swappy"], capture_output=True).returncode == 0:  # annotate; swappy saves over the file and copies on its own
+            sp.run(["swappy", "-f", f, "-o", f]); return
+        notify("Screenshot", "Screenshot saved", "Copied to the clipboard · " + os.path.basename(f), f)
 def rec(mode, audio=False):
     if recording(): return stop()
     g = area() if mode == "area" else ""

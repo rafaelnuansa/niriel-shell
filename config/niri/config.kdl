@@ -273,6 +273,7 @@ spawn-at-startup "bar-run"
 spawn-at-startup "displaymode" "auto"
 spawn-at-startup "rsnotify"
 spawn-at-startup "rsdock"
+spawn-at-startup "rsdesktop"
 spawn-at-startup "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1"
 spawn-at-startup "swaybg" "-i" "/home/rafael/Pictures/Wallpapers/133762379_p0.jpg" "-m" "fill"
 spawn-sh-at-startup "wl-paste --watch cliphist store"
@@ -465,6 +466,14 @@ binds {
     Mod+Shift+Ctrl+K     { move-column-to-monitor-up; }
     Mod+Shift+Ctrl+L     { move-column-to-monitor-right; }
 
+    // Move just the focused window (not its whole column) to another monitor
+    Mod+Alt+Left  hotkey-overlay-title="Window to left monitor"  { move-window-to-monitor-left; }
+    Mod+Alt+Right hotkey-overlay-title="Window to right monitor" { move-window-to-monitor-right; }
+    Mod+Alt+Up    { move-window-to-monitor-up; }
+    Mod+Alt+Down  { move-window-to-monitor-down; }
+    Mod+Alt+H     { move-window-to-monitor-left; }
+    Mod+Alt+L     { move-window-to-monitor-right; }
+
     // Alternatively, there are commands to move just a single window:
     // Mod+Shift+Ctrl+Left  { move-window-to-monitor-left; }
     // ...
@@ -531,24 +540,24 @@ binds {
     //
     // For example, with 2 workspaces + 1 empty, indices 3, 4, 5 and so on
     // will all refer to the 3rd workspace.
-    Mod+1 { focus-workspace 1; }
-    Mod+2 { focus-workspace 2; }
-    Mod+3 { focus-workspace 3; }
-    Mod+4 { focus-workspace 4; }
-    Mod+5 { focus-workspace 5; }
-    Mod+6 { focus-workspace 6; }
-    Mod+7 { focus-workspace 7; }
-    Mod+8 { focus-workspace 8; }
-    Mod+9 { focus-workspace 9; }
-    Mod+Shift+1 { move-column-to-workspace 1; }
-    Mod+Shift+2 { move-column-to-workspace 2; }
-    Mod+Shift+3 { move-column-to-workspace 3; }
-    Mod+Shift+4 { move-column-to-workspace 4; }
-    Mod+Shift+5 { move-column-to-workspace 5; }
-    Mod+Shift+6 { move-column-to-workspace 6; }
-    Mod+Shift+7 { move-column-to-workspace 7; }
-    Mod+Shift+8 { move-column-to-workspace 8; }
-    Mod+Shift+9 { move-column-to-workspace 9; }
+    Mod+1 { spawn "wsnum" "focus" "1"; }
+    Mod+2 { spawn "wsnum" "focus" "2"; }
+    Mod+3 { spawn "wsnum" "focus" "3"; }
+    Mod+4 { spawn "wsnum" "focus" "4"; }
+    Mod+5 { spawn "wsnum" "focus" "5"; }
+    Mod+6 { spawn "wsnum" "focus" "6"; }
+    Mod+7 { spawn "wsnum" "focus" "7"; }
+    Mod+8 { spawn "wsnum" "focus" "8"; }
+    Mod+9 { spawn "wsnum" "focus" "9"; }
+    Mod+Shift+1 { spawn "wsnum" "move" "1"; }
+    Mod+Shift+2 { spawn "wsnum" "move" "2"; }
+    Mod+Shift+3 { spawn "wsnum" "move" "3"; }
+    Mod+Shift+4 { spawn "wsnum" "move" "4"; }
+    Mod+Shift+5 { spawn "wsnum" "move" "5"; }
+    Mod+Shift+6 { spawn "wsnum" "move" "6"; }
+    Mod+Shift+7 { spawn "wsnum" "move" "7"; }
+    Mod+Shift+8 { spawn "wsnum" "move" "8"; }
+    Mod+Shift+9 { spawn "wsnum" "move" "9"; }
 
     // Alternatively, there are commands to move just a single window:
     // Mod+Ctrl+1 { move-window-to-workspace 1; }
@@ -625,9 +634,11 @@ binds {
     // Mod+Space       { switch-layout "next"; }
     // Mod+Shift+Space { switch-layout "prev"; }
 
-    Print { screenshot; }
-    Ctrl+Print { screenshot-screen; }
-    Alt+Print { screenshot-window; }
+    Mod+E hotkey-overlay-title="Files" { spawn "niriel-files"; }
+    Print hotkey-overlay-title="Screenshot area" { spawn "niriel-capture" "shot" "area"; }
+    Ctrl+Print hotkey-overlay-title="Screenshot screen" { spawn "niriel-capture" "shot" "screen"; }
+    Alt+Print { spawn "niriel-capture" "shot" "window"; }
+    Shift+Print hotkey-overlay-title="Capture menu" { spawn "niriel-capture"; }
 
     // Applications such as remote-desktop clients and software KVM switches may
     // request that niri stops processing the keyboard shortcuts defined here
