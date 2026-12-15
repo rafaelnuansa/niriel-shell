@@ -52,6 +52,12 @@ fn main() {
         row {{ border-radius: {}px; padding: 0 10px; min-height: {lh}px; }} row:selected {{ background: #27272a; }} row:selected label {{ color: #fafafa; }} .sub {{ color: #71717a; font-size: {}px; }} \
         #foot {{ border-top: 1px solid #27272a; padding: 8px 14px; }} .hint {{ color: #71717a; font-size: {}px; }} .kbd {{ background: #27272a; color: #a1a1aa; border-radius: 4px; padding: 0 5px; font-size: {}px; }}",
         size + 2, (size - 3).max(9), (radius - 8).max(4).min(8), (size - 3).max(9), (size - 3).max(9), (size - 4).max(8));
+    // theme: scheme + accent come from niri settings (same file the control center reads)
+    let st: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{}/.config/nirisettings/settings.json", home())).unwrap_or_default()).unwrap_or_default();
+    let light = st["scheme"].as_str() == Some("light"); let acc = st["accent"].as_str().unwrap_or("#6750a4").to_string();
+    let mixc = |a: &str, b: &str, t: f64| { let p = |h: &str| [1, 3, 5].map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0) as f64); let (x, y) = (p(a), p(b)); format!("#{:02x}{:02x}{:02x}", (x[0] + (y[0] - x[0]) * t) as u8, (x[1] + (y[1] - x[1]) * t) as u8, (x[2] + (y[2] - x[2]) * t) as u8) };
+    let css = if light { css.replace("row:selected { background: #27272a; }", &format!("row:selected {{ background: {}; }}", mixc(&acc, "#ffffff", 0.82))).replace("#fafafa", "#1d1b20").replace("rgba(9,9,11,", "rgba(254,247,255,").replace("#27272a", "rgba(0,0,0,.10)").replace("#71717a", "#625b71").replace("#a1a1aa", "#49454f") }
+        else { css.replace("row:selected { background: #27272a; }", &format!("row:selected {{ background: {}; }}", mixc(&acc, "#141218", 0.65))) };
     let prov = gtk::CssProvider::new(); let _ = prov.load_from_data(css.as_bytes());
     gtk::StyleContext::add_provider_for_screen(&gdk::Screen::default().unwrap(), &prov, gtk::STYLE_PROVIDER_PRIORITY_USER);
 

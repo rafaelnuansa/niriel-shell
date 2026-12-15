@@ -64,21 +64,21 @@ fn ws_write(d: &Ws) {
     let mut css = re(r"(?s)/\* ws-begin \*/.*?/\* ws-end \*/\n?").replace(&rd(&bar_css()), "").into_owned(); css = re(r"(?m)^#workspaces button[^\n]*\n").replace_all(&css, "").into_owned();
     write_file(&bar_css(), &format!("{}\n\n/* ws-begin */\n{}/* ws-end */\n", css.trim_end_matches('\n'), ws_css(d)));
     let fmt = match d.style.as_str() { "dots" => r#"{ "format": "{icon}", "format-icons": { "default": "○", "active": "●", "focused": "●" } }"#, "numbers" => r#"{ "format": "{index}" }"#, _ => r#"{ "format": "" }"# };
-    write_file(&bar_cfg(), &rep(&rd(&bar_cfg()), &re(r#"("niri/workspaces": )\{[^\n]*\}(,?)\n"#), |m| format!("{}{}{}\n", &m[1], fmt, &m[2]))); restart_bar(); toast("Saved");
+    write_file(&bar_cfg(), &rep(&rd(&bar_cfg()), &re(r#"("niri/workspaces": )\{[^\n]*\}(,?)\n"#), |m| format!("{}{}{}\n", &m[1], fmt, &m[2]))); restart_bar(); toast("Changed · press Apply to keep");
 }
 
 // ----- inner padding (CSS) and outer margin (config) -----
 fn pad_read() -> [i64; 4] { re(r"/\* pad: (-?\d+) (-?\d+) (-?\d+) (-?\d+) \*/").captures(&rd(&bar_css())).map(|m| [1, 2, 3, 4].map(|i| m[i].parse().unwrap_or(0))).unwrap_or([0, 0, 0, 0]) }
 fn pad_write(p: [i64; 4]) {
     let css = re(r"(?s)/\* pad-begin \*/.*?/\* pad-end \*/\n?").replace(&rd(&bar_css()), "").into_owned();
-    write_file(&bar_css(), &format!("{}\n\n/* pad-begin */\n/* pad: {} {} {} {} */\nwindow#waybar {{ padding: {}px {}px {}px {}px; }}\n/* pad-end */\n", css.trim_end_matches('\n'), p[0], p[1], p[2], p[3], p[0], p[1], p[2], p[3])); restart_bar(); toast("Saved");
+    write_file(&bar_css(), &format!("{}\n\n/* pad-begin */\n/* pad: {} {} {} {} */\nwindow#waybar {{ padding: {}px {}px {}px {}px; }}\n/* pad-end */\n", css.trim_end_matches('\n'), p[0], p[1], p[2], p[3], p[0], p[1], p[2], p[3])); restart_bar(); toast("Changed · press Apply to keep");
 }
 const MARGINS: [&str; 4] = ["margin-top", "margin-right", "margin-bottom", "margin-left"];
 fn margin_read() -> [i64; 4] { let t = rd(&bar_cfg()); MARGINS.map(|k| re(&format!(r#""{k}": (-?\d+)"#)).captures(&t).and_then(|m| m[1].parse().ok()).unwrap_or(0)) }
 fn margin_write(v: [i64; 4]) {
     let mut t = rd(&bar_cfg());
     for (k, n) in MARGINS.iter().zip(v) { let r = re(&format!(r#""{k}": -?\d+"#)); if r.is_match(&t) { t = rep(&t, &r, |_| format!("\"{k}\": {n}")); } else { t = rep(&t, &re(r#"("height": \d+,\n)"#), |m| format!("{}  \"{k}\": {n},\n", &m[1])); } }
-    write_file(&bar_cfg(), &t); restart_bar(); toast("Saved");
+    write_file(&bar_cfg(), &t); restart_bar(); toast("Changed · press Apply to keep");
 }
 
 // ----- the widget editor: three columns, drag chips between and within them -----
@@ -129,8 +129,8 @@ impl Editor {
 pub fn bar_page() -> gtk::Widget {
     let cfg0 = rd(&bar_cfg()); let h0 = bar_height() as f64;
     let look = group("Bar", Some("Transparency and blur are under Glass"), &[
-        &w(&spin_row("Bar height", Some("In pixels"), 20.0, 48.0, 1.0, 0, h0, |v| { write_file(&bar_cfg(), &rep(&rd(&bar_cfg()), &re(r#"("height": )\d+"#), |m| format!("{}{}", &m[1], v as i64))); restart_bar(); toast("Saved"); })),
-        &w(&switch_row("24-hour clock", Some("Off shows 12-hour time with AM/PM"), !cfg0.contains("%I:%M %p"), |on| { let t = rd(&bar_cfg()); write_file(&bar_cfg(), &if on { t.replace("%I:%M %p", "%H:%M") } else { t.replace("%H:%M", "%I:%M %p") }); restart_bar(); toast("Saved"); }))]);
+        &w(&spin_row("Bar height", Some("In pixels"), 20.0, 48.0, 1.0, 0, h0, |v| { write_file(&bar_cfg(), &rep(&rd(&bar_cfg()), &re(r#"("height": )\d+"#), |m| format!("{}{}", &m[1], v as i64))); restart_bar(); toast("Changed · press Apply to keep"); })),
+        &w(&switch_row("24-hour clock", Some("Off shows 12-hour time with AM/PM"), !cfg0.contains("%I:%M %p"), |on| { let t = rd(&bar_cfg()); write_file(&bar_cfg(), &if on { t.replace("%I:%M %p", "%H:%M") } else { t.replace("%H:%M", "%I:%M %p") }); restart_bar(); toast("Changed · press Apply to keep"); }))]);
     // padding / margin: four spin rows each, edited together
     let pad = Rc::new(RefCell::new(pad_read())); let mar = Rc::new(RefCell::new(margin_read())); let names = ["Top", "Right", "Bottom", "Left"];
     let mut prow: Vec<gtk::Widget> = vec![]; let mut mrow: Vec<gtk::Widget> = vec![];

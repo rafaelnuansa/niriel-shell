@@ -54,7 +54,7 @@ pub fn edit(f: impl FnOnce(&str) -> String) -> bool {
     if new.trim().is_empty() { toast("Refused to write an empty file"); return false; }
     let _ = std::fs::write(&p, new);
     if !run_ok(&["niri", "validate", "-c", &p]) { let _ = std::fs::copy(format!("{p}.prev"), &p); toast("Invalid value, change reverted"); return false; }
-    toast("Saved"); true
+    toast("Changed · press Apply to keep"); true
 }
 /// Replace the first match; the closure output is used literally.
 pub fn rep(t: &str, r: &Regex, f: impl Fn(&Captures) -> String) -> String { r.replace(t, |c: &Captures| f(c)).into_owned() }
@@ -180,7 +180,7 @@ pub fn line_combo(title: &str, sub: Option<&str>, path: &'static [&'static str],
 }
 pub fn line_spin(title: &str, sub: Option<&str>, path: &'static [&'static str], key: &'static str, lo: f64, hi: f64, step: f64, default: f64, digits: u32) -> gtk::Widget {
     let v = line_get(path, key).1.parse::<f64>().unwrap_or(default);
-    w(&spin_row(title, sub, lo, hi, step, digits, v, move |v| { line_set(path, key, Some(&format!("{:.*}", digits as usize, v)), true); toast("Saved"); }))
+    w(&spin_row(title, sub, lo, hi, step, digits, v, move |v| { line_set(path, key, Some(&format!("{:.*}", digits as usize, v)), true); toast("Changed · press Apply to keep"); }))
 }
 pub fn entry_row(title: &str, path: &'static [&'static str], key: &'static str, default: &str) -> gtk::Widget {
     let r = adw::EntryRow::builder().title(title).build(); let cur = line_get(path, key).1.trim_matches('"').to_string(); r.set_text(if cur.is_empty() { default } else { &cur });
@@ -195,4 +195,13 @@ pub fn hex(c: &gtk::gdk::RGBA) -> String { format!("#{:02x}{:02x}{:02x}", (c.red
 pub fn color_button(init: &str, f: impl Fn(String) + 'static) -> gtk::ColorDialogButton {
     let b = gtk::ColorDialogButton::new(Some(gtk::ColorDialog::new())); b.set_valign(gtk::Align::Center);
     if let Ok(c) = gtk::gdk::RGBA::parse(init) { b.set_rgba(&c); } b.connect_rgba_notify(move |w| if ready() { f(hex(&w.rgba())) }); b
+}
+
+// ---------- theme (shared with rsnotify and rslauncher through settings.json) ----------
+pub fn accent() -> String { json_file(&app_file())["accent"].as_str().unwrap_or("#6750a4").to_string() }
+pub fn is_light() -> bool { json_file(&app_file())["scheme"].as_str() == Some("light") }
+/// Blend `hex` towards `with` (t = 0 keeps hex, 1 gives `with`).
+pub fn mix(hex: &str, with: &str, t: f64) -> String {
+    let p = |h: &str| { let h = h.trim_start_matches('#'); [0, 2, 4].map(|i| u8::from_str_radix(h.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0) as f64) };
+    let (a, b) = (p(hex), p(with)); format!("#{:02x}{:02x}{:02x}", (a[0] + (b[0] - a[0]) * t) as u8, (a[1] + (b[1] - a[1]) * t) as u8, (a[2] + (b[2] - a[2]) * t) as u8)
 }

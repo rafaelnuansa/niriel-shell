@@ -96,6 +96,24 @@ fn layout_group(outs: &Value) -> Option<adw::PreferencesGroup> {
     let arrange = |vertical: bool| { let (rects, apply) = (rects.clone(), apply.clone()); move || { let n = auto_arrange(&rects.borrow(), vertical); let names: Vec<String> = n.keys().cloned().collect(); *rects.borrow_mut() = n; apply(names); } };
     Some(group("Screen layout", Some(if m_len > 1 { "Drag a screen to move it. It snaps to the edge of the others." } else { "Drag screens to arrange them. Plug in a second screen and it shows up here." }), &[&w(&row), &w(&action_row("Auto arrange", Some("Line the screens up side by side, in their current order"), "Arrange", arrange(false))), &w(&action_row("Stack vertically", Some("Put the screens on top of each other instead"), "Stack", arrange(true)))]))
 }
+/// macOS-style "Larger Text ... More Space" picker: each card shows what the screen's logical size becomes.
+fn scale_picker(name: &str, path: &str, o: &Value) -> gtk::Widget {
+    let m = &o["modes"][o["current_mode"].as_u64().unwrap_or(0) as usize]; let (pw, ph) = (m["width"].as_f64().unwrap_or(1920.0), m["height"].as_f64().unwrap_or(1080.0));
+    let cur = o["logical"]["scale"].as_f64().unwrap_or(1.0); let scales = [2.0, 1.5, 1.25, 1.0, 0.8];
+    let row = gtk::Box::builder().spacing(8).homogeneous(true).margin_top(12).margin_start(12).margin_end(12).build(); let mut first: Option<gtk::ToggleButton> = None;
+    for sc in scales {
+        let b = gtk::ToggleButton::new(); b.add_css_class("scale-card"); let v = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
+        let aa = gtk::Label::new(None); aa.set_markup(&format!("<span size='{}'>Aa</span>", ((9.0 + 10.0 / sc) * 1024.0) as i64)); v.append(&aa);
+        let l = gtk::Label::new(Some(&format!("{}×{}", (pw / sc).round(), (ph / sc).round()))); l.add_css_class("caption"); v.append(&l); b.set_child(Some(&v));
+        if let Some(f) = &first { b.set_group(Some(f)); } else { first = Some(b.clone()); } b.set_active((cur - sc).abs() < 0.02);
+        let (n, p) = (name.to_string(), path.to_string()); b.connect_toggled(move |b| { if !b.is_active() || !ready() { return; } run(&["niri", "msg", "output", &n, "scale", &format!("{sc:.2}")]); line_set(&[&p], "scale", Some(&format!("{sc:.2}")), true); toast("Changed · press Apply to keep"); });
+        row.append(&b);
+    }
+    let cap = gtk::Box::builder().spacing(8).homogeneous(true).margin_start(12).margin_end(12).margin_bottom(12).build();
+    for t in ["Larger Text", "", "", "Default", "More Space"] { let l = gtk::Label::new(Some(t)); l.add_css_class("dim-label"); l.add_css_class("caption"); cap.append(&l); }
+    let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build(); let t = gtk::Label::builder().label("Resolution").xalign(0.0).margin_start(14).margin_top(12).build(); t.add_css_class("heading"); col.append(&t); col.append(&row); col.append(&cap);
+    let r = adw::PreferencesRow::new(); r.set_activatable(false); r.set_child(Some(&col)); w(&r)
+}
 pub fn display_page() -> gtk::Widget {
     let outs = niri_json(&["outputs"]); let mut groups = vec![];
     let active = || niri_json(&["outputs"]).as_object().map(|o| o.values().filter(|v| v["logical"].is_object()).count()).unwrap_or(0);
@@ -108,8 +126,8 @@ pub fn display_page() -> gtk::Widget {
         let modes: Vec<String> = o["modes"].as_array().map(|a| a.iter().map(|m| format!("{}x{}@{:.3}", m["width"], m["height"], m["refresh_rate"].as_f64().unwrap_or(0.0) / 1000.0)).collect()).unwrap_or_default();
         { let (n, p) = (name.clone(), path.clone()); rows.push(w(&switch_row("Turn on this screen", Some("Switch a screen off without unplugging it"), on, move |on| { if !ready() { return; }
             if !on && active() <= 1 { toast("You can't turn off your only screen"); return; } run(&["niri", "msg", "output", &n, if on { "on" } else { "off" }]); line_set(&[&p], "off", None, !on); }))); }
-        { let (n, p) = (name.clone(), path.clone()); rows.push(w(&spin_row("Scale", Some("Make everything bigger or smaller (1.0 = 100%)"), 0.5, 4.0, 0.05, 2, lg["scale"].as_f64().unwrap_or(1.0), move |v| { run(&["niri", "msg", "output", &n, "scale", &format!("{v:.2}")]); line_set(&[&p], "scale", Some(&format!("{v:.2}")), true); }))); }
-        { let (n, p, ms) = (name.clone(), path.clone(), modes.clone()); let labels: Vec<&str> = modes.iter().map(|s| s.as_str()).collect(); rows.push(w(&combo_row("Resolution and refresh rate", None, &labels, o["current_mode"].as_u64().unwrap_or(0) as u32, move |i| { let m = ms[i as usize].clone(); run(&["niri", "msg", "output", &n, "mode", &m]); line_set(&[&p], "mode", Some(&format!("\"{m}\"")), true); }))); }
+        rows.push(scale_picker(name, &path, o));
+        { let (n, p, ms) = (name.clone(), path.clone(), modes.clone()); let labels: Vec<&str> = modes.iter().map(|s| s.as_str()).collect(); rows.push(w(&combo_row("Display mode", Some("Exact resolution and refresh rate (advanced)"), &labels, o["current_mode"].as_u64().unwrap_or(0) as u32, move |i| { let m = ms[i as usize].clone(); run(&["niri", "msg", "output", &n, "mode", &m]); line_set(&[&p], "mode", Some(&format!("\"{m}\"")), true); }))); }
         let tf = ["normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270"];
         let cur_t = lg["transform"].as_str().unwrap_or("Normal").to_lowercase().replace("flipped90", "flipped-90").replace("flipped180", "flipped-180").replace("flipped270", "flipped-270").replace('_', "-");
         { let (n, p) = (name.clone(), path.clone()); rows.push(w(&combo_row("Rotation", Some("Turn the picture, or mirror it"), &["Normal", "90°", "180°", "270°", "Flipped", "Flipped 90°", "Flipped 180°", "Flipped 270°"], tf.iter().position(|x| *x == cur_t).unwrap_or(0) as u32, move |i| { let v = tf[i as usize]; run(&["niri", "msg", "output", &n, "transform", v]); line_set(&[&p], "transform", Some(&format!("\"{v}\"")), true); }))); }

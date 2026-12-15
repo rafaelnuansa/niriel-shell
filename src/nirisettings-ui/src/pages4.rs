@@ -1,0 +1,102 @@
+//! Network, Bluetooth and Notifications pages. Slow commands (nmcli scans, bluetoothctl) run off the UI thread.
+use crate::util::*;
+use adw::prelude::*;
+use gtk::prelude::*;
+use gtk4 as gtk;
+use libadwaita as adw;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// A preferences group whose rows can be swapped out (for lists that refresh).
+struct Live { grp: adw::PreferencesGroup, rows: RefCell<Vec<gtk::Widget>> }
+impl Live {
+    fn new(title: &str, desc: Option<&str>) -> Rc<Self> { let g = adw::PreferencesGroup::builder().title(title).build(); if let Some(d) = desc { g.set_description(Some(d)); } Rc::new(Live { grp: g, rows: RefCell::new(vec![]) }) }
+    fn set(&self, rows: Vec<gtk::Widget>) { for r in self.rows.borrow_mut().drain(..) { self.grp.remove(&r); } for r in &rows { self.grp.add(r); } *self.rows.borrow_mut() = rows; }
+}
+fn bg<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static, then: impl FnOnce(T) + 'static) { gtk::glib::spawn_future_local(async move { if let Ok(v) = gtk::gio::spawn_blocking(job).await { then(v); } }); }
+fn busy(msg: &str) -> gtk::Widget { w(&ar(msg, None)) }
+
+/// nmcli -t output: fields split on ':' with '\:' as an escaped colon.
+fn terse(l: &str) -> Vec<String> {
+    let (mut out, mut cur, mut it) = (vec![], String::new(), l.chars());
+    while let Some(c) = it.next() { match c { '\\' => { if let Some(n) = it.next() { cur.push(n); } } ':' => out.push(std::mem::take(&mut cur)), _ => cur.push(c) } }
+    out.push(cur); out
+}
+fn signal_icon(s: u32) -> &'static str { match s { 80.. => "network-wireless-signal-excellent-symbolic", 55.. => "network-wireless-signal-good-symbolic", 30.. => "network-wireless-signal-ok-symbolic", _ => "network-wireless-signal-weak-symbolic" } }
+
+// ---------- Network ----------
+fn refresh_nets(nets: Rc<Live>, rescan: bool) {
+    nets.set(vec![busy("Looking for networks…")]);
+    bg(move || run(&["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", if rescan { "yes" } else { "auto" }]), move |out| {
+        let known = run(&["nmcli", "-t", "-f", "NAME", "con", "show"]);
+        let mut list: Vec<(bool, String, u32, String)> = vec![];
+        for l in out.lines() { let f = terse(l); if f.len() < 4 || f[1].is_empty() { continue; } let (cur, ssid, sig, sec) = (f[0] == "*", f[1].clone(), f[2].parse().unwrap_or(0), f[3].clone());
+            match list.iter_mut().find(|x| x.1 == ssid) { Some(x) => { if sig > x.2 { x.2 = sig; } x.0 |= cur; } None => list.push((cur, ssid, sig, sec)) } }
+        list.sort_by(|a, b| b.0.cmp(&a.0).then(b.2.cmp(&a.2)));
+        if list.is_empty() { nets.set(vec![busy("No networks found. Is Wi-Fi on?")]); return; }
+        let rows = list.into_iter().map(|(cur, ssid, sig, sec)| {
+            let r = ar(&gtk::glib::markup_escape_text(&ssid), Some(&format!("{}{} · {}%{}", if cur { "Connected · " } else { "" }, if sec.is_empty() { "Open" } else { &sec }, sig, if known.lines().any(|k| k == ssid) { " · saved" } else { "" })));
+            r.add_prefix(&gtk::Image::from_icon_name(signal_icon(sig)));
+            let b = gtk::Button::builder().label(if cur { "Disconnect" } else { "Connect" }).valign(gtk::Align::Center).build(); if !cur { b.add_css_class("suggested-action"); }
+            let (nets, ssid2, saved, secure) = (nets.clone(), ssid.clone(), known.lines().any(|k| k == ssid), !sec.is_empty());
+            b.connect_clicked(move |btn| {
+                if cur { let s = ssid2.clone(); let n = nets.clone(); bg(move || run_ok(&["nmcli", "con", "down", &s]), move |_| refresh_nets(n, false)); return; }
+                let go = { let (nets, s) = (nets.clone(), ssid2.clone()); move |pw: Option<String>| { toast("Connecting…"); let (n, s) = (nets.clone(), s.clone());
+                    bg(move || { let mut a = vec!["nmcli".to_string(), "dev".into(), "wifi".into(), "connect".into(), s]; if let Some(p) = pw { a.push("password".into()); a.push(p); } let v: Vec<&str> = a.iter().map(|x| x.as_str()).collect(); run_ok(&v) },
+                       move |ok| { toast(if ok { "Connected" } else { "Could not connect: check the password" }); refresh_nets(n, false); }); } };
+                if saved || !secure { go(None); return; }
+                let d = adw::AlertDialog::new(Some(&format!("Password for {ssid2}")), None); let e = gtk::PasswordEntry::builder().show_peek_icon(true).activates_default(true).build(); d.set_extra_child(Some(&e));
+                d.add_responses(&[("cancel", "Cancel"), ("ok", "Connect")]); d.set_response_appearance("ok", adw::ResponseAppearance::Suggested); d.set_default_response(Some("ok"));
+                let go = go.clone(); d.connect_response(None, move |_, r| if r == "ok" { go(Some(e.text().to_string())) }); d.present(Some(btn)); });
+            r.add_suffix(&b); w(&r) }).collect(); nets.set(rows); });
+}
+fn refresh_status(st: Rc<Live>) {
+    bg(|| (run(&["nmcli", "-t", "-f", "NAME,TYPE,DEVICE", "con", "show", "--active"]), run(&["sh", "-c", "ip -4 -o addr show scope global | awk '{print $2\" \"$4}'"])), move |(act, ips)| {
+        let mut rows = vec![]; for l in act.lines() { let f = terse(l); if f.len() < 3 || f[1] == "loopback" || f[1].contains("bridge") { continue; }
+            let ip = ips.lines().find(|i| i.starts_with(&f[2])).and_then(|i| i.split_whitespace().nth(1)).unwrap_or("");
+            let r = ar(&f[0], Some(&format!("{} · {}{}", f[1].replace("802-11-wireless", "Wi-Fi").replace("802-3-ethernet", "Ethernet"), f[2], if ip.is_empty() { String::new() } else { format!(" · {ip}") })));
+            r.add_prefix(&gtk::Image::from_icon_name(if f[1].contains("wireless") { "network-wireless-symbolic" } else { "network-wired-symbolic" })); rows.push(w(&r)); }
+        if rows.is_empty() { rows.push(busy("Not connected")); } st.set(rows); });
+}
+pub fn network_page() -> gtk::Widget {
+    let sw = switch_row("Wi-Fi", Some("Turn the wireless radio on or off"), run(&["nmcli", "radio", "wifi"]) == "enabled", |on| { run(&["nmcli", "radio", "wifi", if on { "on" } else { "off" }]); });
+    let (st, nets) = (Live::new("Connection", None), Live::new("Wi-Fi networks", Some("Secured networks ask for a password the first time")));
+    refresh_status(st.clone()); refresh_nets(nets.clone(), false);
+    let n2 = nets.clone(); let st2 = st.clone(); let again = action_row("Search again", Some("Scan for networks now"), "Rescan", move || { refresh_nets(n2.clone(), true); refresh_status(st2.clone()); });
+    let tools = group("Tools", None, &[&w(&action_row("Advanced network settings", Some("VPN, static IP, hidden networks"), "Open", || { if which("nm-connection-editor") { spawn(&["nm-connection-editor"]); } else { toast("Install nm-connection-editor"); } }))]);
+    page(&[group("Wi-Fi", None, &[&w(&sw), &w(&again)]), st.grp.clone(), nets.grp.clone(), tools])
+}
+
+// ---------- Bluetooth ----------
+fn refresh_bt(devs: Rc<Live>) {
+    devs.set(vec![busy("Loading devices…")]);
+    bg(|| { let list = run(&["bluetoothctl", "devices"]); list.lines().filter_map(|l| { let mut p = l.splitn(3, ' '); p.next()?; let mac = p.next()?.to_string(); let name = p.next()?.to_string();
+        let connected = run(&["bluetoothctl", "info", &mac]).contains("Connected: yes"); Some((mac, name, connected)) }).collect::<Vec<_>>() }, move |list| {
+        if list.is_empty() { devs.set(vec![busy("No devices yet. Press Scan to look for some.")]); return; }
+        let mut list = list; list.sort_by_key(|d| !d.2);
+        let rows = list.into_iter().map(|(mac, name, on)| { let r = ar(&gtk::glib::markup_escape_text(&name), Some(&format!("{mac}{}", if on { " · Connected" } else { "" }))); r.add_prefix(&gtk::Image::from_icon_name("bluetooth-symbolic"));
+            let b = gtk::Button::builder().label(if on { "Disconnect" } else { "Connect" }).valign(gtk::Align::Center).build(); if !on { b.add_css_class("suggested-action"); }
+            let rm = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).tooltip_text("Forget this device").build(); rm.add_css_class("flat");
+            { let (d, mac) = (devs.clone(), mac.clone()); b.connect_clicked(move |_| { toast(if on { "Disconnecting…" } else { "Connecting…" }); let (d, m) = (d.clone(), mac.clone()); bg(move || run_ok(&["bluetoothctl", if on { "disconnect" } else { "connect" }, &m]), move |ok| { if !ok { toast("Could not reach the device"); } refresh_bt(d); }); }); }
+            { let (d, mac) = (devs.clone(), mac.clone()); rm.connect_clicked(move |_| { let (d, m) = (d.clone(), mac.clone()); bg(move || run_ok(&["bluetoothctl", "remove", &m]), move |_| refresh_bt(d)); }); }
+            r.add_suffix(&rm); r.add_suffix(&b); w(&r) }).collect(); devs.set(rows); });
+}
+pub fn bluetooth_page() -> gtk::Widget {
+    let sw = switch_row("Bluetooth", Some("Turn the adapter on or off"), run(&["bluetoothctl", "show"]).contains("Powered: yes"), |on| { run(&["bluetoothctl", "power", if on { "on" } else { "off" }]); });
+    let devs = Live::new("Devices", Some("Paired and nearby devices")); refresh_bt(devs.clone());
+    let d2 = devs.clone(); let scan = action_row("Scan for devices", Some("Put your device in pairing mode first"), "Scan", move || { toast("Scanning for 8 seconds…"); let d = d2.clone(); bg(|| run(&["bluetoothctl", "--timeout", "8", "scan", "on"]), move |_| refresh_bt(d)); });
+    let tools = group("Tools", None, &[&w(&action_row("Bluetooth manager", Some("Pair with a PIN, send files"), "Open", || { if which("blueman-manager") { spawn(&["blueman-manager"]); } else { toast("Install blueman"); } }))]);
+    page(&[group("Bluetooth", None, &[&w(&sw), &w(&scan)]), devs.grp.clone(), tools])
+}
+
+// ---------- Notifications (rsnotify reads these keys from wbpanel/config.json) ----------
+pub fn notify_page() -> gtk::Widget {
+    let f = format!("{}/.config/wbpanel/config.json", home()); let j = json_file(&f);
+    let pos = ["top-right", "top-left", "bottom-right", "bottom-left"]; let cur = j["notif_pos"].as_str().unwrap_or("top-right");
+    let (f1, f2, f3) = (f.clone(), f.clone(), f.clone());
+    let place = combo_row("Position", Some("Where popups appear"), &["Top right", "Top left", "Bottom right", "Bottom left"], pos.iter().position(|p| *p == cur).unwrap_or(0) as u32, move |i| { json_set(&f1, "notif_pos", serde_json::json!(pos[i as usize])); toast("Changed · press Apply to keep"); spawn(&["notify-send", "-a", "Niri Rust", "Position changed", "Notifications will appear here"]); });
+    let secs = spin_row("Show for", Some("Seconds before a popup goes away (urgent ones stay)"), 2.0, 30.0, 1.0, 0, j["notif_timeout"].as_f64().unwrap_or(6.0), move |v| { json_set(&f2, "notif_timeout", serde_json::json!(v)); toast("Changed · press Apply to keep"); });
+    let op = scale_row("Opacity", Some("100 = solid, lower = more see-through"), 20.0, 100.0, 5.0, (j["notif_opacity"].as_f64().unwrap_or(0.9) * 100.0).round(), move |v| { json_set(&f3, "notif_opacity", serde_json::json!(v / 100.0)); toast("Changed · press Apply to keep"); });
+    page(&[group("Popups", None, &[&w(&place), &w(&secs), &w(&op), &w(&action_row("Send a test", None, "Send", || spawn(&["notify-send", "-a", "Niri Rust", "Hello", "This is how a notification looks"])))]),
+        group("Control center", Some("Opens from the bell in the top bar, or with Super+N"), &[&w(&action_row("Open control center", None, "Open", || spawn(&["rsnotify", "toggle"])))])])
+}

@@ -5,8 +5,55 @@ use libadwaita as adw;
 use adw::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
+use crate::pages3;
 
 // ---------- Appearance ----------
+const ACCENTS: [(&str, &str, &str); 8] = [("Purple", "#6750a4", "purple"), ("Blue", "#1a73e8", "blue"), ("Teal", "#00796b", "teal"), ("Green", "#2e7d32", "green"),
+    ("Amber", "#b26a00", "yellow"), ("Orange", "#d9622b", "orange"), ("Rose", "#c2185b", "pink"), ("Graphite", "#5f6368", "slate")];
+/// Push the chosen scheme + accent to every surface: this app, niri's focus ring, the bar, GTK apps and the terminals.
+pub fn apply_theme() {
+    let (light, acc) = (is_light(), accent()); let accl = if light { acc.clone() } else { mix(&acc, "#ffffff", 0.6) };
+    crate::apply_scheme(light);
+    run(&["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", if light { "prefer-light" } else { "prefer-dark" }]);
+    if let Some((_, _, g)) = ACCENTS.iter().find(|a| a.1 == acc) { run(&["gsettings", "set", "org.gnome.desktop.interface", "accent-color", g]); }
+    set_block_str("focus-ring", "active-color", &accl);
+    let css = bar_css(); let t = rd(&css);
+    if !t.is_empty() { let t = re(r"(@define-color primary )#[0-9a-fA-F]{6}").replace(&t, |c: &regex::Captures| format!("{}{}", &c[1], accl)).into_owned();
+        let t = re(r"(/\* ws: [^*]*color=)#[0-9a-fA-F]{6}").replace(&t, |c: &regex::Captures| format!("{}{}", &c[1], accl)).into_owned();
+        let t = re(r"(#workspaces button\.active, #workspaces button\.focused \{ color: )#[0-9a-fA-F]{6}").replace(&t, |c: &regex::Captures| format!("{}{}", &c[1], accl)).into_owned(); write_file(&css, &t); pages3::restart_bar(); }
+    if json_file(&app_file())["term_sync"].as_bool().unwrap_or(true) { terminal_theme(light, &acc, &accl); }
+}
+fn terminal_theme(light: bool, acc: &str, accl: &str) {
+    let (bg, fg, sel) = if light { ("#fef7ff", "#1d1b20", mix(acc, "#ffffff", 0.75)) } else { ("#141218", "#e6e0e9", mix(acc, "#141218", 0.55)) };
+    let ansi: [&str; 16] = if light { ["#1d1b20", "#b3261e", "#2e7d32", "#8a5100", "#1a56c4", "#8e24aa", "#00796b", "#49454f", "#79747e", "#dc362e", "#388e3c", "#b26a00", "#1a73e8", "#ab47bc", "#00897b", "#1d1b20"] }
+        else { ["#2b2930", "#f2b8b5", "#a8d5a2", "#f5d58a", "#a8c7fa", "#d0bcff", "#8fd5c9", "#cac4d0", "#49454f", "#f2b8b5", "#a8d5a2", "#f5d58a", "#a8c7fa", "#efb8c8", "#8fd5c9", "#e6e0e9"] };
+    let h = home(); let names = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
+    // kitty: included last in kitty.conf, so it wins over earlier theme files
+    let mut k = format!("background {bg}\nforeground {fg}\ncursor {accl}\nselection_background {sel}\nselection_foreground {fg}\nurl_color {accl}\n"); for (i, c) in ansi.iter().enumerate() { k += &format!("color{i} {c}\n"); }
+    let kd = format!("{h}/.config/kitty"); if std::path::Path::new(&kd).exists() { write_file(&format!("{kd}/niri-rust.conf"), &k); let kc = format!("{kd}/kitty.conf"); let t = rd(&kc); if !t.contains("niri-rust.conf") { write_file(&kc, &format!("{}\ninclude niri-rust.conf\n", t.trim_end())); } }
+    // alacritty: add as the last import
+    let ad = format!("{h}/.config/alacritty"); if std::path::Path::new(&ad).exists() {
+        let mut a = format!("[colors.primary]\nbackground = \"{bg}\"\nforeground = \"{fg}\"\n[colors.cursor]\ncursor = \"{accl}\"\ntext = \"{bg}\"\n[colors.selection]\nbackground = \"{sel}\"\ntext = \"{fg}\"\n[colors.normal]\n");
+        for (i, n) in names.iter().enumerate() { a += &format!("{n} = \"{}\"\n", ansi[i]); } a += "[colors.bright]\n"; for (i, n) in names.iter().enumerate() { a += &format!("{n} = \"{}\"\n", ansi[i + 8]); }
+        write_file(&format!("{ad}/themes/niri-rust.toml"), &a); let ac = format!("{ad}/alacritty.toml"); let t = rd(&ac);
+        if !t.contains("niri-rust.toml") { if let Some(i) = t.find("import = [") { let j = t[i..].find(']').map(|x| i + x).unwrap_or(t.len()); write_file(&ac, &format!("{}  \"~/.config/alacritty/themes/niri-rust.toml\",\n{}", &t[..j], &t[j..])); } }
+    }
+}
+fn accent_group() -> adw::PreferencesGroup {
+    let flow = gtk::FlowBox::builder().max_children_per_line(8).min_children_per_line(4).selection_mode(gtk::SelectionMode::None).column_spacing(10).row_spacing(10).margin_top(10).margin_bottom(10).margin_start(10).margin_end(10).homogeneous(true).build();
+    let cur = accent(); let first: Rc<RefCell<Option<gtk::ToggleButton>>> = Rc::new(RefCell::new(None)); let all: Rc<RefCell<Vec<(String, gtk::ToggleButton)>>> = Rc::new(RefCell::new(vec![]));
+    for (name, hex, _) in ACCENTS {
+        let b = gtk::ToggleButton::builder().tooltip_text(name).halign(gtk::Align::Center).build(); b.add_css_class("swatch");
+        let p = gtk::CssProvider::new(); p.load_from_data(&format!("button {{ background: {hex}; }}")); b.style_context().add_provider(&p, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        b.set_active(cur == hex); all.borrow_mut().push((hex.to_string(), b.clone())); let _ = &first;
+        let all2 = all.clone(); b.connect_clicked(move |b| { if !ready() { return; } for (h, o) in all2.borrow().iter() { o.set_active(o == b && !h.is_empty()); } json_set(&app_file(), "accent", serde_json::json!(hex)); apply_theme(); toast("Accent changed · press Apply to keep"); });
+        flow.append(&b);
+    }
+    let r = adw::PreferencesRow::new(); r.set_activatable(false); r.set_child(Some(&flow));
+    let custom = ar("Custom colour", Some("Any colour you like")); custom.add_suffix(&color_button(&cur, { let all = all.clone(); move |c| { for (_, o) in all.borrow().iter() { o.set_active(false); } json_set(&app_file(), "accent", serde_json::json!(c)); later("accent", 400, apply_theme); } }));
+    let term = switch_row("Colour the terminals too", Some("Writes a theme for kitty and alacritty"), json_file(&app_file())["term_sync"].as_bool().unwrap_or(true), |on| { json_set(&app_file(), "term_sync", serde_json::json!(on)); if on { apply_theme(); } });
+    group("Accent colour", None, &[&w(&r), &w(&custom), &w(&term)])
+}
 pub fn appearance() -> gtk::Widget {
     let ring = color_button(&block_value("focus-ring", "active-color").unwrap_or("#d0bcff".into()), |c| { later("ringcolor", 300, move || set_block_str("focus-ring", "active-color", &c)); });
     let ring_row = ar("Focus ring colour", Some("Outline colour of the active window")); ring_row.add_suffix(&ring);
@@ -14,11 +61,9 @@ pub fn appearance() -> gtk::Widget {
     let gaps = spin_row("Gaps", Some("Space between windows, in pixels"), 0.0, 40.0, 1.0, 0, num_re(r"(?m)^[ \t]*gaps (\d+)", 12), |v| set_num(r"(?m)^([ \t]*gaps )\d+", v));
     let rad = spin_row("Rounded corners", Some("Corner radius of every window"), 0.0, 30.0, 1.0, 0, num_re(r"geometry-corner-radius (\d+)", 12), |v| set_num(r"(geometry-corner-radius )\d+", v));
     let flag = |name: &'static str, f: &'static str| flag_state(name, f);
-    let scheme = combo_row("Colour scheme", Some("Dark or light, for this app and GTK apps"), &["Dark", "Light"], (json_file(&app_file())["scheme"].as_str() == Some("light")) as u32, |i| {
-        let light = i == 1; json_set(&app_file(), "scheme", serde_json::json!(if light { "light" } else { "dark" })); crate::apply_scheme(light);
-        run(&["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", if light { "prefer-light" } else { "prefer-dark" }]); toast("Colour scheme changed"); });
     page(&[
-        group("Theme", None, &[&w(&scheme)]),
+        group("Theme", Some("Applies to this app, the bar, launcher, control center, GTK apps and terminals"), &[&w(&switch_row("Dark mode", Some("Turn off for light mode"), !is_light(), |on| { json_set(&app_file(), "scheme", serde_json::json!(if on { "dark" } else { "light" })); apply_theme(); }))]),
+        accent_group(),
         group("Windows", Some("How windows are laid out and drawn"), &[&w(&gaps), &w(&rad)]),
         group("Highlights", Some("How the focused window is marked"), &[
             &w(&switch_row("Focus ring", Some("Coloured outline around the active window"), !flag("focus-ring", "off"), |on| set_flag("focus-ring", "off", !on))), &w(&ring_row),
@@ -93,10 +138,10 @@ pub fn glass_page() -> gtk::Widget {
         group("Frosted glass", Some("Blur the wallpaper and windows behind see-through surfaces. Only visible when opacity is below 100."), &[&sp("Blur strength", "Higher = frostier, a bit heavier on the GPU", 1.0, 10.0, 1.0, 5), &sp("Grain", "Fine noise that makes the glass look real, in %", 0.0, 10.0, 1.0, 6), &sp("Colour boost", "Saturation of what shows through, in %", 100.0, 200.0, 10.0, 7)]),
         group("Where to use it", None, &[&sw("Top bar", None, 0), &sw("App launcher", None, 1), &sw("Popups", Some("Wi-Fi, volume, calendar and other panels"), 2), &sw("Notifications", None, 3), &sw("Windows", Some("Blur behind transparent windows such as the terminal"), 4)]),
         group("Opacity", Some("100 = solid, lower = more see-through"), &[
-            &w(&scale_row("Top bar", None, 20.0, 100.0, 5.0, bar_a, move |v| { let r = re(bar_re); write_file(&bar_css(), &rep(&rd(&bar_css()), &r, |m| format!("{}{}", &m[1], v / 100.0))); toast("Saved"); })),
-            &w(&scale_row("App launcher", None, 20.0, 100.0, 5.0, fz_a, move |v| { let b = ini_get(&fz2, "colors", "background", "1e1e1ed9"); ini_set(&fz2, "colors", "background", &format!("{}{:02x}", &b[..6], (v * 2.55).round() as u8)); toast("Saved"); })),
-            &w(&scale_row("Popups", None, 20.0, 100.0, 5.0, pop_a, move |v| { json_set(&wbp2, "opacity", serde_json::json!(v / 100.0)); toast("Saved"); })),
-            &w(&scale_row("Notifications", None, 20.0, 100.0, 5.0, mk_a, move |v| { json_set(&wbp3, "notif_opacity", serde_json::json!(v / 100.0)); toast("Saved (applies to the next notification)"); }))])])
+            &w(&scale_row("Top bar", None, 20.0, 100.0, 5.0, bar_a, move |v| { let r = re(bar_re); write_file(&bar_css(), &rep(&rd(&bar_css()), &r, |m| format!("{}{}", &m[1], v / 100.0))); toast("Changed · press Apply to keep"); })),
+            &w(&scale_row("App launcher", None, 20.0, 100.0, 5.0, fz_a, move |v| { let b = ini_get(&fz2, "colors", "background", "1e1e1ed9"); ini_set(&fz2, "colors", "background", &format!("{}{:02x}", &b[..6], (v * 2.55).round() as u8)); toast("Changed · press Apply to keep"); })),
+            &w(&scale_row("Popups", None, 20.0, 100.0, 5.0, pop_a, move |v| { json_set(&wbp2, "opacity", serde_json::json!(v / 100.0)); toast("Changed · press Apply to keep"); })),
+            &w(&scale_row("Notifications", None, 20.0, 100.0, 5.0, mk_a, move |v| { json_set(&wbp3, "notif_opacity", serde_json::json!(v / 100.0)); toast("Changed · press Apply to keep"); }))])])
 }
 
 // ---------- Mouse & keyboard ----------
@@ -214,7 +259,17 @@ pub fn about_page() -> gtk::Widget {
     let ab = group("", None, &[&w(&ar("Created by", Some("Rafael Nuansa Ramadhon"))), &w(&ar("From", Some("Indonesia 🇮🇩"))), &w(&ar("What it is", Some("A friendly control panel for the niri compositor, the top bar and the desktop around it. Everything you change is saved in plain config files, so nothing is locked in.")))]);
     let sy = group("This system", None, &[&w(&ar("Distribution", Some(&pretty))), &w(&ar("niri", Some(&run(&["niri", "--version"])))), &w(&ar("Kernel", Some(&run(&["uname", "-r"])))),
         &w(&ar("GTK / libadwaita", Some(&format!("{}.{} / {}.{}", gtk::major_version(), gtk::minor_version(), adw::major_version(), adw::minor_version()))))]);
-    page(&[hb, ab, sy])
+    let cpu = rd("/proc/cpuinfo"); let model = re(r"(?m)^model name\s*:\s*(.*)$").captures(&cpu).map(|m| m[1].trim().to_string()).unwrap_or("?".into()); let threads = cpu.matches("processor\t").count();
+    let mem_gb = re(r"MemTotal:\s+(\d+)").captures(&rd("/proc/meminfo")).and_then(|m| m[1].parse::<f64>().ok()).unwrap_or(0.0) / 1048576.0;
+    let gpu = run(&["sh", "-c", "lspci 2>/dev/null | grep -iE 'vga|3d|display' | sed 's/^[^:]*: //; s/ (rev.*//' | head -2"]).replace('\n', " · ");
+    let dmi = |f: &str| rd(&format!("/sys/devices/virtual/dmi/id/{f}")).trim().to_string(); let host = format!("{} {}", dmi("sys_vendor"), dmi("product_name"));
+    let disk = run(&["sh", "-c", "df -h --output=used,size,pcent / | tail -1"]); let d: Vec<&str> = disk.split_whitespace().collect();
+    let up = rd("/proc/uptime").split_whitespace().next().and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0) as u64;
+    let scr = niri_json(&["outputs"]).as_object().map(|o| o.iter().filter_map(|(n, v)| v["logical"].as_object().map(|l| format!("{n} {}×{} @{}", l["width"], l["height"], l["scale"]))).collect::<Vec<_>>().join(" · ")).unwrap_or_default();
+    let hw = group("Device", None, &[&w(&ar("Model", Some(host.trim()))), &w(&ar("Processor", Some(&format!("{model} · {threads} threads")))), &w(&ar("Memory", Some(&format!("{mem_gb:.1} GiB")))),
+        &w(&ar("Graphics", Some(if gpu.is_empty() { "?" } else { &gpu }))), &w(&ar("Storage", Some(&if d.len() == 3 { format!("{} used of {} ({})", d[0], d[1], d[2]) } else { "?".into() }))),
+        &w(&ar("Screens", Some(&scr))), &w(&ar("Uptime", Some(&format!("{}h {}m", up / 3600, up % 3600 / 60)))), &w(&ar("Host name", Some(&run(&["hostname"]))))]);
+    page(&[hb, ab, hw, sy])
 }
 
 // ---------- Fonts ----------
@@ -265,11 +320,11 @@ pub fn launcher_page() -> gtk::Widget {
     for (key, title, sub, lo, hi, d, sec) in spec {
         let v = if key == "size" { re(r"size=(\d+)").captures(&fzg("font", "x:size=14")).and_then(|m| m[1].parse().ok()).unwrap_or(14.0) } else { ini_get(&fz, sec, key, d).parse::<f64>().unwrap_or(d.parse().unwrap()) };
         let fz2 = fz.clone(); let r = spin_row(title, sub, lo, hi, 1.0, 0, v, move |v| { let v = v as i64;
-            if key == "size" { let f = ini_get(&fz2, "main", "font", "Maple Mono:size=14"); ini_set(&fz2, "main", "font", &rep(&f, &re(r"size=\d+"), |_| format!("size={v}"))); } else { ini_set(&fz2, sec, key, &v.to_string()); if key == "radius" { glass_write(&glass_read()); } } toast("Saved"); });
+            if key == "size" { let f = ini_get(&fz2, "main", "font", "Maple Mono:size=14"); ini_set(&fz2, "main", "font", &rep(&f, &re(r"size=\d+"), |_| format!("size={v}"))); } else { ini_set(&fz2, sec, key, &v.to_string()); if key == "radius" { glass_write(&glass_read()); } } toast("Changed · press Apply to keep"); });
         spins.borrow_mut().push((key.to_string(), r.clone())); ctrl.push(w(&r));
     }
-    let icons = { let fz2 = fz.clone(); switch_row("App icons", Some("Hide them for a denser list"), fzg("icons-enabled", "yes") != "no", move |on| { ini_set(&fz2, "main", "icons-enabled", if on { "yes" } else { "no" }); toast("Saved"); }) };
-    let anchor = fzg("anchor", "top"); let pos = { let fz2 = fz.clone(); combo_row("Position", Some("Where the launcher appears"), &["Top", "Center", "Bottom"], match anchor.as_str() { "center" => 1, "bottom" => 2, _ => 0 }, move |i| { ini_set(&fz2, "main", "anchor", ["top", "center", "bottom"][i as usize]); toast("Saved"); }) };
+    let icons = { let fz2 = fz.clone(); switch_row("App icons", Some("Hide them for a denser list"), fzg("icons-enabled", "yes") != "no", move |on| { ini_set(&fz2, "main", "icons-enabled", if on { "yes" } else { "no" }); toast("Changed · press Apply to keep"); }) };
+    let anchor = fzg("anchor", "top"); let pos = { let fz2 = fz.clone(); combo_row("Position", Some("Where the launcher appears"), &["Top", "Center", "Bottom"], match anchor.as_str() { "center" => 1, "bottom" => 2, _ => 0 }, move |i| { ini_set(&fz2, "main", "anchor", ["top", "center", "bottom"][i as usize]); toast("Changed · press Apply to keep"); }) };
     let presets: [(&str, [i64; 8], bool); 3] = [("Compact", [30, 6, 24, 12, 12, 4, 14, 10], false), ("Comfortable", [46, 7, 34, 14, 18, 10, 20, 16], true), ("Large", [56, 9, 40, 16, 22, 12, 26, 20], true)];
     let pre = { let (spins, icons) = (spins.clone(), icons.clone()); combo_row("Size preset", Some("Pick a starting point, then fine-tune below"), &["Custom", "Compact", "Comfortable", "Large"], 0, move |i| { if i == 0 { return; } let (_, vals, ic) = &presets[i as usize - 1]; icons.set_active(*ic); for (n, (_, sp)) in spins.borrow().iter().enumerate() { sp.set_value(vals[n] as f64); } }) };
     let g2 = group("Look", Some("Transparency is under Glass."), &[&w(&pre), &w(&pos), &w(&icons)]);

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use zbus::{blocking::{connection::Builder, Connection}, interface, zvariant::OwnedValue};
 
 const W: i32 = 380; // panel width
-const TOP: i32 = 44; // clears the bar
+const TOP: i32 = 8; // layer margins are measured below the bar (its exclusive zone), so this is just a small gap
 const GAP: i32 = 12;
 // a few px stay on screen at the start: niri sends no frame callbacks to a fully off-screen surface, so the slide would stall
 const HIDDEN: i32 = -(W - 30);
@@ -80,9 +80,14 @@ fn icon_image(icon: &str, size: i32) -> gtk::Image {
 fn font_family() -> String {
     std::fs::read_to_string(format!("{}/.config/fuzzel/fuzzel.ini", home())).unwrap_or_default().lines().find_map(|l| l.strip_prefix("font=")).and_then(|f| f.split(':').next().map(|s| s.trim().to_string())).unwrap_or_else(|| "sans".into())
 }
-fn opacity() -> f64 { // shared with niri settings > Glass > Notifications
-    serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(format!("{}/.config/wbpanel/config.json", home())).unwrap_or_default()).ok().and_then(|v| v["notif_opacity"].as_f64()).unwrap_or(0.9)
+fn settings() -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(format!("{}/.config/nirisettings/settings.json", home())).unwrap_or_default()).unwrap_or_default() }
+fn wbpanel() -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(format!("{}/.config/wbpanel/config.json", home())).unwrap_or_default()).unwrap_or_default() }
+fn toast_pos() -> (bool, bool) { let p = wbpanel()["notif_pos"].as_str().unwrap_or("top-right").to_string(); (p.starts_with("top"), p.ends_with("right")) } // (top, right)
+fn mix(hex: &str, with: &str, t: f64) -> String {
+    let p = |h: &str| { let h = h.trim_start_matches('#'); [0, 2, 4].map(|i| u8::from_str_radix(h.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0) as f64) };
+    let (a, b) = (p(hex), p(with)); format!("#{:02x}{:02x}{:02x}", (a[0] + (b[0] - a[0]) * t) as u8, (a[1] + (b[1] - a[1]) * t) as u8, (a[2] + (b[2] - a[2]) * t) as u8)
 }
+fn opacity() -> f64 { wbpanel()["notif_opacity"].as_f64().unwrap_or(0.9) }
 
 // ---------- UI ----------
 struct Ui {
@@ -116,19 +121,19 @@ fn render_list(ui: &Rc<Ui>) {
     let h = ui.hist.borrow(); ui.empty.set_visible(h.is_empty()); ui.count.set_text(&if h.is_empty() { String::new() } else { h.len().to_string() });
     for n in h.iter().rev() { ui.list.pack_start(&card(ui, n, true), false, false, 0); } ui.list.show_all();
 }
-fn relayout(ui: &Rc<Ui>) { let mut y = TOP; for (_, w) in ui.toasts.borrow().iter() { w.set_layer_shell_margin(Edge::Top, y); y += w.allocated_height().max(64) + 10; } }
+fn relayout(ui: &Rc<Ui>) { let (top, _) = toast_pos(); let mut y = if top { TOP } else { GAP }; for (_, w) in ui.toasts.borrow().iter() { w.set_layer_shell_margin(if top { Edge::Top } else { Edge::Bottom }, y); y += w.allocated_height().max(64) + 10; } }
 fn remove_toast(ui: &Rc<Ui>, id: u32) {
     let w = { let mut t = ui.toasts.borrow_mut(); t.iter().position(|x| x.0 == id).map(|i| t.remove(i).1) };
     if let Some(w) = w { w.close(); relayout(ui); }
 }
 fn show_toast(ui: &Rc<Ui>, n: &N) {
     if ui.dnd.get() || ui.open.get() { return; }
-    remove_toast(ui, n.id);
-    let w = layer("notifications"); w.set_anchor(Edge::Top, true); w.set_anchor(Edge::Right, true); w.set_layer_shell_margin(Edge::Right, GAP); w.set_layer_shell_margin(Edge::Top, TOP);
+    load_css(); remove_toast(ui, n.id);
+    let (top, right) = toast_pos(); let w = layer("notifications"); w.set_anchor(if top { Edge::Top } else { Edge::Bottom }, true); w.set_anchor(if right { Edge::Right } else { Edge::Left }, true); w.set_layer_shell_margin(if right { Edge::Right } else { Edge::Left }, GAP);
     let c = card(ui, n, false); c.set_widget_name("toast"); c.set_size_request(W - 20, -1); w.add(&c); w.show_all();
     { let ui2 = ui.clone(); w.connect_size_allocate(move |_, _| { let u = ui2.clone(); glib::idle_add_local_once(move || relayout(&u)); }); }
     ui.toasts.borrow_mut().push((n.id, w)); relayout(ui);
-    if n.urgency != 2 { let ms = if n.timeout > 0 { n.timeout as u64 } else { 6000 }; let (ui2, id) = (ui.clone(), n.id);
+    if n.urgency != 2 { let ms = if n.timeout > 0 { n.timeout as u64 } else { (wbpanel()["notif_timeout"].as_f64().unwrap_or(6.0) * 1000.0) as u64 }; let (ui2, id) = (ui.clone(), n.id);
         glib::timeout_add_local_once(Duration::from_millis(ms), move || remove_toast(&ui2, id)); }
 }
 fn on_notify(ui: &Rc<Ui>, n: N) {
@@ -161,6 +166,7 @@ fn slide(ui: &Rc<Ui>, open: bool) {
     });
 }
 fn toggle(ui: &Rc<Ui>) {
+    load_css(); // pick up a changed scheme/accent/opacity
     if ui.open.get() { ui.open.set(false); slide(ui, false); return; }
     ui.open.set(true); let ids: Vec<u32> = ui.toasts.borrow().iter().map(|t| t.0).collect(); for id in ids { remove_toast(ui, id); }
     refresh(ui); render_list(ui); ui.panel.set_layer_shell_margin(Edge::Right, HIDDEN); ui.catcher.show_all(); ui.panel.show_all();
@@ -184,19 +190,27 @@ fn debounced(s: &gtk::Scale, syncing_get: impl Fn() -> bool + 'static, f: impl F
 }
 
 fn css() -> String {
-    let a = opacity();
-    format!("* {{ font-family: \"{}\", \"JetBrainsMono Nerd Font\"; font-size: 13px; color: #e6e0e9; text-shadow: none; box-shadow: none; -gtk-icon-shadow: none; }} window {{ background: transparent; }} \
-      #panel {{ background: rgba(32,30,37,{a:.2}); border-radius: 24px; border: 1px solid rgba(255,255,255,.08); padding: 16px; }} \
-      #toast .ncard {{ background: rgba(32,30,37,{a:.2}); border-radius: 18px; border: 1px solid rgba(255,255,255,.08); padding: 12px 14px; }} \
-      #panel .ncard {{ background: rgba(255,255,255,.06); border-radius: 16px; padding: 10px 12px; }} .ncard.crit {{ border: 1px solid #f2b8b5; }} \
-      .nsum {{ font-weight: bold; color: #ffffff; }} .nmeta {{ color: #938f99; font-size: 11px; }} .nbody {{ color: #cac4d0; }} \
-      .clock {{ font-size: 34px; font-weight: bold; color: #ffffff; }} .date {{ color: #cac4d0; }} .section {{ font-weight: bold; color: #ffffff; font-size: 14px; }} .stats {{ color: #cac4d0; font-size: 12px; }} \
-      button {{ background: transparent; border: none; border-radius: 14px; padding: 4px 8px; min-height: 0; min-width: 0; }} button:hover {{ background: rgba(255,255,255,.08); }} \
-      .tile {{ background: rgba(255,255,255,.07); border-radius: 18px; padding: 12px 8px; }} .tile.on {{ background: #6750a4; }} .tile.on label {{ color: #ffffff; }} .glyph {{ font-size: 18px; }} \
-      scale trough {{ background: rgba(255,255,255,.14); border-radius: 8px; min-height: 10px; border: none; }} scale highlight {{ background: #d0bcff; border-radius: 8px; border: none; }} \
-      scale slider {{ background: #ffffff; border-radius: 12px; min-width: 20px; min-height: 20px; margin: -6px; border: none; }} \
-      .slider-row {{ background: rgba(255,255,255,.06); border-radius: 18px; padding: 10px 14px; }} .empty {{ color: #938f99; padding: 24px; }} \
-      scrolledwindow, viewport {{ background: transparent; }}", font_family())
+    let a = opacity(); let st = settings(); let light = st["scheme"].as_str() == Some("light"); let acc = st["accent"].as_str().unwrap_or("#6750a4").to_string();
+    // same family as the top bar: translucent surface + hairline border
+    let (bg, fg, dim, sub, tint, hover, accl) = if light { (format!("rgba(254,247,255,{a:.2})"), "#1d1b20", "#625b71", "#49454f", "rgba(0,0,0,.05)", "rgba(0,0,0,.07)", acc.clone()) }
+        else { (format!("rgba(20,18,24,{a:.2})"), "#e6e0e9", "#938f99", "#cac4d0", "rgba(255,255,255,.07)", "rgba(255,255,255,.09)", mix(&acc, "#ffffff", 0.6)) };
+    let line = if light { "rgba(0,0,0,.10)" } else { "rgba(255,255,255,.08)" }; let trough = if light { "rgba(0,0,0,.14)" } else { "rgba(255,255,255,.14)" };
+    format!("* {{ font-family: \"{}\", \"JetBrainsMono Nerd Font\"; font-size: 13px; color: {fg}; text-shadow: none; box-shadow: none; -gtk-icon-shadow: none; }} window {{ background: transparent; }} \
+      #panel {{ background: {bg}; border-radius: 24px; border: 1px solid {line}; padding: 16px; }} \
+      #toast .ncard {{ background: {bg}; border-radius: 18px; border: 1px solid {line}; padding: 12px 14px; }} \
+      #panel .ncard {{ background: {tint}; border-radius: 16px; padding: 10px 12px; }} .ncard.crit {{ border: 1px solid #d93025; }} \
+      .nsum {{ font-weight: bold; }} .nmeta {{ color: {dim}; font-size: 11px; }} .nbody {{ color: {sub}; }} \
+      .clock {{ font-size: 34px; font-weight: bold; }} .date {{ color: {sub}; }} .section {{ font-weight: bold; font-size: 14px; }} .stats {{ color: {sub}; font-size: 12px; }} \
+      button {{ background: transparent; border: none; border-radius: 14px; padding: 4px 8px; min-height: 0; min-width: 0; }} button:hover {{ background: {hover}; }} \
+      .tile {{ background: {tint}; border-radius: 18px; padding: 12px 8px; }} .tile.on {{ background: {acc}; }} .tile.on label {{ color: #ffffff; }} .glyph {{ font-size: 18px; }} \
+      scale trough {{ background: {trough}; border-radius: 8px; min-height: 10px; border: none; }} scale highlight {{ background: {accl}; border-radius: 8px; border: none; }} \
+      scale slider {{ background: {}; border-radius: 12px; min-width: 20px; min-height: 20px; margin: -6px; border: none; }} \
+      .slider-row {{ background: {tint}; border-radius: 18px; padding: 10px 14px; }} .empty {{ color: {dim}; padding: 24px; }} \
+      scrolledwindow, viewport {{ background: transparent; }}", font_family(), if light { "#ffffff" } else { "#ffffff" })
+}
+fn load_css() {
+    thread_local! { static PROV: gtk::CssProvider = { let p = gtk::CssProvider::new(); gtk::StyleContext::add_provider_for_screen(&gdk::Screen::default().unwrap(), &p, gtk::STYLE_PROVIDER_PRIORITY_USER); p }; }
+    PROV.with(|p| { let _ = p.load_from_data(css().as_bytes()); });
 }
 
 fn run_daemon() {
@@ -204,7 +218,7 @@ fn run_daemon() {
     let conn = match Builder::session().and_then(|b| b.name("org.freedesktop.Notifications")).and_then(|b| b.name("local.rsnotify"))
         .and_then(|b| b.serve_at("/org/freedesktop/Notifications", Server { tx: tx.clone(), next: Arc::new(AtomicU32::new(1)) })).and_then(|b| b.serve_at("/local/rsnotify", Ctl { tx })).and_then(|b| b.build()) {
         Ok(c) => c, Err(e) => { eprintln!("rsnotify: cannot own org.freedesktop.Notifications (is mako still running?): {e}"); std::process::exit(1); } };
-    let prov = gtk::CssProvider::new(); let _ = prov.load_from_data(css().as_bytes()); gtk::StyleContext::add_provider_for_screen(&gdk::Screen::default().unwrap(), &prov, gtk::STYLE_PROVIDER_PRIORITY_USER);
+    load_css();
 
     let catcher = layer("controlcenter-catcher"); catcher.set_exclusive_zone(-1); for e in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] { catcher.set_anchor(e, true); } catcher.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
     let panel = layer("controlcenter"); for e in [Edge::Top, Edge::Bottom, Edge::Right] { panel.set_anchor(e, true); }

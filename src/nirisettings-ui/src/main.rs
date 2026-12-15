@@ -1,6 +1,6 @@
 //! Niri Rust: a GTK4/libadwaita app that edits ~/.config/niri/config.kdl (niri live-reloads it).
 //! Every change is validated with `niri validate` and rolled back if invalid. usage: nirisettings [page]
-mod util; mod pages1; mod pages2; mod pages3;
+mod util; mod pages1; mod pages2; mod pages3; mod pages4;
 use gtk4 as gtk; use gtk::prelude::*; use libadwaita as adw; use adw::prelude::*;
 use util::*;
 
@@ -33,13 +33,19 @@ const CSS: &str = "
 .col { background: @ns_col; border-radius: 18px; padding: 10px; min-height: 140px; }
 .chip { background: @ns_chip; border-radius: 12px; padding: 6px 8px; }
 .chip.drop { outline: 2px solid @ns_ring; }
+.scale-card { border-radius: 14px; padding: 10px 6px; background: @ns_chip; border: 2px solid transparent; box-shadow: none; }
+.scale-card:checked { border-color: @ns_ring; background: @ns_sel; }
+.swatch { border-radius: 999px; min-width: 34px; min-height: 34px; padding: 0; border: 3px solid transparent; }
+.swatch:checked { border-color: @window_fg_color; }
 ";
 thread_local! { static PROV: std::cell::RefCell<Option<gtk::CssProvider>> = std::cell::RefCell::new(None); }
 /// Switch the app between the dark and light Material palette (and tell GTK apps via gsettings).
 pub fn apply_scheme(light: bool) {
     adw::StyleManager::default().set_color_scheme(if light { adw::ColorScheme::ForceLight } else { adw::ColorScheme::ForceDark });
     PROV.with(|p| { let mut p = p.borrow_mut(); let prov = p.get_or_insert_with(|| { let n = gtk::CssProvider::new(); gtk::style_context_add_provider_for_display(&gtk::gdk::Display::default().unwrap(), &n, gtk::STYLE_PROVIDER_PRIORITY_USER); n });
-        prov.load_from_data(&format!("{}{}", if light { PALETTE_LIGHT } else { PALETTE_DARK }, CSS)); });
+        let acc = accent(); let pal = if light { PALETTE_LIGHT.replace("#6750a4", &acc).replace("#e8def8", &mix(&acc, "#ffffff", 0.82)) }
+            else { PALETTE_DARK.replace("#6750a4", &acc).replace("#d0bcff", &mix(&acc, "#ffffff", 0.6)).replace("#4a4458", &mix(&acc, "#141218", 0.7)).replace("#eaddff", &mix(&acc, "#ffffff", 0.88)) };
+        prov.load_from_data(&format!("{pal}{CSS}")); });
 }
 
 
@@ -60,7 +66,7 @@ type Build = fn() -> gtk::Widget;
 const PAGES: &[(&str, &str, &str, Build)] = &[
     ("appearance", "Appearance", "preferences-desktop-appearance-symbolic", pages1::appearance), ("layout", "Layout", "view-grid-symbolic", pages1::layout_page),
     ("glass", "Glass & blur", "weather-fog-symbolic", pages1::glass_page), ("wallpaper", "Wallpaper", "preferences-desktop-wallpaper-symbolic", pages2::wallpaper_page),
-    ("input", "Mouse & keyboard", "input-mouse-symbolic", pages1::input_page), ("display", "Displays", "video-display-symbolic", pages2::display_page),
+    ("input", "Mouse & keyboard", "input-mouse-symbolic", pages1::input_page), ("display", "Displays", "video-display-symbolic", pages2::display_page), ("network", "Network", "network-wireless-symbolic", pages4::network_page), ("bluetooth", "Bluetooth", "bluetooth-symbolic", pages4::bluetooth_page), ("notify", "Notifications", "preferences-system-notifications-symbolic", pages4::notify_page),
     ("bar", "Top bar", "view-list-symbolic", pages3::bar_page), ("launcher", "App launcher", "system-search-symbolic", pages1::launcher_page),
     ("fonts", "Fonts", "font-x-generic-symbolic", pages1::fonts_page), ("behavior", "Behavior", "preferences-system-symbolic", pages1::behavior_page),
     ("startup", "Startup apps", "system-run-symbolic", pages1::startup_page), ("shortcuts", "Shortcuts", "input-keyboard-symbolic", pages1::shortcuts_page),
@@ -127,6 +133,14 @@ fn main() {
             d.present(Some(&win)); }); }
         let actions = gtk::Box::builder().spacing(8).margin_top(8).margin_bottom(8).margin_start(14).margin_end(14).build();
         actions.append(&default); actions.append(&gtk::Box::builder().hexpand(true).build()); actions.append(&cancel); actions.append(&apply);
+        { let (snap, closing) = (snap.clone(), std::rc::Rc::new(std::cell::Cell::new(false)));
+          win.connect_close_request(move |w| {
+            if closing.get() || snap.borrow().iter().all(|(p, t)| std::fs::read_to_string(p).ok() == *t) { return gtk::glib::Propagation::Proceed; }
+            let d = adw::AlertDialog::new(Some("Keep your changes?"), Some("They are already active, but not applied yet. Discard puts everything back."));
+            d.add_responses(&[("discard", "Discard"), ("keep", "Apply")]); d.set_response_appearance("keep", adw::ResponseAppearance::Suggested); d.set_default_response(Some("keep"));
+            let (w2, snap, closing) = (w.clone(), snap.clone(), closing.clone());
+            d.connect_response(None, move |_, r| { if r == "discard" { for (p, t) in snap.borrow().iter() { put(p, t.as_deref()); } pages3::restart_bar(); } closing.set(true); w2.close(); });
+            d.present(Some(w)); gtk::glib::Propagation::Stop }); }
         let tv = adw::ToolbarView::new(); tv.add_bottom_bar(&actions); tv.add_top_bar(&adw::HeaderBar::builder().title_widget(&gtk::Label::new(Some("Niri Rust"))).build()); tv.set_content(Some(&overlay)); win.set_content(Some(&tv)); win.present();
         gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(1200), || READY.with(|r| r.set(true)));
     });
