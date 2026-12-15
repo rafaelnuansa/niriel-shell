@@ -27,7 +27,13 @@ pub fn datetime_page() -> gtk::Widget {
     let add = |title: &'static str, loc: &'static str| w(&action_row(title, Some(&format!("{loc} UTF-8 · needs administrator rights")), "Add", move || {
         let cmd = format!("grep -q '^{loc}.UTF-8' /etc/locale.gen || sed -i 's/^#\\s*{loc}.UTF-8/{loc}.UTF-8/' /etc/locale.gen; locale-gen");
         toast("Generating, please wait…"); spawn(&["pkexec", "sh", "-c", &cmd]); }));
-    page(&[group("Date and time", Some(&now), &[&w(&tz), &w(&ntp), &w(&clock_note)]), group("Language and region", None, &[&w(&lang)]),
+    let cal_get = |k: &str| json_file(&app_file())["calendar"][k].clone();
+    let cal_set = |k: &'static str, v: serde_json::Value| { let mut o = json_file(&app_file()); if !o["calendar"].is_object() { o["calendar"] = serde_json::json!({}); } o["calendar"][k] = v; let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&o).unwrap_or_default()); changed(); };
+    let sizes = ["small", "medium", "large"]; let csz = cal_get("size"); let csz = csz.as_str().unwrap_or("large").to_string();
+    let c1 = combo_row("Calendar size", Some("The calendar that opens from the clock"), &["Small", "Medium", "Large"], sizes.iter().position(|x| *x == csz).unwrap_or(2) as u32, move |i| cal_set("size", serde_json::json!(sizes[i as usize])));
+    let ws0 = cal_get("week_start"); let c2 = combo_row("Week starts on", None, &["Monday", "Sunday"], if ws0.as_str() == Some("sun") { 1 } else { 0 }, move |i| cal_set("week_start", serde_json::json!(if i == 1 { "sun" } else { "mon" })));
+    let c3 = switch_row("Show week numbers", None, cal_get("week_numbers").as_bool().unwrap_or(false), move |on| cal_set("week_numbers", serde_json::json!(on)));
+    page(&[group("Date and time", Some(&now), &[&w(&tz), &w(&ntp), &w(&clock_note)]), group("Calendar", Some("Opens when you click the clock"), &[&w(&c1), &w(&c2), &w(&c3)]), group("Language and region", None, &[&w(&lang)]),
         group("Add a language", Some("Generates the locale, then pick it above (reopen this page)"), &[&add("Indonesian", "id_ID"), &add("English (UK)", "en_GB"), &add("Japanese", "ja_JP"), &add("German", "de_DE"), &add("Arabic", "ar_SA")])])
 }
 

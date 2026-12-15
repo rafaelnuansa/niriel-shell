@@ -56,6 +56,12 @@ Rectangle {
                 color: root.fg; placeholderTextColor: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.55)
                 background: Rectangle { radius: root.radius; color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.08); border.width: pass.activeFocus ? 2 : 0; border.color: root.accent }
                 onAccepted: sddm.login(userBox.currentText, pass.text, sessionBox.currentIndex)
+                rightPadding: 64
+                Text {
+                    anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
+                    text: pass.echoMode === TextInput.Password ? "Show" : "Hide"; color: root.accent; font.pixelSize: 13; font.bold: true
+                    MouseArea { anchors.fill: parent; anchors.margins: -8; cursorShape: Qt.PointingHandCursor; onClicked: pass.echoMode = pass.echoMode === TextInput.Password ? TextInput.Normal : TextInput.Password }
+                }
             }
             Text { id: msg; width: parent.width; horizontalAlignment: Text.AlignHCenter; color: "#f2b8b5"; font.pixelSize: 13; text: ""; visible: text !== "" }
             Button {

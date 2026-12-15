@@ -16,7 +16,7 @@ pub fn apply_theme() {
     crate::apply_scheme(light);
     run(&["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", if light { "prefer-light" } else { "prefer-dark" }]);
     if let Some((_, _, g)) = ACCENTS.iter().find(|a| a.1 == acc) { run(&["gsettings", "set", "org.gnome.desktop.interface", "accent-color", g]); }
-    set_block_str("focus-ring", "active-color", &accl);
+    set_block_str("focus-ring", "active-color", &accl); set_block_str("highlight", "active-color", &accl);
     let css = bar_css(); let t = rd(&css);
     if !t.is_empty() { let t = re(r"(@define-color primary )#[0-9a-fA-F]{6}").replace(&t, |c: &regex::Captures| format!("{}{}", &c[1], accl)).into_owned();
         let t = re(r"(/\* ws: [^*]*color=)#[0-9a-fA-F]{6}").replace(&t, |c: &regex::Captures| format!("{}{}", &c[1], accl)).into_owned();
@@ -115,11 +115,11 @@ pub fn glass_refresh() { glass_write(&glass_read()); }
 fn glass_write(d: &[i64]) {
     let (passes, offset) = (1 + (d[5] + 1) / 3, ((1.0 + d[5] as f64 * 0.6) * 10.0).round() / 10.0);
     let mut body = format!("{GB}\n// glass: {}\nblur {{\n    passes {passes}\n    offset {offset}\n    noise {:.2}\n    saturation {:.2}\n}}\n", GKEYS.iter().zip(d).map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" "), d[6] as f64 / 100.0, d[7] as f64 / 100.0);
-    let ns: Vec<&str> = [(0, "waybar"), (1, "launcher"), (2, "wbpanel|wbpanel-display"), (3, "notifications|controlcenter")].iter().filter(|(i, _)| d[*i] != 0).map(|(_, n)| *n).collect();
+    let ns: Vec<&str> = [(0, "waybar"), (1, "launcher"), (2, "wbpanel|wbpanel-display"), (3, "notifications|controlcenter|osd")].iter().filter(|(i, _)| d[*i] != 0).map(|(_, n)| *n).collect();
     if !ns.is_empty() { body += &format!("layer-rule {{\n    match namespace=\"^({})$\"\n    background-effect {{\n        blur true\n    }}\n}}\n", ns.join("|")); }
     // niri blurs the whole rectangle of a layer surface: tell it the corner radius so rounded cards don't get square blurred corners
     let rad = ini_get(&format!("{}/.config/fuzzel/fuzzel.ini", home()), "border", "radius", "18");
-    body += &format!("layer-rule {{\n    match namespace=\"^(launcher|wbpanel-display)$\"\n    geometry-corner-radius {rad}\n}}\nlayer-rule {{\n    match namespace=\"^notifications$\"\n    geometry-corner-radius 18\n}}\nlayer-rule {{\n    match namespace=\"^(controlcenter|wbpanel)$\"\n    geometry-corner-radius 24\n}}\n");
+    body += &format!("layer-rule {{\n    match namespace=\"^(launcher|wbpanel-display)$\"\n    geometry-corner-radius {rad}\n}}\nlayer-rule {{\n    match namespace=\"^(notifications|osd)$\"\n    geometry-corner-radius 18\n}}\nlayer-rule {{\n    match namespace=\"^(controlcenter|wbpanel)$\"\n    geometry-corner-radius 24\n}}\n");
     if json_file(&app_file())["bar_style"].as_str() == Some("floating") { body += "layer-rule {\n    match namespace=\"^waybar$\"\n    geometry-corner-radius 18\n}\n"; }
     if d[4] != 0 { body += "window-rule {\n    background-effect {\n        blur true\n    }\n}\n"; }
     body += &format!("{GE}\n");
@@ -180,6 +180,8 @@ pub fn behavior_page() -> gtk::Widget {
     let se = adw::EntryRow::builder().title("Screenshot folder").build(); se.set_text(&sdir);
     se.connect_changed(|e| { if !ready() { return; } let t = e.text().to_string(); later("shot", 800, move || { edit(|c| rep(c, &re(r#"(?m)^(screenshot-path ")[^"]*?(/[^/"]*")"#), |m| format!("{}{}{}", &m[1], t.trim_end_matches('/'), &m[2]))); }); });
     page(&[
+        group("Animations", Some("Window, workspace and overview motion in niri, plus the panels and menus of Niri Rust"), &[&inverse_switch("Animations", Some("Turn off for instant changes"), &["animations"], "off"),
+            &line_spin("Animation speed", Some("1 = normal, higher is slower, lower is faster"), &["animations"], "slowdown", 0.2, 4.0, 0.1, 1.0, 1)]),
         group("Windows and apps", None, &[&w(&switch_row("Ask apps to skip their own title bars", Some("Apps draw cleaner, niri-style borders (restart apps to apply)"), top_get("prefer-no-csd").0, |on| { top_set("prefer-no-csd", None, on); })),
             &inverse_switch("Show shortcut hint at startup", Some("The 'Important hotkeys' pop-up"), &["hotkey-overlay"], "skip-at-startup"),
             &inverse_switch("Hot corner opens overview", Some("Move the mouse to the top-left corner"), &["gestures", "hot-corners"], "off"),

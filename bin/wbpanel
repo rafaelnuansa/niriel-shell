@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Material-3 popup panels for waybar. usage: wbpanel clock|volume|network|battery|power  (calling it again closes it)"""
-import json, os, subprocess, sys, signal
+import json, os, subprocess, sys, signal, warnings
+warnings.filterwarnings("ignore")
 import gi
 gi.require_version("Gtk", "3.0"); gi.require_version("GtkLayerShell", "0.1")
 from gi.repository import Gtk, Gdk, GLib, GtkLayerShell as LS
@@ -29,6 +30,14 @@ button.iconbtn { padding: 8px 0; }
 button.mini { padding: 12px 6px; border-radius: 16px; }
 .mglyph { font-size: 22px; }
 .nfi { font-size: 22px; }
+.bigclock { font-size: 46px; font-weight: 800; }
+.caltitle { font-size: 17px; font-weight: bold; }
+button.calday { background: transparent; border-radius: 999px; padding: 0; font-size: 14px; }
+button.calday.cal-s { font-size: 12px; } button.calday.cal-l { font-size: 17px; }
+button.calday:hover { background: @@TINTH@@; }
+button.calday.other label { color: @@FG2@@; opacity: 0.45; }
+button.calday.today { background: @@ONBG@@; }
+button.calday.today label { color: #ffffff; font-weight: bold; }
 .bigpct { font-size: 30px; font-weight: 800; }
 .big { font-size: 34px; font-weight: bold; }
 button { background: @@TINT@@; border: none; border-radius: @@RB@@px; padding: 8px 14px; min-height: 0; min-width: 0; }
@@ -141,8 +150,39 @@ def hbox(*kids, spacing=8, homog=False):
     return h
 
 def clock():
-    import datetime; n = datetime.datetime.now()
-    return box(label(n.strftime("%H:%M"), "big"), label(n.strftime("%A, %d %B %Y"), "sub"), Gtk.Calendar())
+    """macOS-style calendar: big time and date, month grid with navigation. Size, first weekday and week numbers come from settings.json (calendar)."""
+    import datetime, calendar
+    try: cc = json.load(open(f"{HOME}/.config/nirisettings/settings.json")).get("calendar", {})
+    except (OSError, ValueError): cc = {}
+    size = cc.get("size", "large"); wk0 = 6 if cc.get("week_start") == "sun" else 0; wnum = bool(cc.get("week_numbers", False))
+    cell = {"small": 34, "medium": 44, "large": 54}.get(size, 54); cls = {"small": "cal-s", "medium": "cal-m", "large": "cal-l"}.get(size, "cal-l")
+    now = datetime.datetime.now(); today = now.date(); state = {"y": today.year, "m": today.month}
+    cal = calendar.Calendar(wk0)
+    grid = Gtk.Grid(row_spacing=4, column_spacing=4, column_homogeneous=True); title = label("", "caltitle")
+    def draw():
+        for c in grid.get_children(): grid.remove(c)
+        title.set_text(datetime.date(state["y"], state["m"], 1).strftime("%B %Y"))
+        names = [datetime.date(2024, 1, 1 + ((wk0 + i) % 7)).strftime("%a")[:2] for i in range(7)]
+        off = 1 if wnum else 0
+        if wnum: grid.attach(label("", "sub", 0.5), 0, 0, 1, 1)
+        for i, nme in enumerate(names):
+            l = label(nme, "sub", 0.5); l.set_size_request(cell, cell // 2); grid.attach(l, i + off, 0, 1, 1)
+        for r, week in enumerate(cal.monthdatescalendar(state["y"], state["m"])):
+            if wnum: w = label(str(week[0].isocalendar()[1]), "sub", 0.5); grid.attach(w, 0, r + 1, 1, 1)
+            for i, d in enumerate(week):
+                b = Gtk.Button(label=str(d.day)); sc = b.get_style_context(); sc.add_class("calday"); sc.add_class(cls); b.set_size_request(cell, cell); b.set_can_focus(False)
+                if d.month != state["m"]: sc.add_class("other")
+                if d == today: sc.add_class("today")
+                grid.attach(b, i + off, r + 1, 1, 1)
+        grid.show_all()
+    def step(n):
+        m = state["m"] - 1 + n; state["y"] += m // 12; state["m"] = m % 12 + 1; draw()
+    def reset(): state["y"], state["m"] = today.year, today.month; draw()
+    nav = Gtk.Box(spacing=4); nav.pack_start(title, True, True, 0)
+    for t, cb in (("‹", lambda: step(-1)), ("Today", reset), ("›", lambda: step(1))): nav.pack_start(chip(t, cb), False, False, 0)
+    draw()
+    clock_l = label(now.strftime("%H:%M"), "bigclock"); date_l = label(now.strftime("%A, %d %B %Y"), "sub")
+    return box(clock_l, date_l, Gtk.Separator(), nav, grid, spacing=12)
 
 def volume(close):
     vol = int(sh("pamixer", "--get-volume") or 0); muted = sh("pamixer", "--get-mute") == "true"
@@ -163,6 +203,10 @@ def wifi_password(outer, ssid, back, close):
     import threading
     for c in outer.get_children(): outer.remove(c)
     ent = Gtk.Entry(); ent.set_visibility(False); ent.set_placeholder_text("Password"); ent.set_activates_default(True)
+    ent.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY, "view-reveal-symbolic"); ent.set_icon_activatable(Gtk.EntryIconPosition.SECONDARY, True); ent.set_icon_tooltip_text(Gtk.EntryIconPosition.SECONDARY, "Show or hide")
+    def _eye(e, _pos, _ev):
+        v = not e.get_visibility(); e.set_visibility(v); e.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY, "view-conceal-symbolic" if v else "view-reveal-symbolic")
+    ent.connect("icon-press", _eye)
     msg = label("", "sub"); go = chip("Connect", lambda: None, on=True)
     def done(ok, out):
         if ok: close()
@@ -300,6 +344,21 @@ def display(close):
         b.connect("clicked", lambda _b: (spawn("displaymode", "apply", mode), close())); return b
     return box(label("Display", "dtitle", 0.5), hbox(*[tile(*t) for t in tiles], spacing=12, homog=True), label("Esc to close", "sub", 0.5), spacing=16)
 
+def open_anim(win, which, gaps):
+    """Fade (and a short slide for top-anchored panels) on open. Follows niri's animations setting: off, and slowdown."""
+    import re, time
+    kdl = open(f"{HOME}/.config/niri/config.kdl").read() if os.path.exists(f"{HOME}/.config/niri/config.kdl") else ""
+    m = re.search(r"^animations\s*\{(.*?)^\}", kdl, re.S | re.M); blk = m.group(1) if m else ""
+    if re.search(r"^\s*off\s*$", blk, re.M): return
+    slow = float((re.search(r"^\s*slowdown\s+([\d.]+)", blk, re.M) or [0, 1])[1]); dur = 0.2 * slow
+    top = which not in ("display", "power"); m0 = max(2, gaps // 2); t0 = time.time(); win.set_opacity(0.0)
+    def tick():
+        t = min(1.0, (time.time() - t0) / dur); e = 1 - (1 - t) ** 3
+        win.set_opacity(e)
+        if top: LS.set_margin(win, LS.Edge.TOP, int(m0 - 16 * (1 - e)))
+        return t < 1.0
+    GLib.timeout_add(16, tick)
+
 def main():
     which = sys.argv[1] if len(sys.argv) > 1 else "power"
     if which not in ("clock", "volume", "network", "bluetooth", "battery", "power", "display", "displayctl", "iconpick"): sys.exit(__doc__)
@@ -328,8 +387,9 @@ def main():
     win.connect("key-press-event", lambda w, e: Gtk.main_quit() if e.keyval == Gdk.KEY_Escape else None)
     inner = {"clock": lambda: clock(), "volume": lambda: volume(Gtk.main_quit), "network": lambda: network(Gtk.main_quit),
              "battery": lambda: battery(Gtk.main_quit), "iconpick": lambda: iconpick(Gtk.main_quit, sys.argv[2] if len(sys.argv) > 2 else "custom/distro"), "bluetooth": lambda: bluetooth(Gtk.main_quit), "displayctl": lambda: displayctl(Gtk.main_quit), "display": lambda: display(Gtk.main_quit), "power": lambda: power(Gtk.main_quit)}[which]()
-    card = Gtk.Box(); card.set_name("card"); card.set_size_request(780 if which == "power" else 580 if which == "display" else 340 if which in ("network", "bluetooth", "iconpick") else 300, -1); card.pack_start(inner, True, True, 0)
+    card = Gtk.Box(); card.set_name("card"); card.set_size_request(480 if which == "clock" and False else 780 if which == "power" else 580 if which == "display" else 340 if which in ("network", "bluetooth", "iconpick") else 300, -1); card.pack_start(inner, True, True, 0)
     win.add(card); win.show_all()
+    open_anim(win, which, gaps)
     try: Gtk.main()
     finally: open(pidf, "w").close()
 

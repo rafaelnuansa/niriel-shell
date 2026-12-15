@@ -24,7 +24,7 @@ fn spawn(c: &str) { let _ = Command::new("sh").args(["-c", c]).stdin(Stdio::null
 
 #[derive(Clone)]
 struct N { id: u32, app: String, icon: String, summary: String, body: String, urgency: u8, timeout: i32, default_action: bool, time: String }
-enum Ev { Notify(N), Close(u32), Toggle }
+enum Ev { Notify(N), Close(u32), Toggle, Osd(String, i32, bool) }
 
 // ---------- D-Bus side ----------
 struct Server { tx: mpsc::Sender<Ev>, next: Arc<AtomicU32> }
@@ -46,7 +46,7 @@ impl Server {
 }
 struct Ctl { tx: mpsc::Sender<Ev> }
 #[interface(name = "local.rsnotify.Control")]
-impl Ctl { fn toggle(&self) { let _ = self.tx.send(Ev::Toggle); } }
+impl Ctl { fn toggle(&self) { let _ = self.tx.send(Ev::Toggle); } fn osd(&self, kind: String, value: i32, muted: bool) { let _ = self.tx.send(Ev::Osd(kind, value, muted)); } }
 
 fn emit(conn: &Connection, name: &str, body: &(u32, u32)) { let _ = conn.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", name, body); }
 fn emit_action(conn: &Connection, id: u32) { let _ = conn.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(id, "default")); }
@@ -211,6 +211,8 @@ fn css() -> String {
       scale trough {{ background: {trough}; border-radius: 8px; min-height: 10px; border: none; }} scale highlight {{ background: {accl}; border-radius: 8px; border: none; }} \
       scale slider {{ background: {}; border-radius: 12px; min-width: 20px; min-height: 20px; margin: -6px; border: none; }} \
       .slider-row {{ background: {tint}; border-radius: 18px; padding: 10px 14px; }} .empty {{ color: {dim}; padding: 24px; }} \
+      #osd {{ background: {bg}; border-radius: 22px; border: 1px solid {line}; padding: 14px 22px; }} #osd .oglyph {{ font-size: 24px; }} #osd .opct {{ font-weight: bold; font-size: 14px; }} \
+      progressbar {{ min-height: 8px; padding: 0; margin: 0; }} progressbar trough {{ background: {trough}; border-radius: 8px; min-height: 8px; min-width: 190px; border: none; padding: 0; }} progressbar progress {{ background: {accl}; border-radius: 8px; min-height: 8px; border: none; }} \
       scrolledwindow, viewport {{ background: transparent; }}", font_family(), if light { "#ffffff" } else { "#ffffff" })
 }
 fn load_css() {
@@ -224,6 +226,21 @@ fn run_daemon() {
         .and_then(|b| b.serve_at("/org/freedesktop/Notifications", Server { tx: tx.clone(), next: Arc::new(AtomicU32::new(1)) })).and_then(|b| b.serve_at("/local/rsnotify", Ctl { tx })).and_then(|b| b.build()) {
         Ok(c) => c, Err(e) => { eprintln!("rsnotify: cannot own org.freedesktop.Notifications (is mako still running?): {e}"); std::process::exit(1); } };
     load_css();
+    // volume / brightness / keyboard-light HUD (macOS style pill at the bottom centre)
+    let osd = layer("osd"); osd.set_anchor(Edge::Bottom, true); osd.set_layer_shell_margin(Edge::Bottom, 96); osd.set_exclusive_zone(-1); osd.set_opacity(0.0);
+    let obox = gtk::Box::new(gtk::Orientation::Horizontal, 14); obox.set_widget_name("osd"); let oglyph = gtk::Label::new(None); oglyph.style_context().add_class("oglyph");
+    let obar = gtk::ProgressBar::new(); obar.set_valign(gtk::Align::Center); obar.set_halign(gtk::Align::Fill); obar.set_size_request(190, 8); let opct = gtk::Label::new(None); opct.style_context().add_class("opct"); opct.set_width_chars(4);
+    obox.pack_start(&oglyph, false, false, 0); obox.pack_start(&obar, true, true, 0); obox.pack_start(&opct, false, false, 0); osd.add(&obox); obox.show_all();
+    let osd_state = Rc::new(Cell::new(0u32)); // generation counter: only the newest event may hide the HUD
+    let show_osd = { let (osd, oglyph, obar, opct, gen) = (osd.clone(), oglyph.clone(), obar.clone(), opct.clone(), osd_state.clone()); move |kind: String, v: i32, muted: bool| {
+        let pct = v.clamp(0, 100); let g = match (kind.as_str(), muted) { ("volume", true) => "\u{F075F}", ("volume", _) => if pct < 34 { "\u{F057F}" } else if pct < 67 { "\u{F0580}" } else { "\u{F057E}" }, ("kbd", _) => "\u{F030C}", _ => "\u{F00E0}" };
+        oglyph.set_markup(&icons::markup(g)); obar.set_fraction(if muted { 0.0 } else { pct as f64 / 100.0 }); opct.set_text(&if muted { "Muted".to_string() } else { format!("{pct}%") });
+        load_css(); let n = gen.get() + 1; gen.set(n); osd.show_all();
+        let (w1, g1) = (osd.clone(), gen.clone());
+        glib::timeout_add_local(Duration::from_millis(16), { let w = w1.clone(); move || { let o = w.opacity() + 0.12; w.set_opacity(o.min(1.0)); if o >= 1.0 { glib::ControlFlow::Break } else { glib::ControlFlow::Continue } } });
+        glib::timeout_add_local_once(Duration::from_millis(1500), move || { if g1.get() != n { return; }
+            let (w2, g2) = (w1.clone(), g1.clone()); glib::timeout_add_local(Duration::from_millis(16), move || { if g2.get() != n { return glib::ControlFlow::Break; } let o = w2.opacity() - 0.08; w2.set_opacity(o.max(0.0)); if o <= 0.0 { w2.hide(); glib::ControlFlow::Break } else { glib::ControlFlow::Continue } }); });
+    } };
 
     let catcher = layer("controlcenter-catcher"); catcher.set_exclusive_zone(-1); for e in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] { catcher.set_anchor(e, true); } catcher.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
     let panel = layer("controlcenter"); for e in [Edge::Top, Edge::Bottom, Edge::Right] { panel.set_anchor(e, true); }
@@ -265,6 +282,7 @@ fn run_daemon() {
         while let Ok(ev) = rx.try_recv() { match ev {
             Ev::Notify(n) => on_notify(&ui, n),
             Ev::Close(id) => { remove_toast(&ui, id); ui.hist.borrow_mut().retain(|n| n.id != id); if ui.open.get() { render_list(&ui); } emit(&ui.conn, "NotificationClosed", &(id, 3)); }
+            Ev::Osd(k, v, m) => show_osd(k, v, m),
             Ev::Toggle => toggle(&ui) } }
         glib::ControlFlow::Continue });
     gtk::main();
@@ -275,6 +293,10 @@ fn main() {
         match Connection::session().and_then(|c| c.call_method(Some("local.rsnotify"), "/local/rsnotify", Some("local.rsnotify.Control"), "Toggle", &())) {
             Ok(_) => {} Err(e) => { eprintln!("rsnotify daemon is not running: {e}"); std::process::exit(1); } }
         return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("osd") {
+        let a: Vec<String> = std::env::args().skip(2).collect(); let (k, v) = (a.get(0).cloned().unwrap_or_default(), a.get(1).and_then(|x| x.parse::<i32>().ok()).unwrap_or(0)); let m = a.get(2).map(|x| x == "muted" || x == "true").unwrap_or(false);
+        let _ = Connection::session().and_then(|c| c.call_method(Some("local.rsnotify"), "/local/rsnotify", Some("local.rsnotify.Control"), "Osd", &(k, v, m))); return;
     }
     run_daemon();
 }

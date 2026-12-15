@@ -140,6 +140,10 @@ pub fn bar_theme_write() {
     let mut b = format!("@define-color on-surface {fg};\n@define-color on-variant {dim};\n@define-color container-hi {hi};\n@define-color primary {accl};\n* {{ text-shadow: {shadow}; }}\n\
 window#waybar {{ background: {bg}; color: {fg}; {border} border-radius: {radius}px; }}\n#window, #network, #cpu, #memory, #custom-battery, #clock, #custom-notify, #custom-display, #custom-media, #custom-disk, #custom-netspeed, #custom-nightlight, #custom-screenshot, #custom-colorpicker, #temperature, #idle_inhibitor {{ color: {fg}; }}\n#clock {{ text-shadow: {shadow}; }}\n\
 #workspaces button {{ color: {dim}; }}\n#workspaces button:hover {{ color: {fg}; }}\n#workspaces button.active, #workspaces button.focused {{ color: {accl}; }}\n#custom-sep {{ background: rgba({rgb},.3); }}\ntooltip label {{ color: {fg}; }}\n");
+    if let Some(fam) = st["bar_font"].as_str().filter(|f| !f.is_empty()) {
+        let (sz, wt) = (st["bar_font_size"].as_f64().unwrap_or(13.0), st["bar_font_weight"].as_i64().unwrap_or(400));
+        b += &format!("#clock label, #cpu label, #memory label, #window label, #network label, #pulseaudio label, #custom-battery label, #custom-media label, #custom-disk label, #custom-netspeed label, #temperature label, #backlight label {{ font-family: \"{fam}\"; font-size: {sz}px; font-weight: {wt}; }}\n");
+    }
     if light { b += "#custom-battery.charging { color: #2e7d32; }\n#custom-battery.low { color: #c2185b; }\n#custom-battery.critical { color: #b3261e; }\n#custom-power { color: #b3261e; }\n#pulseaudio, #bluetooth.connected, #custom-distro { color: @primary; }\n#backlight { color: #8e4585; }\n"; }
     let css = re(r"(?s)/\* theme-begin \*/.*?/\* theme-end \*/\n?").replace(&rd(&bar_css()), "").into_owned();
     write_file(&bar_css(), &format!("{}\n\n/* theme-begin */\n{b}/* theme-end */\n", css.trim_end_matches('\n'))); restart_bar();
@@ -215,7 +219,15 @@ fn option_groups() -> Vec<adw::PreferencesGroup> {
     let dsz = spin_row("Logo icon size", Some("The button next to the workspaces, in pixels"), 10.0, 40.0, 1.0, 0, json_file(&app_file())["distro_size"].as_f64().unwrap_or(16.0), |v| { json_set(&app_file(), "distro_size", serde_json::json!(v as i64)); restart_bar(); toast("Changed · press Apply to keep"); });
     let marker = format!("{}/.cache/niri-rust/bar-edit", home());
     let edit = action_row("Edit the bar on the bar", Some("Click a widget on the bar to move, remove or re-icon it. Use + Add and Done on the bar"), "Start", move || { let _ = std::fs::create_dir_all(std::path::Path::new(&marker).parent().unwrap()); let _ = std::fs::write(&marker, "1"); restart_bar(); });
-    vec![group("Edit mode", None, &[&w(&edit)]), icon_group(), tray_group(), group("Style", Some("Light and dark follow Appearance"), &[&w(&style)]), group("Widget options", None, &[&w(&clock), &w(&cpu), &w(&mem), &w(&batt), &w(&dsz)]), group("Click actions", Some("What each widget opens when you click it"), &rows.iter().collect::<Vec<_>>())]
+    let fb = gtk::FontDialogButton::new(Some(gtk::FontDialog::new())); { let st = json_file(&app_file()); let fam = st["bar_font"].as_str().unwrap_or("Roboto").to_string(); let px = st["bar_font_size"].as_f64().unwrap_or(13.0);
+        let mut d = gtk::pango::FontDescription::new(); d.set_family(&fam); d.set_size((px * 0.75 * gtk::pango::SCALE as f64) as i32); d.set_weight(match st["bar_font_weight"].as_i64().unwrap_or(400) { 700.. => gtk::pango::Weight::Bold, 600..=699 => gtk::pango::Weight::Semibold, 500..=599 => gtk::pango::Weight::Medium, _ => gtk::pango::Weight::Normal }); fb.set_font_desc(&d); }
+    fb.connect_font_desc_notify(|b| { let Some(d) = b.font_desc() else { return }; let fam = d.family().map(|f| f.to_string()).unwrap_or_default(); let px = (d.size() as f64 / gtk::pango::SCALE as f64 * 96.0 / 72.0).round().max(8.0);
+        let wt = match d.weight() { gtk::pango::Weight::Bold | gtk::pango::Weight::Ultrabold | gtk::pango::Weight::Heavy => 700, gtk::pango::Weight::Semibold => 600, gtk::pango::Weight::Medium => 500, _ => 400 };
+        let mut o = json_file(&app_file()); o["bar_font"] = serde_json::json!(fam); o["bar_font_size"] = serde_json::json!(px); o["bar_font_weight"] = serde_json::json!(wt);
+        let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&o).unwrap_or_default()); bar_theme_write(); toast("Changed · press Apply to keep"); });
+    let font_row = ar("Bar font", Some("Family, size and weight of the text on the bar")); font_row.add_suffix(&fb);
+    let font_reset = action_row("Use the default bar font", None, "Reset", || { let mut o = json_file(&app_file()); if let Some(m) = o.as_object_mut() { m.remove("bar_font"); m.remove("bar_font_size"); m.remove("bar_font_weight"); } let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&o).unwrap_or_default()); bar_theme_write(); toast("Bar font reset"); });
+    vec![group("Edit mode", None, &[&w(&edit)]), group("Bar text", None, &[&w(&font_row), &w(&font_reset)]), icon_group(), tray_group(), group("Style", Some("Light and dark follow Appearance"), &[&w(&style)]), group("Widget options", None, &[&w(&clock), &w(&cpu), &w(&mem), &w(&batt), &w(&dsz)]), group("Click actions", Some("What each widget opens when you click it"), &rows.iter().collect::<Vec<_>>())]
 }
 
 pub fn bar_page() -> gtk::Widget {

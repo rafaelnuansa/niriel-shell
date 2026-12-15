@@ -39,7 +39,7 @@ fn name(c: char) -> Option<&'static str> {
         0xF05A9 => "wifi", 0xF05AA => "wifi_off", 0xF0200 => "lan", 0xF00AF => "bluetooth", 0xF00B1 => "bluetooth_connected", 0xF00B2 => "bluetooth_disabled",
         0xF057E => "volume_up", 0xF0580 => "volume_down", 0xF057F => "volume_mute", 0xF075F => "volume_off", 0xF00E0 => "brightness_medium",
         0xF009A => "notifications", 0xF009B => "notifications_off", 0xF0425 => "power_settings_new", 0xF0EE0 => "speed", 0xF035B => "memory", 0xF050F => "thermostat",
-        0xF0176 => "local_cafe", 0xF0FC6 => "bedtime", 0xF0493 => "settings", 0xF0156 => "close", 0xF303 => "apps", 0xF0379 => "desktop_windows", 0xF02CA => "hard_drive", 0xF0594 => "dark_mode", 0xF05A8 => "light_mode", 0xF0100 => "photo_camera", 0xF020A => "colorize", 0xF075A => "music_note", 0xF04E1 => "swap_vert", _ => return None })
+        0xF0176 => "local_cafe", 0xF0FC6 => "bedtime", 0xF0493 => "settings", 0xF0156 => "close", 0xF303 => "apps", 0xF0379 => "desktop_windows", 0xF02CA => "hard_drive", 0xF0594 => "dark_mode", 0xF05A8 => "light_mode", 0xF0100 => "photo_camera", 0xF020A => "colorize", 0xF075A => "music_note", 0xF04E1 => "swap_vert", 0xF030C => "keyboard", _ => return None })
 }
 /// Pango markup for `s`: plain (escaped) text, with icon glyphs swapped for Material Symbols when that style is chosen.
 pub fn markup(s: &str) -> String {

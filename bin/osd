@@ -1,0 +1,16 @@
+#!/bin/sh
+# Change volume / brightness / keyboard light, then show the HUD:  osd volume up|down|mute   osd brightness up|down   osd kbd up|down
+case "$1 $2" in
+"volume up")      wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+ ;;
+"volume down")    wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- ;;
+"volume mute")    wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle ;;
+"brightness up")  brightnessctl -q --class=backlight set +5% ;;
+"brightness down") brightnessctl -q --class=backlight set 5%- ;;
+"kbd up")         brightnessctl -q -d '*kbd_backlight' set +1 ;;
+"kbd down")       brightnessctl -q -d '*kbd_backlight' set 1- ;;
+esac
+case "$1" in
+volume) l=$(wpctl get-volume @DEFAULT_AUDIO_SINK@); v=$(echo "$l" | awk '{printf "%d", $2*100+0.5}'); m=""; case "$l" in *MUTED*) m=muted ;; esac; exec rsnotify osd volume "$v" $m ;;
+brightness) exec rsnotify osd brightness "$(brightnessctl --class=backlight -m | awk -F, '{gsub("%","",$4); print $4}')" ;;
+kbd) exec rsnotify osd kbd "$(brightnessctl -d '*kbd_backlight' -m | awk -F, '{gsub("%","",$4); print $4}')" ;;
+esac
