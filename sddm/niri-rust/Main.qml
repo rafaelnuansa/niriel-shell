@@ -1,107 +1,94 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Effects
 
-// Niriel login screen, macOS style: no card, big clock, round avatar, pill password field.
-// Colours, wallpaper and corner radius come from theme.conf, written by Niriel > Lock & screensaver.
+// Niri Rust login screen, macOS-style. Colours, wallpaper and radius come from theme.conf, written by Niri Rust > Lock & screensaver.
 Rectangle {
     id: root
     width: 1920; height: 1080
     color: config.bg
     property color accent: config.accent
     property color fg: config.fg
-    property string face: "SF Pro"
-    function tint(a) { return Qt.rgba(fg.r, fg.g, fg.b, a) }
+    property int radius: parseInt(config.radius)
+    property int user: userModel.lastIndex
+    property int session: sessionModel.lastIndex
+    readonly property string font_: "SF Pro Display"
+    readonly property string icons: "Material Symbols Outlined"
+    function a(c, o) { return Qt.rgba(c.r, c.g, c.b, o) }
+    function userName() { return userModel.data(userModel.index(user, 0), Qt.UserRole + 1) }
+    function sessionName() { return sessionModel.data(sessionModel.index(session, 0), Qt.UserRole + 4) }
+    function login() { if (pass.text !== "") sddm.login(userName(), pass.text, session) }
 
     Image {
+        id: bg
         anchors.fill: parent
         source: config.background !== "" ? Qt.resolvedUrl(config.background) : ""
         fillMode: Image.PreserveAspectCrop
-        visible: status === Image.Ready
+        visible: false
     }
+    MultiEffect { anchors.fill: parent; source: bg; blurEnabled: true; blur: 1.0; blurMax: 48; visible: bg.status === Image.Ready }
     Rectangle { anchors.fill: parent; color: config.bg; opacity: parseFloat(config.scrim) }
 
-    // date and time
     Column {
         anchors.top: parent.top; anchors.topMargin: parent.height * 0.09
         anchors.horizontalCenter: parent.horizontalCenter
         spacing: 2
-        Text { font.family: root.face; id: date; anchors.horizontalCenter: parent.horizontalCenter; color: root.fg; opacity: 0.85; font.pixelSize: 24; font.weight: Font.Medium; text: Qt.formatDate(new Date(), "dddd, d MMMM") }
-        Text { font.family: root.face; id: clock; anchors.horizontalCenter: parent.horizontalCenter; color: root.fg; font.pixelSize: 128; font.weight: Font.DemiBold; text: Qt.formatTime(new Date(), "hh:mm") }
+        Text { id: date; anchors.horizontalCenter: parent.horizontalCenter; color: root.fg; opacity: 0.85; font.family: root.font_; font.pixelSize: 24; font.weight: Font.Medium; text: Qt.formatDate(new Date(), "dddd, d MMMM") }
+        Text { id: clock; anchors.horizontalCenter: parent.horizontalCenter; color: root.fg; font.family: root.font_; font.pixelSize: 120; font.weight: Font.DemiBold; text: Qt.formatTime(new Date(), "hh:mm") }
         Timer { interval: 1000; running: true; repeat: true; onTriggered: { clock.text = Qt.formatTime(new Date(), "hh:mm"); date.text = Qt.formatDate(new Date(), "dddd, d MMMM") } }
     }
 
-    // user, password
     Column {
-        id: col
-        anchors.centerIn: parent; anchors.verticalCenterOffset: parent.height * 0.17
-        spacing: 14; width: 280
-
+        anchors.centerIn: parent; anchors.verticalCenterOffset: parent.height * 0.14
+        spacing: 14
         Rectangle {
-            anchors.horizontalCenter: parent.horizontalCenter; width: 96; height: 96; radius: 48
-            color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.18); border.width: 1; border.color: root.tint(0.25)
-            Text { font.family: root.face; anchors.centerIn: parent; text: (userBox.currentText || "?").charAt(0).toUpperCase(); color: root.fg; font.pixelSize: 44; font.weight: Font.Medium }
+            anchors.horizontalCenter: parent.horizontalCenter; width: 88; height: 88; radius: 44; color: root.a(root.fg, 0.16)
+            Text { anchors.centerIn: parent; text: "person"; color: root.fg; font.family: root.icons; font.pixelSize: 52; opacity: 0.9 }
+            MouseArea { anchors.fill: parent; enabled: userModel.count > 1; onClicked: root.user = (root.user + 1) % userModel.count }
         }
-        // a single user shows as plain text; several turn it into a picker
-        ComboBox {
-            id: userBox
-            font.family: root.face
-            anchors.horizontalCenter: parent.horizontalCenter; width: parent.width
-            model: userModel; textRole: "name"; currentIndex: userModel.lastIndex
-            font.pixelSize: 20; font.weight: Font.Medium
-            background: Item {}
-            contentItem: Text { text: userBox.displayText; color: root.fg; font: userBox.font; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
-            indicator: Item {}
-        }
+        Text { anchors.horizontalCenter: parent.horizontalCenter; text: root.userName() || ""; color: root.fg; font.family: root.font_; font.pixelSize: 20; font.weight: Font.DemiBold }
+
         TextField {
             id: pass
-            font.family: root.face
-            width: parent.width; height: 40; echoMode: TextInput.Password; placeholderText: "Enter Password"; font.pixelSize: 15; focus: true
-            horizontalAlignment: TextInput.AlignHCenter; leftPadding: 44; rightPadding: 44
-            color: root.fg; placeholderTextColor: root.tint(0.6); selectByMouse: true
-            background: Rectangle { radius: height / 2; color: root.tint(0.16); border.width: pass.activeFocus ? 1.5 : 1; border.color: pass.activeFocus ? root.tint(0.55) : root.tint(0.22) }
-            onAccepted: sddm.login(userBox.currentText, pass.text, sessionBox.currentIndex)
-            // show / hide on the left, the go arrow on the right
-            Text {
-                font.family: root.face
-                anchors.left: parent.left; anchors.leftMargin: 14; anchors.verticalCenter: parent.verticalCenter
-                text: pass.echoMode === TextInput.Password ? "◉" : "◎"; color: root.tint(0.7); font.pixelSize: 16
-                MouseArea { anchors.fill: parent; anchors.margins: -8; cursorShape: Qt.PointingHandCursor; onClicked: pass.echoMode = pass.echoMode === TextInput.Password ? TextInput.Normal : TextInput.Password }
-            }
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 240; height: 36; echoMode: TextInput.Password; placeholderText: "Enter Password"; focus: true
+            font.family: root.font_; font.pixelSize: 14; color: root.fg; placeholderTextColor: root.a(root.fg, 0.6)
+            leftPadding: 16; rightPadding: 40; verticalAlignment: TextInput.AlignVCenter
+            background: Rectangle { radius: height / 2; color: root.a(root.fg, 0.16); border.width: 1; border.color: root.a(root.fg, pass.activeFocus ? 0.35 : 0.14) }
+            onAccepted: root.login()
             Rectangle {
-                anchors.right: parent.right; anchors.rightMargin: 5; anchors.verticalCenter: parent.verticalCenter
-                width: 30; height: 30; radius: 15; color: pass.text.length > 0 ? root.accent : root.tint(0.18)
-                Text { font.family: root.face; anchors.centerIn: parent; text: "→"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
-                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: sddm.login(userBox.currentText, pass.text, sessionBox.currentIndex) }
+                anchors.right: parent.right; anchors.rightMargin: 6; anchors.verticalCenter: parent.verticalCenter
+                width: 24; height: 24; radius: 12; color: root.a(root.fg, 0.3); visible: pass.text !== ""
+                Text { anchors.centerIn: parent; text: "arrow_forward"; color: root.fg; font.family: root.icons; font.pixelSize: 16 }
+                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.login() }
             }
         }
-        Text { font.family: root.face; id: msg; width: parent.width; horizontalAlignment: Text.AlignHCenter; color: "#ffb4ab"; font.pixelSize: 13; text: ""; opacity: text !== "" ? 1 : 0; height: 16 }
+        Text { id: msg; anchors.horizontalCenter: parent.horizontalCenter; color: "#ff8a80"; font.family: root.font_; font.pixelSize: 13; text: ""; opacity: text !== "" ? 1 : 0 }
     }
 
-    // session picker, bottom left
-    ComboBox {
-        id: sessionBox
-        font.family: root.face
-        anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 32
-        width: 180; model: sessionModel; textRole: "name"; currentIndex: sessionModel.lastIndex; font.pixelSize: 13
-        background: Item {}
-        contentItem: Text { text: sessionBox.displayText; color: root.tint(0.8); font: sessionBox.font; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
-        indicator: Item {}
-    }
-
-    // power, bottom centre: round buttons with a caption underneath
+    // Session picker: click to cycle.
     Row {
-        anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; anchors.bottomMargin: 36; spacing: 36
+        anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.margins: 32; spacing: 6; visible: sessionModel.count > 1
+        Text { text: "desktop_windows"; color: root.fg; opacity: 0.8; font.family: root.icons; font.pixelSize: 18; anchors.verticalCenter: parent.verticalCenter }
+        Text { text: root.sessionName() || ""; color: root.fg; opacity: 0.8; font.family: root.font_; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter }
+        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.session = (root.session + 1) % sessionModel.count }
+    }
+
+    Row {
+        anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; anchors.bottomMargin: 32; spacing: 28
         Repeater {
-            model: [ { t: "Sleep", g: "☾", a: 0 }, { t: "Restart", g: "↻", a: 1 }, { t: "Shut Down", g: "⏻", a: 2 } ]
+            model: [ { i: "bedtime", t: "Sleep", a: 0 }, { i: "restart_alt", t: "Restart", a: 1 }, { i: "power_settings_new", t: "Shut Down", a: 2 } ]
             Column {
                 spacing: 6
                 visible: modelData.a === 0 ? sddm.canSuspend : modelData.a === 1 ? sddm.canReboot : sddm.canPowerOff
                 Rectangle {
-                    anchors.horizontalCenter: parent.horizontalCenter; width: 44; height: 44; radius: 22; color: root.tint(ma.containsMouse ? 0.30 : 0.16)
-                    Text { font.family: root.face; anchors.centerIn: parent; text: modelData.g; color: root.fg; font.pixelSize: 20 }
-                    MouseArea { id: ma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: modelData.a === 0 ? sddm.suspend() : modelData.a === 1 ? sddm.reboot() : sddm.powerOff() }
+                    anchors.horizontalCenter: parent.horizontalCenter; width: 44; height: 44; radius: 22
+                    color: root.a(root.fg, ma.containsMouse ? 0.26 : 0.14)
+                    Text { anchors.centerIn: parent; text: modelData.i; color: root.fg; font.family: root.icons; font.pixelSize: 24 }
+                    MouseArea { id: ma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: modelData.a === 0 ? sddm.suspend() : modelData.a === 1 ? sddm.reboot() : sddm.powerOff() }
                 }
-                Text { font.family: root.face; anchors.horizontalCenter: parent.horizontalCenter; text: modelData.t; color: root.tint(0.8); font.pixelSize: 12 }
+                Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.t; color: root.fg; opacity: 0.8; font.family: root.font_; font.pixelSize: 12 }
             }
         }
     }
