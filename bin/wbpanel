@@ -344,6 +344,59 @@ def display(close):
         b.connect("clicked", lambda _b: (spawn("displaymode", "apply", mode), close())); return b
     return box(label("Display", "dtitle", 0.5), hbox(*[tile(*t) for t in tiles], spacing=12, homog=True), label("Esc to close", "sub", 0.5), spacing=16)
 
+def bluetooth(close):
+    on = "Powered: yes" in sh("bluetoothctl", "show")
+    outer = box(spacing=4)
+    def rebuild():
+        for c in outer.get_children(): outer.remove(c)
+        fresh = bluetooth(close)
+        for k in fresh.get_children(): fresh.remove(k); outer.pack_start(k, False, False, 0)
+        outer.show_all()
+    def toggle(a):
+        spawn("bluetoothctl", "power", "on" if a else "off"); GLib.timeout_add(1200, lambda: (rebuild(), False)[1])
+    kids = [header("Bluetooth", switch(on, toggle))]
+    if on:
+        devs = [l.split(" ", 2) for l in sh("bluetoothctl", "devices").splitlines() if l.startswith("Device ")]
+        info = {d[1]: sh("bluetoothctl", "info", d[1]) for d in devs}
+        paired = [(d[1], d[2], "Connected: yes" in info[d[1]]) for d in devs if "Paired: yes" in info[d[1]]]
+        def act(mac, conn): spawn("bluetoothctl", "disconnect" if conn else "connect", mac); GLib.timeout_add(2500, lambda: (rebuild(), False)[1])
+        if paired:
+            kids.append(section("My devices"))
+            for mac, name, conn in sorted(paired, key=lambda x: not x[2]):
+                kids.append(item("󰂱" if conn else "󰂯", name, "Connected" if conn else "Not connected", conn, lambda m=mac, c=conn: act(m, c)))
+        else: kids.append(section("No paired devices"))
+    else: kids.append(section("Bluetooth is off"))
+    kids += [Gtk.Separator(), item("󰒓", "Bluetooth settings…", cb=lambda: (spawn("nirisettings", "bluetooth"), close()))]
+    for k in kids: outer.pack_start(k, False, False, 0)
+    return outer
+
+def battery(close):
+    rd = lambda f, d="": open(f"{BAT}/{f}").read().strip() if os.path.exists(f"{BAT}/{f}") else d
+    cap, st, lim = rd("capacity", "?"), rd("status"), rd("charge_control_end_threshold", "100")
+    cur = sh("powerprofilesctl", "get")
+    def setlim(v): open(f"{BAT}/charge_control_end_threshold", "w").write(str(v)); close()
+    lvl = Gtk.LevelBar(); lvl.set_min_value(0); lvl.set_max_value(100); lvl.set_value(int(cap) if cap.isdigit() else 0); lvl.set_margin_start(8); lvl.set_margin_end(8)
+    head = Gtk.Box(spacing=8); head.set_margin_start(8); head.pack_start(label(f"{cap}%", "bigpct"), False, False, 0); head.pack_end(label(st, "sub"), False, False, 8)
+    profs = [("power-saver", "󰌪", "Power Saver", "Longer battery life"), ("balanced", "󰗑", "Balanced", "Everyday use"), ("performance", "󱐋", "Performance", "Fastest, uses more power")]
+    kids = [header("Battery"), head, lvl, section("Power mode")]
+    kids += [item(g, t, d, cur == p, lambda p=p: (spawn("powerprofilesctl", "set", p), close())) for p, g, t, d in profs]
+    kids += [section("Charge limit"), hbox(*[chip(f"{v}%", lambda v=v: setlim(v), on=lim == str(v)) for v in (60, 80, 100)], homog=True)]
+    kids += [Gtk.Separator(), item("󰒓", "Battery settings…", cb=lambda: (spawn("nirisettings", "power"), close()))]
+    return box(*kids, spacing=4)
+
+def power(close):
+    """Centred, macOS-style: big tiles instead of a dropdown."""
+    acts = [("lock", "\U000F033E", "Lock", "swaylock", ["swaylock", "-f"], False), ("sleep", "\U000F04B2", "Sleep", "Suspend to RAM", ["systemctl", "suspend"], False),
+            ("out", "\U000F0343", "Log out", "End this session", ["niri", "msg", "action", "quit", "--skip-confirmation"], False),
+            ("restart", "\U000F0709", "Restart", "Reboot the computer", ["systemctl", "reboot"], False), ("off", "\U000F0425", "Shut down", "Power off", ["systemctl", "poweroff"], True)]
+    def tile(g, t, sub, cmd, danger):
+        b = Gtk.Button(); c = b.get_style_context(); c.add_class("tile")
+        if danger: c.add_class("danger")
+        b.add(box(label(g, "glyph", 0.5), label(t, "dtitle", 0.5), label(sub, "sub", 0.5), spacing=6))
+        b.connect("clicked", lambda _b: (spawn(*cmd), close())); return b
+    return box(label("Power", "dtitle", 0.5), hbox(*[tile(g, t, sub, cmd, d) for _k, g, t, sub, cmd, d in acts], spacing=10, homog=True), label("Esc to close", "sub", 0.5), spacing=16)
+
+ICONS = "apps grid_view rocket_launch home menu dashboard bolt star favorite terminal code public explore widgets hub deployed_code pets spa eco local_fire_department diamond auto_awesome psychology bug_report sports_esports music_note folder search settings memory flutter_dash android token change_history circle square cloud lightbulb shield".split()
 def bar_bottom():
     try: return '"position": "bottom"' in open(f"{HOME}/.config/waybar/config.jsonc").read()
     except OSError: return False
