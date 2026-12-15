@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.3.1
+- Resources and AI usage now appear in Settings > Top bar > widget list (they were only in the on-bar editor).
+
 ## 2.3.0
 - The Material theme now reaches everything: surfaces are tinted by the accent in this app, the bar, popups, dock, launcher, control center and terminals, and a managed block in `~/.config/gtk-4.0/gtk.css` and `gtk-3.0/gtk.css` themes every other GTK app.
 - Animation styles (Default, Snappy, Smooth, Bouncy, Gentle, Minimal) with response-curve previews, written to niri's `animations` block.
