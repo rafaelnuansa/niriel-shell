@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Material-3 popup panels for waybar. usage: wbpanel clock|volume|network|battery|power  (calling it again closes it)"""
+"""Material-3 popup panels for waybar. usage: wbpanel clock|volume|network|battery|resources|wallpaper|power  (calling it again closes it)"""
 import json, os, subprocess, sys, signal, warnings
 warnings.filterwarnings("ignore")
 import gi
@@ -28,6 +28,9 @@ levelbar block.empty { background: transparent; border: none; }
 button.iconbtn { padding: 8px 0; }
 .slidercard { background: @@TINT@@; border-radius: 16px; padding: 10px 14px; margin: 0 4px; }
 button.mini { padding: 12px 6px; border-radius: 16px; }
+button.thumb { padding: 4px; border-radius: 16px; }
+button.kill { padding: 2px 8px; }
+button.kill label { color: #ff6b5e; font-weight: bold; }
 .mglyph { font-size: 22px; }
 .nfi { font-size: 22px; }
 .bigclock { font-size: 46px; font-weight: 800; }
@@ -374,7 +377,11 @@ def battery(close):
     rd = lambda f, d="": open(f"{BAT}/{f}").read().strip() if os.path.exists(f"{BAT}/{f}") else d
     cap, st, lim = rd("capacity", "?"), rd("status"), rd("charge_control_end_threshold", "100")
     cur = sh("powerprofilesctl", "get")
-    def setlim(v): open(f"{BAT}/charge_control_end_threshold", "w").write(str(v)); close()
+    def setlim(v):
+        open(f"{BAT}/charge_control_end_threshold", "w").write(str(v))
+        try: st = json.load(open(f"{HOME}/.config/nirisettings/settings.json"))
+        except (OSError, ValueError): st = {}
+        st["charge_limit"] = v; json.dump(st, open(f"{HOME}/.config/nirisettings/settings.json", "w")); close()
     lvl = Gtk.LevelBar(); lvl.set_min_value(0); lvl.set_max_value(100); lvl.set_value(int(cap) if cap.isdigit() else 0); lvl.set_margin_start(8); lvl.set_margin_end(8)
     head = Gtk.Box(spacing=8); head.set_margin_start(8); head.pack_start(label(f"{cap}%", "bigpct"), False, False, 0); head.pack_end(label(st, "sub"), False, False, 8)
     profs = [("power-saver", "󰌪", "Power Saver", "Longer battery life"), ("balanced", "󰗑", "Balanced", "Everyday use"), ("performance", "󱐋", "Performance", "Fastest, uses more power")]
@@ -383,6 +390,111 @@ def battery(close):
     kids += [section("Charge limit"), hbox(*[chip(f"{v}%", lambda v=v: setlim(v), on=lim == str(v)) for v in (60, 80, 100)], homog=True)]
     kids += [Gtk.Separator(), item("󰒓", "Battery settings…", cb=lambda: (spawn("nirisettings", "power"), close()))]
     return box(*kids, spacing=4)
+
+PROTECTED = {"niri", "systemd", "(sd-pam)", "dbus-broker", "dbus-broker-lau", "dbus-daemon", "rsbar", "wireplumber", "pipewire", "sddm-helper"}
+def resources(close):
+    """CPU, memory and disk at a glance, plus your running apps sorted by what they use. Click x to quit an app (Shift+click to force it)."""
+    uid, page = os.getuid(), os.sysconf("SC_PAGE_SIZE")
+    def cpu_total():
+        v = [int(x) for x in open("/proc/stat").readline().split()[1:]]; return sum(v), v[3] + v[4]
+    def procs():
+        out = {}
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit() or int(pid) == os.getpid(): continue
+            try:
+                if os.stat(f"/proc/{pid}").st_uid != uid: continue
+                d = open(f"/proc/{pid}/stat").read(); a, b = d.find("("), d.rfind(")"); r = d[b + 2:].split()
+                out[int(pid)] = (d[a + 1:b], int(r[11]) + int(r[12]), int(r[21]) * page)
+            except (OSError, IndexError, ValueError): pass
+        return out
+    def fmt(b): return f"{b / 1073741824:.1f} GB" if b >= 1073741824 else f"{b / 1048576:.0f} MB"
+    st = {"sort": "cpu", "tot": cpu_total(), "pr": procs(), "rows": []}
+    def meter(name):
+        bar = Gtk.LevelBar(); bar.set_min_value(0); bar.set_max_value(100); bar.set_hexpand(True); bar.set_valign(Gtk.Align.CENTER)
+        val = label("", "sub", 1.0); val.set_width_chars(16)
+        h = Gtk.Box(spacing=10); n = label(name, "rtitle"); n.set_width_chars(7); h.pack_start(n, False, False, 0); h.pack_start(bar, True, True, 0); h.pack_start(val, False, False, 0)
+        h.set_margin_start(8); h.set_margin_end(8); return h, bar, val
+    cpu_h, cpu_b, cpu_v = meter("CPU"); mem_h, mem_b, mem_v = meter("Memory"); dsk_h, dsk_b, dsk_v = meter("Disk")
+    rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    chips = {}
+    def pick(k):
+        st["sort"] = k
+        for kk, c in chips.items():
+            ctx = c.get_style_context(); ctx.add_class("on") if kk == k else ctx.remove_class("on")
+        tick(False)
+    chips = {"cpu": chip("Most CPU", lambda: pick("cpu"), on=True), "mem": chip("Most memory", lambda: pick("mem"))}
+    def kill(pids, force):
+        import signal as sg
+        for p in pids:
+            try: os.kill(p, sg.SIGKILL if force else sg.SIGTERM)
+            except OSError: pass
+    for i in range(8):
+        r = Gtk.Box(spacing=8); n = label("", "rtitle"); n.set_ellipsize(3); n.set_max_width_chars(18); d = label("", "sub", 1.0)
+        x = Gtk.Button(label="✕"); x.get_style_context().add_class("kill"); x.set_tooltip_text("Quit this app (Shift+click to force)")
+        slot = {"pids": [], "box": r, "n": n, "d": d, "x": x}; st["rows"].append(slot)
+        x.connect("button-press-event", lambda w, e, s=slot: (kill(s["pids"], bool(e.state & Gdk.ModifierType.SHIFT_MASK)), True)[1])
+        r.pack_start(n, True, True, 0); r.pack_start(d, False, False, 0); r.pack_start(x, False, False, 0); r.set_margin_start(8); r.set_margin_end(4); rows.pack_start(r, False, False, 0)
+    def tick(advance=True):
+        t = cpu_total(); dt = max(1, t[0] - st["tot"][0]); busy = 100.0 * (1 - (t[1] - st["tot"][1]) / dt)
+        cpu_b.set_value(max(0, busy)); cpu_v.set_text(f"{max(0, busy):.0f}%   load {os.getloadavg()[0]:.2f}")
+        mi = {l.split(":")[0]: int(l.split()[1]) * 1024 for l in open("/proc/meminfo") if l.split(":")[0] in ("MemTotal", "MemAvailable")}
+        used = mi["MemTotal"] - mi["MemAvailable"]; mem_b.set_value(100 * used / mi["MemTotal"]); mem_v.set_text(f"{fmt(used)} / {fmt(mi['MemTotal'])}")
+        v = os.statvfs("/"); tot = v.f_blocks * v.f_frsize; free = v.f_bavail * v.f_frsize; dsk_b.set_value(100 * (tot - free) / tot); dsk_v.set_text(f"{fmt(tot - free)} / {fmt(tot)}")
+        pr = procs(); groups = {}
+        for pid, (name, ticks, rss) in pr.items():
+            g = groups.setdefault(name, {"cpu": 0.0, "mem": 0, "pids": []}); g["cpu"] += max(0, ticks - st["pr"].get(pid, (0, ticks, 0))[1]) / dt * 100; g["mem"] += rss; g["pids"].append(pid)
+        top = sorted(groups.items(), key=lambda kv: -kv[1]["cpu" if st["sort"] == "cpu" else "mem"])[:8]
+        for slot, (name, g) in zip(st["rows"], top):
+            slot["pids"] = g["pids"]; slot["n"].set_text(name + (f"  ×{len(g['pids'])}" if len(g["pids"]) > 1 else "")); slot["d"].set_text(f"{g['cpu']:.0f}%  ·  {fmt(g['mem'])}")
+            slot["x"].set_visible(name not in PROTECTED); slot["box"].show()
+        for slot in st["rows"][len(top):]: slot["pids"] = []; slot["box"].hide()
+        if advance: st["tot"], st["pr"] = t, pr
+        return True
+    tick(); GLib.timeout_add(2000, tick)
+    box_ = box(header("Resources"), cpu_h, mem_h, dsk_h, Gtk.Separator(), hbox(chips["cpu"], chips["mem"], homog=True), section("Apps"), rows, spacing=8)
+    rows.show_all(); return box_
+
+def wallpaper(close):
+    """Bottom sheet: pick a wallpaper. Applies at once (picture, then niri config and swaybg) and stays open so you can try several."""
+    import re, hashlib, shutil, threading
+    gi.require_version("GdkPixbuf", "2.0"); from gi.repository import GdkPixbuf
+    kdl = f"{HOME}/.config/niri/config.kdl"; t = open(kdl).read()
+    cur = (re.search(r'spawn-at-startup "swaybg" "-i" "([^"]*)"', t) or [0, ""])[1]; mode = (re.search(r'spawn-at-startup "swaybg"[^\n]*"-m" "([^"]*)"', t) or [0, "fill"])[1]
+    try: wdir = json.load(open(f"{HOME}/.config/nirisettings/settings.json")).get("wall_dir") or f"{HOME}/Pictures/Wallpapers"
+    except (OSError, ValueError): wdir = f"{HOME}/Pictures/Wallpapers"
+    files = sorted(os.path.join(wdir, f) for f in os.listdir(wdir) if f.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"))) if os.path.isdir(wdir) else []
+    btns = {}
+    def apply(path):
+        t = open(kdl).read(); n = re.sub(r'(spawn-at-startup "swaybg" "-i" ")[^"]*', lambda m: m.group(1) + path, t, count=1)
+        shutil.copy(kdl, kdl + ".prev"); open(kdl, "w").write(n)
+        if subprocess.run(["niri", "validate", "-c", kdl], capture_output=True).returncode != 0: shutil.copy(kdl + ".prev", kdl); return
+        subprocess.run(["pkill", "-x", "swaybg"]); spawn("swaybg", "-i", path, "-m", mode)
+        for p, b in btns.items(): ctx = b.get_style_context(); ctx.add_class("on") if p == path else ctx.remove_class("on")
+    row_ = Gtk.Box(spacing=12)
+    for p in files:
+        img = Gtk.Image(); img.set_size_request(220, 124); b = Gtk.Button(); b.set_valign(Gtk.Align.START); b.add(img); b.get_style_context().add_class("thumb"); b.set_tooltip_text(os.path.basename(p))
+        if p == cur: b.get_style_context().add_class("on")
+        b.connect("clicked", lambda _b, p=p: apply(p)); btns[p] = (b); row_.pack_start(b, False, False, 0); btns[p].img = img
+    def load():
+        cache = f"{HOME}/.cache/niri-rust/wall-thumbs2"; os.makedirs(cache, exist_ok=True)
+        for p in files:
+            c = f"{cache}/{hashlib.md5((p + str(os.path.getmtime(p))).encode()).hexdigest()}.png"
+            try:
+                if os.path.exists(c): pb = GdkPixbuf.Pixbuf.new_from_file(c)
+                else:
+                    _f, w0, h0 = GdkPixbuf.Pixbuf.get_file_info(p); k = max(440 / w0, 248 / h0)  # scale to cover, then crop the middle: every thumbnail is the same size
+                    pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(p, max(440, round(w0 * k)), max(248, round(h0 * k)), False); pb = pb.new_subpixbuf((pb.get_width() - 440) // 2, (pb.get_height() - 248) // 2, 440, 248); pb.savev(c, "png", [], [])
+                GLib.idle_add(btns[p].img.set_from_pixbuf, pb.scale_simple(220, 124, GdkPixbuf.InterpType.BILINEAR) if pb.get_width() > 220 else pb)
+            except GLib.Error: pass
+    threading.Thread(target=load, daemon=True).start()
+    sw = Gtk.ScrolledWindow(); sw.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER); sw.set_propagate_natural_height(True); sw.add(row_); sw.add_events(Gdk.EventMask.SCROLL_MASK)
+    def wheel(w, e):
+        adj = w.get_hadjustment(); step = 220 if e.direction == Gdk.ScrollDirection.DOWN else -220 if e.direction == Gdk.ScrollDirection.UP else 0
+        if step: adj.set_value(adj.get_value() + step); return True
+    sw.connect("scroll-event", wheel)
+    top = Gtk.Box(spacing=8); top.pack_start(label("Wallpaper", "title"), False, False, 8); top.pack_start(label(f"{len(files)} pictures in {os.path.basename(wdir)}", "sub"), True, True, 0)
+    top.pack_end(chip("More in Settings…", lambda: (spawn("nirisettings", "wallpaper"), close())), False, False, 0)
+    return box(top, sw, spacing=10)
 
 def power(close):
     """Centred, macOS-style: big tiles instead of a dropdown."""
@@ -408,7 +520,7 @@ def open_anim(win, which, gaps):
     m = re.search(r"^animations\s*\{(.*?)^\}", kdl, re.S | re.M); blk = m.group(1) if m else ""
     if re.search(r"^\s*off\s*$", blk, re.M): return
     slow = float((re.search(r"^\s*slowdown\s+([\d.]+)", blk, re.M) or [0, 1])[1]); dur = 0.2 * slow
-    top = which not in ("display", "power"); m0 = max(2, gaps // 2); t0 = time.time(); win.set_opacity(0.0)
+    top = which not in ("display", "power", "wallpaper"); m0 = max(2, gaps // 2); t0 = time.time(); win.set_opacity(0.0)
     def tick():
         t = min(1.0, (time.time() - t0) / dur); e = 1 - (1 - t) ** 3
         win.set_opacity(e)
@@ -418,7 +530,7 @@ def open_anim(win, which, gaps):
 
 def main():
     which = sys.argv[1] if len(sys.argv) > 1 else "power"
-    if which not in ("clock", "volume", "network", "bluetooth", "battery", "power", "display", "displayctl", "iconpick"): sys.exit(__doc__)
+    if which not in ("clock", "volume", "network", "bluetooth", "battery", "resources", "wallpaper", "power", "display", "displayctl", "iconpick"): sys.exit(__doc__)
     # calling again while a panel is open closes it (toggle)
     pidf = f"/run/user/{os.getuid()}/wbpanel.pid"
     try:
@@ -435,16 +547,18 @@ def main():
     LS.set_exclusive_zone(catcher, -1)
     catcher.add_events(Gdk.EventMask.BUTTON_PRESS_MASK); catcher.connect("button-press-event", lambda *_: Gtk.main_quit())
     catcher.connect("realize", lambda w: None); catcher.show_all()
-    win = Gtk.Window(); LS.init_for_window(win); LS.set_namespace(win, "wbpanel-display" if which in ("display", "power") else "wbpanel"); LS.set_layer(win, LS.Layer.OVERLAY); LS.set_keyboard_mode(win, LS.KeyboardMode.ON_DEMAND)
-    if which not in ("display", "power"): edge = LS.Edge.BOTTOM if bar_bottom() else LS.Edge.TOP; LS.set_anchor(win, edge, True); LS.set_margin(win, edge, max(2, gaps // 2))
+    win = Gtk.Window(); LS.init_for_window(win); LS.set_namespace(win, "wbpanel-display" if which in ("display", "power", "wallpaper") else "wbpanel"); LS.set_layer(win, LS.Layer.OVERLAY); LS.set_keyboard_mode(win, LS.KeyboardMode.ON_DEMAND)
+    if which == "wallpaper":
+        for e in (LS.Edge.BOTTOM, LS.Edge.LEFT, LS.Edge.RIGHT): LS.set_anchor(win, e, True); LS.set_margin(win, e, gaps)
+    elif which not in ("display", "power"): edge = LS.Edge.BOTTOM if bar_bottom() else LS.Edge.TOP; LS.set_anchor(win, edge, True); LS.set_margin(win, edge, max(2, gaps // 2))
     if which == "iconpick": LS.set_anchor(win, LS.Edge.LEFT, True); LS.set_margin(win, LS.Edge.LEFT, gaps)
-    elif which not in ("clock", "display", "power"): LS.set_anchor(win, LS.Edge.RIGHT, True); LS.set_margin(win, LS.Edge.RIGHT, gaps)
+    elif which not in ("clock", "display", "power", "wallpaper"): LS.set_anchor(win, LS.Edge.RIGHT, True); LS.set_margin(win, LS.Edge.RIGHT, gaps)
     for w in (catcher, win):
         w.set_visual(w.get_screen().get_rgba_visual()); w.set_app_paintable(True)
     win.connect("key-press-event", lambda w, e: Gtk.main_quit() if e.keyval == Gdk.KEY_Escape else None)
     inner = {"clock": lambda: clock(), "volume": lambda: volume(Gtk.main_quit), "network": lambda: network(Gtk.main_quit),
-             "battery": lambda: battery(Gtk.main_quit), "iconpick": lambda: iconpick(Gtk.main_quit, sys.argv[2] if len(sys.argv) > 2 else "custom/distro"), "bluetooth": lambda: bluetooth(Gtk.main_quit), "displayctl": lambda: displayctl(Gtk.main_quit), "display": lambda: display(Gtk.main_quit), "power": lambda: power(Gtk.main_quit)}[which]()
-    card = Gtk.Box(); card.set_name("card"); card.set_size_request(480 if which == "clock" and False else 780 if which == "power" else 580 if which == "display" else 340 if which in ("network", "bluetooth", "iconpick") else 300, -1); card.pack_start(inner, True, True, 0)
+             "battery": lambda: battery(Gtk.main_quit), "resources": lambda: resources(Gtk.main_quit), "wallpaper": lambda: wallpaper(Gtk.main_quit), "iconpick": lambda: iconpick(Gtk.main_quit, sys.argv[2] if len(sys.argv) > 2 else "custom/distro"), "bluetooth": lambda: bluetooth(Gtk.main_quit), "displayctl": lambda: displayctl(Gtk.main_quit), "display": lambda: display(Gtk.main_quit), "power": lambda: power(Gtk.main_quit)}[which]()
+    card = Gtk.Box(); card.set_name("card"); card.set_size_request(-1 if which == "wallpaper" else 400 if which == "resources" else 780 if which == "power" else 580 if which == "display" else 340 if which in ("network", "bluetooth", "iconpick") else 300, -1); card.pack_start(inner, True, True, 0)
     win.add(card); win.show_all()
     open_anim(win, which, gaps)
     try: Gtk.main()

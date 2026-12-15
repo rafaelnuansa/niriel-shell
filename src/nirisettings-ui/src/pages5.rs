@@ -7,7 +7,7 @@ use libadwaita as adw;
 
 fn gset(schema: &str, key: &str, v: &str) { run(&["gsettings", "set", schema, key, v]); }
 fn gget(key: &str) -> String { run(&["gsettings", "get", "org.gnome.desktop.interface", key]).trim_matches('\'').to_string() }
-fn changed() { toast("Changed · press Apply to keep"); }
+fn changed() { toast("Saved"); }
 
 // ---------- Date, time & language ----------
 pub fn datetime_page() -> gtk::Widget {
@@ -61,14 +61,76 @@ pub fn icons_page() -> gtk::Widget {
 }
 
 // ---------- Lock screen & idle ----------
-fn wallpaper() -> String { re(r#"spawn-at-startup "swaybg" "-i" "([^"]+)""#).captures(&read()).map(|m| m[1].to_string()).unwrap_or_default() }
-/// swaylock follows the theme: colours from scheme + accent, optionally the wallpaper behind.
+pub fn wallpaper() -> String { re(r#"spawn-at-startup "swaybg" "-i" "([^"]+)""#).captures(&read()).map(|m| m[1].to_string()).unwrap_or_default() }
+/// hyprlock follows the theme and mirrors the SDDM login: blurred wallpaper, date + big clock, avatar, name, pill password field.
 pub fn lock_write() {
-    let st = json_file(&app_file()); let light = st["scheme"].as_str() == Some("light"); let acc = st["accent"].as_str().unwrap_or("#6750a4").to_string(); let accl = if light { acc.clone() } else { mix(&acc, "#ffffff", 0.6) };
-    let (bg, fg) = if light { ("fef7ff", "1d1b20") } else { ("141218", "e6e0e9") }; let h = |c: &str| c.trim_start_matches('#').to_string();
-    let img = if st["lock_wallpaper"].as_bool().unwrap_or(true) && !wallpaper().is_empty() { format!("image={}\nscaling=fill\n", wallpaper()) } else { String::new() };
-    let t = format!("{img}color={bg}\nindicator-radius=90\nindicator-thickness=8\nring-color={}\ninside-color={bg}cc\nline-color=00000000\nseparator-color=00000000\nkey-hl-color={}\nbs-hl-color=f2b8b5\nring-ver-color={}\ninside-ver-color={bg}cc\nring-wrong-color=f2b8b5\ninside-wrong-color={bg}cc\ntext-color={fg}\ntext-ver-color={fg}\ntext-wrong-color={fg}\nfont=Maple Mono\nshow-failed-attempts\n", h(&accl), h(&mix(&accl, "#ffffff", 0.35)), h(&accl));
-    let dir = format!("{}/.config/swaylock", home()); let _ = std::fs::create_dir_all(&dir); write_file(&format!("{dir}/config"), &t);
+    let st = json_file(&app_file()); let light = st["scheme"].as_str() == Some("light");
+    let (bg, fg) = if light { ("fef7ff", "1d1b20") } else { ("141218", "e6e0e9") };
+    let img = if st["lock_wallpaper"].as_bool().unwrap_or(true) && !wallpaper().is_empty() { format!("path = {}\n    ", wallpaper()) } else { String::new() };
+    let t = format!(r#"general {{ hide_cursor = true }}
+background {{
+    {img}color = rgba({bg}ff)
+    blur_passes = 3
+    blur_size = 8
+    brightness = {}
+}}
+label {{
+    text = cmd[update:60000] date +"%A, %-d %B"
+    color = rgba({fg}d9)
+    font_size = 24
+    font_family = SF Pro Display
+    position = 0, -90
+    halign = center
+    valign = top
+}}
+label {{
+    text = cmd[update:1000] date +"%H:%M"
+    color = rgba({fg}ff)
+    font_size = 120
+    font_family = SF Pro Display Semibold
+    position = 0, -110
+    halign = center
+    valign = top
+}}
+image {{
+    path = {}/.face
+    size = 88
+    rounding = 44
+    border_size = 0
+    position = 0, -20
+    halign = center
+    valign = center
+}}
+label {{
+    text = $USER
+    color = rgba({fg}ff)
+    font_size = 20
+    font_family = SF Pro Display Semibold
+    position = 0, -90
+    halign = center
+    valign = center
+}}
+input-field {{
+    size = 240, 36
+    rounding = -1
+    outline_thickness = 1
+    outer_color = rgba({fg}24)
+    inner_color = rgba({fg}29)
+    font_color = rgba({fg}ff)
+    font_family = SF Pro Display
+    check_color = rgba({fg}4d)
+    fail_color = rgba(ff8a80ff)
+    placeholder_text = Enter Password
+    fail_text = Incorrect password
+    dots_size = 0.25
+    dots_spacing = 0.3
+    fade_on_empty = false
+    position = 0, -140
+    halign = center
+    valign = center
+}}
+"#, if light { "0.9" } else { "0.65" }, home());
+    let dir = format!("{}/.config/hypr", home()); let _ = std::fs::create_dir_all(&dir); write_file(&format!("{dir}/hyprlock.conf"), &t);
 }
 fn idle_get(k: &str, d: f64) -> f64 { json_file(&app_file())["idle"][k].as_f64().unwrap_or(d) }
 fn idle_set(k: &'static str, v: f64) { let mut j = json_file(&app_file()); j["idle"][k] = serde_json::json!(v as i64); json_set(&app_file(), "idle", j["idle"].clone()); }
@@ -97,17 +159,24 @@ fn frame(child: &impl IsA<gtk::Widget>) -> gtk::Widget {
     let f = gtk::Box::builder().halign(gtk::Align::Start).width_request(480).height_request(270).margin_top(10).margin_bottom(10).margin_start(12).overflow(gtk::Overflow::Hidden).css_classes(["card"]).build();
     child.set_hexpand(true); child.set_vexpand(true); f.append(child); row_of(&f)
 }
-/// mock of the swaylock screen, drawn from the same colours lock_write() hands to swaylock
+/// mock of the lock screen, drawn from the same colours lock_write() hands to hyprlock
 fn lock_preview() -> (gtk::Widget, gtk::Picture) {
     let st = json_file(&app_file()); let light = st["scheme"].as_str() == Some("light"); let acc = st["accent"].as_str().unwrap_or("#6750a4").to_string(); let accl = if light { acc.clone() } else { mix(&acc, "#ffffff", 0.6) };
     let bgc = if light { "#fef7ff" } else { "#141218" }; let wp = wallpaper();
     let pic = gtk::Picture::new(); pic.set_content_fit(gtk::ContentFit::Cover); if !wp.is_empty() { pic.set_filename(Some(&wp)); } pic.set_visible(st["lock_wallpaper"].as_bool().unwrap_or(true) && !wp.is_empty());
     let area = gtk::DrawingArea::new(); area.set_content_width(10); area.set_content_height(10);
+    let fgc = if light { "#1d1b20" } else { "#e6e0e9" }; let _ = accl;
     area.set_draw_func(move |_, cr, w, h| {
-        let (w, h) = (w as f64, h as f64); let (r, g, b) = rgba(bgc); let (ar, ag, ab) = rgba(&accl); let (cx, cy, rad) = (w / 2.0, h / 2.0, h * 0.2);
-        cr.set_source_rgba(r, g, b, 0.0); let _ = cr.paint();
-        cr.arc(cx, cy, rad, 0.0, std::f64::consts::TAU); cr.set_source_rgba(r, g, b, 0.8); let _ = cr.fill_preserve(); cr.set_source_rgba(ar, ag, ab, 1.0); cr.set_line_width(h * 0.03); let _ = cr.stroke();
-        cr.arc(cx, cy, rad, -0.6, 0.5); cr.set_source_rgba(1.0, 1.0, 1.0, 0.9); cr.set_line_width(h * 0.03); let _ = cr.stroke();
+        // a sketch of the lock screen: date, big clock, avatar and a pill password field (the same layout hyprlock draws)
+        let (w, h) = (w as f64, h as f64); let (r, g, b) = rgba(bgc); let (fr, fg, fb) = rgba(fgc); let cx = w / 2.0;
+        cr.set_source_rgba(r, g, b, 0.45); let _ = cr.paint();
+        cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Bold);
+        let text = |t: &str, size: f64, y: f64, a: f64| { cr.set_font_size(size); let e = cr.text_extents(t).unwrap(); cr.set_source_rgba(fr, fg, fb, a); cr.move_to(cx - e.width() / 2.0 - e.x_bearing(), y); let _ = cr.show_text(t); };
+        text("Tuesday, 15 December", h * 0.055, h * 0.16, 0.85); text("16:00", h * 0.22, h * 0.36, 1.0);
+        cr.set_source_rgba(fr, fg, fb, 0.16); cr.arc(cx, h * 0.55, h * 0.07, 0.0, std::f64::consts::TAU); let _ = cr.fill();
+        text("rafael", h * 0.05, h * 0.71, 1.0);
+        let (pw, ph) = (w * 0.34, h * 0.075); cr.new_sub_path(); cr.arc(cx - pw / 2.0 + ph / 2.0, h * 0.8 + ph / 2.0, ph / 2.0, std::f64::consts::FRAC_PI_2, 3.0 * std::f64::consts::FRAC_PI_2); cr.arc(cx + pw / 2.0 - ph / 2.0, h * 0.8 + ph / 2.0, ph / 2.0, -std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2); cr.close_path();
+        cr.set_source_rgba(fr, fg, fb, 0.18); let _ = cr.fill();
     });
     let ov = gtk::Overlay::new(); let base = gtk::Box::new(gtk::Orientation::Vertical, 0); base.set_hexpand(true); base.set_vexpand(true);
     let (r, g, b) = rgba(bgc); let css = gtk::CssProvider::new(); css.load_from_data(&format!(".lockbase {{ background: rgb({},{},{}); }}", (r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)); base.add_css_class("lockbase");
@@ -135,7 +204,7 @@ pub fn lock_page() -> gtk::Widget {
     let login_pv = frame(&login_pic); let (lp, st2) = (login_pic.clone(), status.clone());
     lock_write();
     page(&[group("When idle", Some("Minutes of no activity, 0 = never"), &[&mins("Lock the screen", "Ask for your password", "lock", 5.0), &mins("Turn the screen off", "Saves battery, wakes on any key", "screen_off", 10.0), &mins("Suspend", "Sleep the whole computer", "suspend", 0.0)]),
-        group("Lock screen", Some("Colours follow the theme and accent"), &[&lock_pv, &w(&wall), &w(&action_row("Lock now", Some("See how it looks"), "Lock", || spawn(&["swaylock", "-f"])))]),
+        group("Lock screen", Some("Colours follow the theme and accent"), &[&lock_pv, &w(&wall), &w(&action_row("Lock now", Some("See how it looks"), "Lock", || spawn(&["hyprlock"])))]),
         group("Login screen", Some("SDDM, the screen you see after boot. Uses your scheme, accent and wallpaper."), &[
             &login_pv, &row_of(&status), &w(&action_row("Capture the login screen", Some("Runs the real login screen for a few seconds and takes a screenshot"), "Capture", move || login_capture(lp.clone(), st2.clone()))),
             &w(&action_row("Install or update the login theme", Some("Asks for your administrator password"), "Install", sddm_install)),

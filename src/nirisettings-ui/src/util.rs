@@ -26,7 +26,11 @@ thread_local! {
 }
 pub fn ready() -> bool { READY.with(|r| r.get()) }
 pub fn set_toast(o: adw::ToastOverlay) { TOAST.with(|t| *t.borrow_mut() = Some(o)); }
-pub fn toast(m: &str) { TOAST.with(|t| if let Some(o) = &*t.borrow() { let tt = adw::Toast::new(m); tt.set_timeout(2); o.add_toast(tt); }); }
+thread_local! { pub static QUIET: Cell<bool> = Cell::new(false); static GOTO: RefCell<Option<std::rc::Rc<dyn Fn(&str)>>> = RefCell::new(None); }
+pub fn set_goto(f: std::rc::Rc<dyn Fn(&str)>) { GOTO.with(|g| *g.borrow_mut() = Some(f)); }
+/// open a page of the sidebar by key
+pub fn goto(key: &str) { let f = GOTO.with(|g| g.borrow().clone()); if let Some(f) = f { f(key); } }
+pub fn toast(m: &str) { if QUIET.with(|q| q.get()) { return; } TOAST.with(|t| if let Some(o) = &*t.borrow() { let tt = adw::Toast::new(m); tt.set_timeout(2); o.add_toast(tt); }); }
 
 /// Debounce: only the last call for `key` within `ms` runs.
 pub fn later(key: &str, ms: u32, f: impl FnOnce() + 'static) {
@@ -54,7 +58,7 @@ pub fn edit(f: impl FnOnce(&str) -> String) -> bool {
     if new.trim().is_empty() { toast("Refused to write an empty file"); return false; }
     let _ = std::fs::write(&p, new);
     if !run_ok(&["niri", "validate", "-c", &p]) { let _ = std::fs::copy(format!("{p}.prev"), &p); toast("Invalid value, change reverted"); return false; }
-    toast("Changed · press Apply to keep"); true
+    toast("Saved"); true
 }
 /// Replace the first match; the closure output is used literally.
 pub fn rep(t: &str, r: &Regex, f: impl Fn(&Captures) -> String) -> String { r.replace(t, |c: &Captures| f(c)).into_owned() }
@@ -186,7 +190,7 @@ pub fn line_combo(title: &str, sub: Option<&str>, path: &'static [&'static str],
 }
 pub fn line_spin(title: &str, sub: Option<&str>, path: &'static [&'static str], key: &'static str, lo: f64, hi: f64, step: f64, default: f64, digits: u32) -> gtk::Widget {
     let v = line_get(path, key).1.parse::<f64>().unwrap_or(default);
-    w(&spin_row(title, sub, lo, hi, step, digits, v, move |v| { line_set(path, key, Some(&format!("{:.*}", digits as usize, v)), true); toast("Changed · press Apply to keep"); }))
+    w(&spin_row(title, sub, lo, hi, step, digits, v, move |v| { line_set(path, key, Some(&format!("{:.*}", digits as usize, v)), true); toast("Saved"); }))
 }
 pub fn entry_row(title: &str, path: &'static [&'static str], key: &'static str, default: &str) -> gtk::Widget {
     let r = adw::EntryRow::builder().title(title).build(); let cur = line_get(path, key).1.trim_matches('"').to_string(); r.set_text(if cur.is_empty() { default } else { &cur });

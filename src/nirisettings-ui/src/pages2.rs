@@ -46,7 +46,8 @@ pub fn wallpaper_page() -> gtk::Widget {
     let b1 = gtk::Button::with_label("Browse for a picture…"); b1.add_css_class("suggested-action"); let b2 = gtk::Button::with_label("Choose folder…");
     let folder = gtk::Label::builder().label(&dir).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::Start).build(); folder.add_css_class("dim-label");
     let fit = gtk::DropDown::from_strings(&["Fill", "Fit", "Stretch", "Center", "Tile"]); fit.set_tooltip_text(Some("How the picture fits the screen")); fit.set_selected(FILL.iter().position(|m| *m == mode).unwrap_or(0) as u32);
-    for x in [b1.upcast_ref::<gtk::Widget>(), b2.upcast_ref(), folder.upcast_ref(), fit.upcast_ref()] { bar.append(x); }
+    let b3 = gtk::Button::with_label("Quick picker"); b3.set_tooltip_text(Some("Bottom sheet to switch wallpaper from anywhere: Super+Shift+W")); b3.connect_clicked(|_| spawn(&["wbpanel", "wallpaper"]));
+    for x in [b1.upcast_ref::<gtk::Widget>(), b2.upcast_ref(), b3.upcast_ref(), folder.upcast_ref(), fit.upcast_ref()] { bar.append(x); }
     let flow = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).homogeneous(true).min_children_per_line(2).max_children_per_line(6).row_spacing(10).column_spacing(10).margin_top(12).margin_bottom(12).margin_start(16).margin_end(16).valign(gtk::Align::Start).build();
     root.append(&gtk::ScrolledWindow::builder().vexpand(true).child(&flow).build());
     let me = Rc::new(Wall { dir: RefCell::new(dir), cur: RefCell::new(cur), token: Cell::new(0), buttons: RefCell::new(HashMap::new()), flow, folder, fit: fit.clone(), root: root.clone() });
@@ -106,7 +107,7 @@ fn scale_picker(name: &str, path: &str, o: &Value) -> gtk::Widget {
         let aa = gtk::Label::new(None); aa.set_markup(&format!("<span size='{}'>Aa</span>", ((9.0 + 10.0 / sc) * 1024.0) as i64)); v.append(&aa);
         let l = gtk::Label::new(Some(&format!("{}×{}", (pw / sc).round(), (ph / sc).round()))); l.add_css_class("caption"); v.append(&l); b.set_child(Some(&v));
         if let Some(f) = &first { b.set_group(Some(f)); } else { first = Some(b.clone()); } b.set_active((cur - sc).abs() < 0.02);
-        let (n, p) = (name.to_string(), path.to_string()); b.connect_toggled(move |b| { if !b.is_active() || !ready() { return; } run(&["niri", "msg", "output", &n, "scale", &format!("{sc:.2}")]); line_set(&[&p], "scale", Some(&format!("{sc:.2}")), true); toast("Changed · press Apply to keep"); });
+        let (n, p) = (name.to_string(), path.to_string()); b.connect_toggled(move |b| { if !b.is_active() || !ready() { return; } run(&["niri", "msg", "output", &n, "scale", &format!("{sc:.2}")]); line_set(&[&p], "scale", Some(&format!("{sc:.2}")), true); toast("Saved"); });
         row.append(&b);
     }
     let cap = gtk::Box::builder().spacing(8).homogeneous(true).margin_start(12).margin_end(12).margin_bottom(12).build();

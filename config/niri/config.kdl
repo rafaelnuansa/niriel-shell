@@ -277,6 +277,7 @@ spawn-at-startup "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1"
 spawn-at-startup "swaybg" "-i" "/home/rafael/Pictures/Wallpapers/133762379_p0.jpg" "-m" "fill"
 spawn-sh-at-startup "wl-paste --watch cliphist store"
 spawn-at-startup "niri-idle"
+spawn-at-startup "battery-limit"
 
 // To run a shell command (with variables, pipes, etc.), use spawn-sh-at-startup:
 // spawn-sh-at-startup "qs -c ~/source/qs/MyAwesomeShell"
@@ -376,8 +377,9 @@ binds {
     Mod+N hotkey-overlay-title="Notifications and control center" { spawn "rsnotify" "toggle"; }
     Mod+D hotkey-overlay-title="Run an Application" { spawn "launcher"; }
     Mod+Space hotkey-overlay-title="Run an Application" { spawn "launcher"; }
+    Mod+Shift+W hotkey-overlay-title="Choose a wallpaper" { spawn "wbpanel" "wallpaper"; }
     Mod+Shift+C hotkey-overlay-title="Clipboard history" { spawn-sh "cliphist list | launcher dmenu | cliphist decode | wl-copy"; }
-    Super+Alt+L hotkey-overlay-title="Lock the Screen: swaylock" { spawn "swaylock"; }
+    Super+Alt+L hotkey-overlay-title="Lock the Screen: hyprlock" { spawn "hyprlock"; }
 
     // Use spawn-sh to run a shell command. Do this if you need pipes, multiple commands, etc.
     // Note: the entire command goes as a single argument. It's passed verbatim to `sh -c`.

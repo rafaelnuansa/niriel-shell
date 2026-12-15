@@ -1,6 +1,6 @@
 //! Niriel: a GTK4/libadwaita app that edits ~/.config/niri/config.kdl (niri live-reloads it).
 //! Every change is validated with `niri validate` and rolled back if invalid. usage: nirisettings [page]
-mod util; mod pages1; mod pages2; mod pages3; mod pages4; mod pages5; mod pages6; mod pages7;
+mod util; mod pages1; mod pages2; mod pages3; mod pages4; mod pages5; mod pages6; mod pages7; mod pages8; mod defaults;
 use gtk4 as gtk; use gtk::prelude::*; use libadwaita as adw; use adw::prelude::*;
 use util::*;
 
@@ -50,6 +50,18 @@ button { box-shadow: none; }
 .scale-card:checked { border-color: @ns_ring; background: @ns_sel; }
 .swatch { border-radius: 999px; min-width: 34px; min-height: 34px; padding: 0; border: 3px solid transparent; }
 .swatch:checked { border-color: @window_fg_color; }
+.ov-card { background: @card_bg_color; border: 1px solid alpha(@window_fg_color, 0.09); padding: 14px 10px; }
+.gauge-pct { font-size: 20px; font-weight: 700; }
+.ov-hero { border-radius: 22px; }
+.ov-hero-base { background: linear-gradient(135deg, @accent_bg_color, shade(@accent_bg_color, 0.45)); }
+.ov-scrim { background: linear-gradient(90deg, alpha(black, 0.65), alpha(black, 0.05)); }
+.ov-hero label { color: #ffffff; }
+.ov-greet { font-size: 30px; font-weight: 800; }
+.ov-sub { font-size: 14px; opacity: 0.85; }
+.avatar { border-radius: 999px; border: 3px solid alpha(white, 0.85); }
+.jump { padding: 12px 6px; background: @card_bg_color; border: 1px solid alpha(@window_fg_color, 0.09); }
+.jump:hover { background: @ns_hover; }
+.sec-30d158 { background: #30d158; }
 ";
 thread_local! { static PROV: std::cell::RefCell<Option<gtk::CssProvider>> = std::cell::RefCell::new(None); }
 /// Switch the app between the dark and light Material palette (and tell GTK apps via gsettings).
@@ -58,33 +70,21 @@ pub fn apply_scheme(light: bool) {
     PROV.with(|p| { let mut p = p.borrow_mut(); let prov = p.get_or_insert_with(|| { let n = gtk::CssProvider::new(); gtk::style_context_add_provider_for_display(&gtk::gdk::Display::default().unwrap(), &n, gtk::STYLE_PROVIDER_PRIORITY_USER); n });
         let acc = accent(); let pal = if light { PALETTE_LIGHT.replace("#6750a4", &acc).replace("#e8def8", &mix(&acc, "#ffffff", 0.82)) }
             else { PALETTE_DARK.replace("#6750a4", &acc).replace("#d0bcff", &mix(&acc, "#ffffff", 0.6)).replace("#4a4458", &mix(&acc, "#141218", 0.7)).replace("#eaddff", &mix(&acc, "#ffffff", 0.88)) };
-        prov.load_from_data(&format!("{pal}{CSS}")); });
+        prov.load_from_data(&format!("{pal}{CSS}{}", pages8::ui_css())); });
 }
 
-
-// ---------- Apply / Cancel / Default ----------
-// Edits are written live (niri reloads on save). Apply keeps them, Cancel restores the files as they were
-// at start-up or at the last Apply, Default loads the shipped config.
-fn managed() -> Vec<(String, Option<&'static str>)> {
-    let h = home(); let f = |p: &str| format!("{h}/.config/{p}");
-    vec![(cfg(), Some(include_str!("../../../config/niri/config.kdl"))), (bar_cfg(), Some(include_str!("../../../config/waybar/config.jsonc"))),
-         (bar_css(), Some(include_str!("../../../config/waybar/style.css"))), (f("fuzzel/fuzzel.ini"), Some(include_str!("../../../config/fuzzel/fuzzel.ini"))),
-         (f("fuzzel/fuzzel_theme.ini"), Some(include_str!("../../../config/fuzzel/fuzzel_theme.ini"))), (f("mako/config"), None), (f("kitty/kitty.conf"), None),
-         (f("wbpanel/config.json"), None), (app_file(), None)]
-}
-fn snapshot() -> Vec<(String, Option<String>)> { managed().into_iter().map(|(p, _)| { let t = std::fs::read_to_string(&p).ok(); (p, t) }).collect() }
-fn put(path: &str, text: Option<&str>) { match text { Some(t) => { let _ = std::fs::write(path, t); } None => { let _ = std::fs::remove_file(path); } } }
 
 type Build = fn() -> gtk::Widget;
 /// Material Symbols name for a page, so every sidebar icon has the same weight and size
 fn symbol(key: &str) -> &'static str {
-    match key { "network" => "wifi", "bluetooth" => "bluetooth", "display" => "desktop_windows", "sound" => "volume_up", "power" => "battery_full", "input" => "mouse", "appearance" => "palette", "wallpaper" => "wallpaper",
+    match key { "overview" => "dashboard", "niriel" => "display_settings", "network" => "wifi", "bluetooth" => "bluetooth", "display" => "desktop_windows", "sound" => "volume_up", "power" => "battery_full", "input" => "mouse", "appearance" => "palette", "wallpaper" => "wallpaper",
         "glass" => "blur_on", "fonts" => "text_fields", "icons" => "category", "layout" => "grid_view", "bar" => "dock_to_bottom", "dock" => "apps", "launcher" => "search", "notify" => "notifications",
         "behavior" => "tune", "shortcuts" => "keyboard", "startup" => "play_circle", "datetime" => "schedule", "lock" => "lock", "system" => "settings", _ => "info" }
 }
 /// sidebar section and its macOS-style tile colour for a page key
 fn section(key: &str) -> (&'static str, &'static str) {
     match key {
+        "overview" => ("Niriel", "#30d158"),
         "network" | "bluetooth" | "display" | "sound" | "power" | "input" => ("Connectivity & devices", "#0a84ff"),
         "appearance" | "wallpaper" | "glass" | "fonts" | "icons" | "layout" => ("Look & feel", "#bf5af2"),
         "bar" | "dock" | "launcher" | "notify" | "behavior" | "shortcuts" | "startup" => ("Desktop", "#ff9f0a"),
@@ -92,6 +92,7 @@ fn section(key: &str) -> (&'static str, &'static str) {
     }
 }
 const PAGES: &[(&str, &str, &str, Build)] = &[
+    ("overview", "Overview", "view-grid-symbolic", pages8::overview_page),
     ("network", "Network", "network-wireless-symbolic", pages4::network_page),
     ("bluetooth", "Bluetooth", "bluetooth-symbolic", pages4::bluetooth_page),
     ("display", "Displays", "video-display-symbolic", pages2::display_page),
@@ -114,8 +115,14 @@ const PAGES: &[(&str, &str, &str, Build)] = &[
     ("datetime", "Date & language", "preferences-system-time-symbolic", pages5::datetime_page),
     ("lock", "Lock & screensaver", "system-lock-screen-symbolic", pages5::lock_page),
     ("system", "System", "emblem-system-symbolic", pages1::system_page),
+    ("niriel", "Niriel settings", "preferences-system-symbolic", pages8::niriel_page),
     ("about", "About", "help-about-symbolic", pages1::about_page),
 ];
+
+/// a page, with a reset-to-default button on each row for the pages that edit config files
+fn build_page(p: &(&'static str, &'static str, &'static str, Build)) -> gtk::Widget {
+    if matches!(p.0, "appearance" | "glass" | "fonts" | "icons" | "layout" | "bar" | "dock" | "launcher" | "notify" | "behavior" | "input" | "lock" | "niriel") { defaults::build(p.3) } else { (p.3)() }
+}
 
 fn collect_rows(w: &gtk::Widget, page: &str, idx: usize, out: &mut Vec<(String, String, usize)>) {
     if let Some(r) = w.downcast_ref::<adw::PreferencesRow>() { let t = r.title().to_string(); if !t.is_empty() { let sub = w.downcast_ref::<adw::ActionRow>().and_then(|a| a.subtitle()).map(|s| s.to_string()).unwrap_or_default(); out.push((t, sub, idx)); } }
@@ -124,11 +131,12 @@ fn collect_rows(w: &gtk::Widget, page: &str, idx: usize, out: &mut Vec<(String, 
 
 fn main() {
     if std::env::var_os("GSK_RENDERER").is_none() { std::env::set_var("GSK_RENDERER", "cairo"); } // software renderer: ~3x less memory for a settings window
-    let start = std::env::args().nth(1).unwrap_or("appearance".into());
+    let start = std::env::args().nth(1).unwrap_or_else(pages8::start_page);
     if start == "--apply-theme" { adw::init().expect("libadwaita"); pages1::apply_theme(); return; } // for scripts: re-push scheme + accent to every surface
     let app = adw::Application::builder().application_id("local.nirisettings").flags(gtk::gio::ApplicationFlags::NON_UNIQUE).build();
     app.connect_activate(move |app| {
         apply_scheme(json_file(&app_file())["scheme"].as_str() == Some("light"));
+        gtk::Window::set_default_icon_name("niriel");
         let win = adw::ApplicationWindow::builder().application(app).title("Niriel").default_width(1000).default_height(700).build();
         let overlay = adw::ToastOverlay::new(); set_toast(overlay.clone());
         let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).hexpand(true).build();
@@ -143,53 +151,40 @@ fn main() {
             let row = gtk::ListBoxRow::builder().child(&h).build(); row.set_widget_name(key); side.append(&row);
         }
         side.set_header_func(|row, before| { let sec = section(&row.widget_name()).0; if before.map(|b| section(&b.widget_name()).0 != sec).unwrap_or(true) { let l = gtk::Label::builder().label(sec).xalign(0.0).build(); l.add_css_class("sec-head"); row.set_header(Some(&l)); } else { row.set_header(gtk::Widget::NONE); } });
-        { let (stack, built, heading) = (stack.clone(), built.clone(), heading.clone()); side.connect_row_selected(move |_, r| { let Some(r) = r else { return }; let k = r.widget_name(); if let Some(p) = PAGES.iter().find(|p| p.0 == k.as_str()) { heading.set_label(p.1); }
-            if let Some(p) = PAGES.iter().find(|p| p.0 == k.as_str()) { if built.borrow_mut().insert(p.0) { stack.add_named(&(p.3)(), Some(p.0)); } stack.set_visible_child_name(p.0); } }); }
+        { let (stack, built, heading) = (stack.clone(), built.clone(), heading.clone()); side.connect_row_selected(move |_, r| { let Some(r) = r else { return }; let k = r.widget_name().to_string(); if let Some(p) = PAGES.iter().find(|p| p.0 == k.as_str()) { heading.set_label(p.1); }
+            if let Some(p) = PAGES.iter().find(|p| p.0 == k.as_str()) { if built.borrow_mut().insert(p.0) { stack.add_named(&build_page(p), Some(p.0)); } stack.set_visible_child_name(p.0); later("lastpage", 800, move || json_set(&app_file(), "last_page", serde_json::json!(k.as_str()))); } }); }
         // search: build the pages once, collect every row title, list matches; picking one opens its page
-        let results = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).margin_start(16).margin_end(16).margin_top(12).margin_bottom(16).build(); results.add_css_class("boxed-list");
-        stack.add_named(&gtk::ScrolledWindow::builder().child(&results).build(), Some("search"));
+        let results = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).margin_start(24).margin_end(24).margin_top(12).margin_bottom(24).build();
+        stack.add_named(&gtk::ScrolledWindow::builder().child(&adw::Clamp::builder().maximum_size(1400).tightening_threshold(1000).child(&results).build()).hscrollbar_policy(gtk::PolicyType::Never).build(), Some("search"));
         let index: std::rc::Rc<std::cell::RefCell<Vec<(String, String, usize)>>> = Default::default();
         { let (stack, built, side, results, index) = (stack.clone(), built.clone(), side.clone(), results.clone(), index.clone());
           search.connect_search_changed(move |e| { let q = e.text().to_lowercase(); let q = q.trim().to_string();
             if q.is_empty() { if let Some(r) = side.selected_row() { stack.set_visible_child_name(&r.widget_name()); } return; }
             if index.borrow().is_empty() { let mut idx = index.borrow_mut();
-                for (i, p) in PAGES.iter().enumerate() { idx.push((p.1.to_string(), String::new(), i)); if matches!(p.0, "wallpaper") { continue; }
-                    if built.borrow_mut().insert(p.0) { stack.add_named(&(p.3)(), Some(p.0)); } if let Some(pg) = stack.child_by_name(p.0) { collect_rows(&pg, p.1, i, &mut idx); } } }
+                for (i, p) in PAGES.iter().enumerate() { if matches!(p.0, "wallpaper" | "overview") { continue;  }
+                    if built.borrow_mut().insert(p.0) { stack.add_named(&build_page(p), Some(p.0)); } if let Some(pg) = stack.child_by_name(p.0) { collect_rows(&pg, p.1, i, &mut idx); } } }
             while let Some(c) = results.first_child() { results.remove(&c); }
-            for (t, sub, i) in index.borrow().iter().filter(|(t, s, i)| format!("{t} {s} {}", PAGES[*i].1).to_lowercase().contains(&q)).take(40) {
-                let r = adw::ActionRow::builder().title(gtk::glib::markup_escape_text(t)).subtitle(gtk::glib::markup_escape_text(&format!("{}{}", PAGES[*i].1, if sub.is_empty() { String::new() } else { format!("  ·  {sub}") }))).activatable(true).build(); r.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-                let (side, search, i) = (side.clone(), e.clone(), *i); r.connect_activated(move |_| { search.set_text(""); side.select_row(side.row_at_index(i as i32).as_ref()); }); results.append(&r); }
+            // one group per menu, titled with its sidebar section and page
+            let open = |side: &gtk::ListBox, search: &gtk::SearchEntry, i: usize| { let (side, search) = (side.clone(), search.clone()); move |_: &adw::ActionRow| { search.set_text(""); side.select_row(side.row_at_index(i as i32).as_ref()); } };
+            let mut any = false;
+            for (i, p) in PAGES.iter().enumerate() {
+                let hits: Vec<_> = index.borrow().iter().filter(|(t, s, j)| *j == i && format!("{t} {s}").to_lowercase().contains(&q)).cloned().collect();
+                let name_hit = p.1.to_lowercase().contains(&q) || section(p.0).0.to_lowercase().contains(&q);
+                if hits.is_empty() && !name_hit { continue; }
+                any = true; let g = adw::PreferencesGroup::builder().title(format!("{}  ›  {}", section(p.0).0, p.1)).build();
+                if hits.is_empty() || name_hit { let r = adw::ActionRow::builder().title(format!("Open {}", p.1)).activatable(true).build(); r.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic")); r.connect_activated(open(&side, e, i)); g.add(&r); }
+                for (t, sub, _) in hits.iter().take(12) {
+                    let r = adw::ActionRow::builder().title(gtk::glib::markup_escape_text(t)).activatable(true).build(); if !sub.is_empty() { r.set_subtitle(&gtk::glib::markup_escape_text(sub)); }
+                    r.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic")); r.connect_activated(open(&side, e, i)); g.add(&r); }
+                results.append(&g); }
+            if !any { results.append(&adw::StatusPage::builder().title("No results").description(format!("Nothing matches “{q}”")).icon_name("system-search-symbolic").build()); }
             stack.set_visible_child_name("search"); }); }
+        { let side = side.clone(); set_goto(std::rc::Rc::new(move |k| { if let Some(i) = PAGES.iter().position(|p| p.0 == k) { side.select_row(side.row_at_index(i as i32).as_ref()); } })); }
         side.select_row(side.row_at_index(PAGES.iter().position(|p| p.0 == start).unwrap_or(0) as i32).as_ref());
         let left = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(240).build(); left.add_css_class("sidebar-pane"); left.append(&search); left.append(&gtk::ScrolledWindow::builder().child(&side).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build());
         let body = gtk::Box::new(gtk::Orientation::Horizontal, 0); body.append(&left); body.append(&gtk::Separator::new(gtk::Orientation::Vertical)); let right = gtk::Box::new(gtk::Orientation::Vertical, 0); right.set_hexpand(true); right.append(&heading); right.append(&stack); body.append(&right); overlay.set_child(Some(&body));
-        let snap = std::rc::Rc::new(std::cell::RefCell::new(snapshot()));
-        // rebuild every page so the controls show the files as they are now
-        let refresh = { let (stack, built, side, index) = (stack.clone(), built.clone(), side.clone(), index.clone()); std::rc::Rc::new(move || {
-            let keep = side.selected_row(); let mut c = stack.first_child();
-            while let Some(x) = c { c = x.next_sibling(); if stack.page(&x).name().map(|n| n != "search").unwrap_or(false) { stack.remove(&x); } }
-            built.borrow_mut().clear(); index.borrow_mut().clear(); side.unselect_all(); side.select_row(keep.as_ref()); }) };
-        let (cancel, apply, default) = (gtk::Button::with_label("Cancel"), gtk::Button::with_label("Apply"), gtk::Button::with_label("Default"));
-        apply.add_css_class("suggested-action"); default.add_css_class("destructive-action");
-        { let (win, snap) = (win.clone(), snap.clone()); cancel.connect_clicked(move |_| { for (p, t) in snap.borrow().iter() { put(p, t.as_deref()); } pages3::restart_bar(); win.close(); }); }
-        { let snap = snap.clone(); apply.connect_clicked(move |_| { *snap.borrow_mut() = snapshot(); toast("Applied"); }); }
-        { let (win, refresh) = (win.clone(), refresh.clone()); default.connect_clicked(move |_| {
-            let d = adw::AlertDialog::new(Some("Restore default settings?"), Some("Niri, bar and launcher settings go back to the shipped defaults. Cancel undoes this until you press Apply."));
-            d.add_responses(&[("no", "Keep current"), ("yes", "Restore defaults")]); d.set_response_appearance("yes", adw::ResponseAppearance::Destructive);
-            let refresh = refresh.clone(); d.connect_response(None, move |_, r| { if r != "yes" { return; }
-                for (p, def) in managed() { put(&p, def); } pages3::restart_bar(); refresh(); toast("Defaults loaded: Apply to keep, Cancel to undo"); });
-            d.present(Some(&win)); }); }
-        let actions = gtk::Box::builder().spacing(8).margin_top(8).margin_bottom(8).margin_start(14).margin_end(14).build();
-        actions.append(&default); actions.append(&gtk::Box::builder().hexpand(true).build()); actions.append(&cancel); actions.append(&apply);
-        { let (snap, closing) = (snap.clone(), std::rc::Rc::new(std::cell::Cell::new(false)));
-          win.connect_close_request(move |w| {
-            if closing.get() || snap.borrow().iter().all(|(p, t)| std::fs::read_to_string(p).ok() == *t) { return gtk::glib::Propagation::Proceed; }
-            let d = adw::AlertDialog::new(Some("Keep your changes?"), Some("They are already active, but not applied yet. Discard puts everything back."));
-            d.add_responses(&[("discard", "Discard"), ("keep", "Apply")]); d.set_response_appearance("keep", adw::ResponseAppearance::Suggested); d.set_default_response(Some("keep"));
-            let (w2, snap, closing) = (w.clone(), snap.clone(), closing.clone());
-            d.connect_response(None, move |_, r| { if r == "discard" { for (p, t) in snap.borrow().iter() { put(p, t.as_deref()); } pages3::restart_bar(); } closing.set(true); w2.close(); });
-            d.present(Some(w)); gtk::glib::Propagation::Stop }); }
-        let tv = adw::ToolbarView::new(); tv.add_bottom_bar(&actions); tv.add_top_bar(&adw::HeaderBar::builder().title_widget(&gtk::Label::new(Some("Niriel"))).build()); tv.set_content(Some(&overlay)); win.set_content(Some(&tv)); win.present();
+        let tv = adw::ToolbarView::new(); let brand = gtk::Box::builder().spacing(8).build(); let logo = gtk::Image::from_icon_name("niriel"); logo.set_pixel_size(20); brand.append(&logo); brand.append(&gtk::Label::builder().label("Niriel").css_classes(["heading"]).build());
+        tv.add_top_bar(&adw::HeaderBar::builder().title_widget(&brand).build()); tv.set_content(Some(&overlay)); win.set_content(Some(&tv)); win.present();
         gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(1200), || READY.with(|r| r.set(true)));
     });
     app.run_with_args::<&str>(&[]);

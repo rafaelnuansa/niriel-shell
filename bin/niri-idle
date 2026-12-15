@@ -5,7 +5,7 @@ s="$HOME/.config/nirisettings/settings.json"
 g() { v=$(jq -r ".idle.$1 // empty" "$s" 2>/dev/null); echo "${v:-$2}"; }
 lock=$(g lock 5); off=$(g screen_off 10); sus=$(g suspend 0)
 set -- -w
-[ "$lock" -gt 0 ] && set -- "$@" timeout $((lock * 60)) 'swaylock -f'
+[ "$lock" -gt 0 ] && set -- "$@" timeout $((lock * 60)) 'pidof hyprlock || hyprlock'
 [ "$off" -gt 0 ] && set -- "$@" timeout $((off * 60)) 'niri msg action power-off-monitors' resume 'niri msg action power-on-monitors'
 [ "$sus" -gt 0 ] && set -- "$@" timeout $((sus * 60)) 'systemctl suspend'
-exec swayidle "$@" before-sleep 'swaylock -f'
+exec swayidle "$@" before-sleep 'pidof hyprlock || hyprlock'

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Niriel Settings
+Comment=Settings for the Niriel desktop
+Exec=nirisettings
+Icon=niriel
+Categories=Settings;DesktopSettings;
+StartupWMClass=local.nirisettings

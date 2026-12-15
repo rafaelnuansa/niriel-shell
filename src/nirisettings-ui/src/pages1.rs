@@ -47,7 +47,7 @@ fn accent_group() -> adw::PreferencesGroup {
         let b = gtk::ToggleButton::builder().tooltip_text(name).halign(gtk::Align::Center).build(); b.add_css_class("swatch");
         let p = gtk::CssProvider::new(); p.load_from_data(&format!("button {{ background: {hex}; }}")); b.style_context().add_provider(&p, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
         b.set_active(cur == hex); all.borrow_mut().push((hex.to_string(), b.clone())); let _ = &first;
-        let all2 = all.clone(); b.connect_clicked(move |b| { if !ready() { return; } for (h, o) in all2.borrow().iter() { o.set_active(o == b && !h.is_empty()); } json_set(&app_file(), "accent", serde_json::json!(hex)); apply_theme(); toast("Accent changed · press Apply to keep"); });
+        let all2 = all.clone(); b.connect_clicked(move |b| { if !ready() { return; } for (h, o) in all2.borrow().iter() { o.set_active(o == b && !h.is_empty()); } json_set(&app_file(), "accent", serde_json::json!(hex)); apply_theme(); toast("Saved"); });
         flow.append(&b);
     }
     let r = adw::PreferencesRow::new(); r.set_activatable(false); r.set_child(Some(&flow));
@@ -140,10 +140,10 @@ pub fn glass_page() -> gtk::Widget {
         group("Frosted glass", Some("Blur the wallpaper and windows behind see-through surfaces. Only visible when opacity is below 100."), &[&sp("Blur strength", "Higher = frostier, a bit heavier on the GPU", 1.0, 10.0, 1.0, 5), &sp("Grain", "Fine noise that makes the glass look real, in %", 0.0, 10.0, 1.0, 6), &sp("Colour boost", "Saturation of what shows through, in %", 100.0, 200.0, 10.0, 7)]),
         group("Where to use it", None, &[&sw("Top bar", None, 0), &sw("App launcher", None, 1), &sw("Popups", Some("Wi-Fi, volume, calendar and other panels"), 2), &sw("Notifications", None, 3), &sw("Windows", Some("Blur behind transparent windows such as the terminal"), 4)]),
         group("Opacity", Some("100 = solid, lower = more see-through"), &[
-            &w(&scale_row("Top bar", None, 20.0, 100.0, 5.0, bar_a, move |v| { json_set(&app_file(), "bar_alpha", serde_json::json!(v / 100.0)); pages3::bar_theme_write(); toast("Changed · press Apply to keep"); })),
-            &w(&scale_row("App launcher", None, 20.0, 100.0, 5.0, fz_a, move |v| { let b = ini_get(&fz2, "colors", "background", "1e1e1ed9"); ini_set(&fz2, "colors", "background", &format!("{}{:02x}", &b[..6], (v * 2.55).round() as u8)); toast("Changed · press Apply to keep"); })),
-            &w(&scale_row("Popups", None, 20.0, 100.0, 5.0, pop_a, move |v| { json_set(&wbp2, "opacity", serde_json::json!(v / 100.0)); toast("Changed · press Apply to keep"); })),
-            &w(&scale_row("Notifications", None, 20.0, 100.0, 5.0, mk_a, move |v| { json_set(&wbp3, "notif_opacity", serde_json::json!(v / 100.0)); toast("Changed · press Apply to keep"); }))])])
+            &w(&scale_row("Top bar", None, 20.0, 100.0, 5.0, bar_a, move |v| { json_set(&app_file(), "bar_alpha", serde_json::json!(v / 100.0)); pages3::bar_theme_write(); toast("Saved"); })),
+            &w(&scale_row("App launcher", None, 20.0, 100.0, 5.0, fz_a, move |v| { let b = ini_get(&fz2, "colors", "background", "1e1e1ed9"); ini_set(&fz2, "colors", "background", &format!("{}{:02x}", &b[..6], (v * 2.55).round() as u8)); toast("Saved"); })),
+            &w(&scale_row("Popups", None, 20.0, 100.0, 5.0, pop_a, move |v| { json_set(&wbp2, "opacity", serde_json::json!(v / 100.0)); toast("Saved"); })),
+            &w(&scale_row("Notifications", None, 20.0, 100.0, 5.0, mk_a, move |v| { json_set(&wbp3, "notif_opacity", serde_json::json!(v / 100.0)); toast("Saved"); }))])])
 }
 
 // ---------- Mouse & keyboard ----------
@@ -225,21 +225,70 @@ pub fn startup_page() -> gtk::Widget {
 }
 
 // ---------- Shortcuts ----------
+/// Opens a small window that waits for a key combination and hands it to `done` in niri's spelling ("Super+Shift+T").
+/// While it is open the compositor's own shortcuts are suspended, so combos that are already bound can be recorded.
+fn capture_key(parent: &impl IsA<gtk::Widget>, title: &str, done: impl Fn(String) + 'static) {
+    let d = adw::Dialog::builder().title(title).content_width(380).build();
+    let l = gtk::Label::builder().label("Press the keys you want to use\n\nEsc cancels").justify(gtk::Justification::Center).margin_top(36).margin_bottom(36).margin_start(24).margin_end(24).build(); l.add_css_class("title-3");
+    d.set_child(Some(&l));
+    let kc = gtk::EventControllerKey::new(); kc.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let d2 = d.clone();
+    kc.connect_key_pressed(move |_, key, code, st| {
+        let n = key.name().map(|n| n.to_string()).unwrap_or_default();
+        if ["Shift_", "Control_", "Alt_", "Super_", "Meta_", "Hyper_", "ISO_Level", "Caps_Lock", "Num_Lock"].iter().any(|p| n.starts_with(p)) { return gtk::glib::Propagation::Stop; } // wait for the real key
+        let mut mods = vec![]; for (m, name) in [(gtk::gdk::ModifierType::SUPER_MASK, "Super"), (gtk::gdk::ModifierType::CONTROL_MASK, "Ctrl"), (gtk::gdk::ModifierType::ALT_MASK, "Alt"), (gtk::gdk::ModifierType::SHIFT_MASK, "Shift")] { if st.contains(m) { mods.push(name); } }
+        if key == gtk::gdk::Key::Escape && mods.is_empty() { d2.close(); return gtk::glib::Propagation::Stop; }
+        // the key without Shift, so Shift+1 is recorded as Shift+1 and not as "exclam"
+        let base = gtk::gdk::Display::default().and_then(|dp| dp.map_keycode(code)).and_then(|v| v.into_iter().find(|(k, _)| k.group() == 0 && k.level() == 0).map(|(_, v)| v)).unwrap_or(key);
+        let name = base.name().map(|n| n.to_string()).unwrap_or(n); let name = if name.chars().count() == 1 { name.to_uppercase() } else { name };
+        mods.push(&name); done(mods.join("+")); d2.close(); gtk::glib::Propagation::Stop });
+    d.add_controller(kc); d.present(Some(parent));
+    if let Some(t) = parent.root().and_then(|r| r.surface()).and_then(|s| s.downcast::<gtk::gdk::Toplevel>().ok()) { t.inhibit_system_shortcuts(None::<&gtk::gdk::Event>); d.connect_closed(move |_| t.restore_system_shortcuts()); }
+}
+fn keycap_text(k: &str) -> String { k.replace("Mod+", "Super+").replace('+', " + ") }
+fn kdl_str(s: &str) -> String { s.replace('\\', "\\\\").replace('"', "\\\"") }
 pub fn shortcuts_page() -> gtk::Widget {
     let t = read(); let (s, e) = block(&t, "binds").unwrap_or((0, 0));
-    let search = gtk::SearchEntry::builder().placeholder_text("Search shortcuts").margin_top(12).margin_start(16).margin_end(16).build();
+    let search = gtk::SearchEntry::builder().placeholder_text("Search shortcuts").hexpand(true).build();
+    let add = gtk::Button::with_label("Add shortcut"); add.add_css_class("suggested-action");
+    let top = gtk::Box::builder().spacing(8).margin_top(12).margin_start(16).margin_end(16).build(); top.append(&search); top.append(&add);
+    let hint = gtk::Label::builder().label("Click a key combination to change it").xalign(0.0).margin_start(18).margin_top(6).css_classes(["dim-label"]).build();
     let lst = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).margin_start(16).margin_end(16).margin_top(10).margin_bottom(16).build(); lst.add_css_class("boxed-list");
-    for m in re(r#"(?m)^[ \t]*([\w+]+)((?:[ \t]+[\w-]+=(?:"[^"]*"|\w+))*)[ \t]*\{([^}]*)\}"#).captures_iter(&t[s..e]) {
+    let add_row = { let lst = lst.clone(); move |key: String, desc: String| {
+        let cur = Rc::new(RefCell::new(key)); let r = ar(&desc, None);
+        let cap = gtk::Button::builder().label(keycap_text(&cur.borrow())).valign(gtk::Align::Center).tooltip_text("Change the shortcut").build(); cap.add_css_class("keycap"); cap.add_css_class("flat"); r.add_suffix(&cap);
+        r.set_widget_name(&format!("{} {desc}", keycap_text(&cur.borrow())).to_lowercase()); lst.append(&r);
+        let (cap2, r2) = (cap.clone(), r.clone());
+        cap.connect_clicked(move |b| { let (cur, cap, r, desc) = (cur.clone(), cap2.clone(), r2.clone(), desc.clone());
+            capture_key(b, &format!("New shortcut for “{desc}”"), move |new| {
+                let old = cur.borrow().clone(); if new == old.replace("Mod+", "Super+") { return; }
+                let (o, n) = (old.clone(), new.clone());
+                let ok = edit(move |t| { let Some((s, e)) = block(t, "binds") else { return t.to_string() }; let r = re(&format!(r"(?m)^([ \t]*){}([ \t]+[\w-]+=|[ \t]*\{{)", esc(&o)));
+                    format!("{}{}{}", &t[..s], rep(&t[s..e], &r, |m| format!("{}{}{}", &m[1], n, &m[2])), &t[e..]) });
+                if ok { *cur.borrow_mut() = new.clone(); cap.set_label(&keycap_text(&new)); r.set_widget_name(&format!("{} {desc}", keycap_text(&new)).to_lowercase()); } }); });
+    } };
+    for m in re(r#"(?m)^[ \t]*([\w+]+)((?:[ \t]+[\w-]+=(?:"[^"]*"|\w+))*)[ \t]*\{([^}]*)\}"#).captures_iter(&t[s + t[s..e].find('{').map(|i| i + 1).unwrap_or(0)..e]) {
         let act = m[3].trim().trim_end_matches(';').trim().to_string();
         let desc = if let Some(c) = re(r#"hotkey-overlay-title="([^"]*)""#).captures(&m[2]) { c[1].to_string() }
             else if act.starts_with("spawn") { format!("Run {}", re(r"^spawn(-sh)?\s+").replace(&act, "").replace("\" \"", " ").trim_matches('"')) }
             else { let a = act.replace('-', " "); let mut c = a.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() };
-        let key = m[1].replace("Mod+", "Super+").replace('+', " + "); let r = ar(&desc, None); let cap = gtk::Label::builder().label(&key).valign(gtk::Align::Center).build(); cap.add_css_class("keycap"); r.add_suffix(&cap);
-        r.set_widget_name(&format!("{key} {desc}").to_lowercase()); lst.append(&r);
+        add_row(m[1].to_string(), desc);
     }
     { let s2 = search.clone(); lst.set_filter_func(move |r| r.widget_name().contains(&s2.text().to_lowercase())); }
     { let l2 = lst.clone(); search.connect_search_changed(move |_| l2.invalidate_filter()); }
-    let sw = gtk::ScrolledWindow::builder().vexpand(true).child(&lst).build(); let b = gtk::Box::new(gtk::Orientation::Vertical, 0); b.append(&search); b.append(&sw); b.upcast()
+    { let add_row = add_row.clone(); add.connect_clicked(move |b| {
+        let name = adw::EntryRow::builder().title("Name").build(); let cmd = adw::EntryRow::builder().title("Command to run").build(); let keyrow = ar("Keys", Some("Not set")); let pick = gtk::Button::builder().label("Set…").valign(gtk::Align::Center).build(); keyrow.add_suffix(&pick);
+        let chosen: Rc<RefCell<String>> = Default::default();
+        { let (chosen, keyrow) = (chosen.clone(), keyrow.clone()); pick.connect_clicked(move |b| { let (chosen, keyrow) = (chosen.clone(), keyrow.clone()); capture_key(b, "New shortcut", move |k| { keyrow.set_subtitle(&keycap_text(&k)); *chosen.borrow_mut() = k; }); }); }
+        let lb = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build(); lb.add_css_class("boxed-list"); lb.append(&name); lb.append(&cmd); lb.append(&keyrow);
+        let d = adw::AlertDialog::new(Some("Add a shortcut"), Some("Runs a command when you press the keys")); d.set_extra_child(Some(&lb)); d.add_responses(&[("cancel", "Cancel"), ("add", "Add")]); d.set_response_appearance("add", adw::ResponseAppearance::Suggested);
+        let add_row = add_row.clone(); d.connect_response(None, move |_, r| { if r != "add" { return; }
+            let (key, title, command) = (chosen.borrow().clone(), name.text().to_string(), cmd.text().to_string()); if key.is_empty() || command.trim().is_empty() { toast("Needs a command and keys"); return; }
+            let title = if title.trim().is_empty() { format!("Run {command}") } else { title };
+            let line = format!("    {key} hotkey-overlay-title=\"{}\" {{ spawn-sh \"{}\"; }}\n", kdl_str(&title), kdl_str(&command));
+            if edit(move |t| { let Some((_, e)) = block(t, "binds") else { return t.to_string() }; format!("{}{}{}", &t[..e - 1], line, &t[e - 1..]) }) { add_row(key, title); } });
+        d.present(Some(b)); }); }
+    let sw = gtk::ScrolledWindow::builder().vexpand(true).child(&lst).build(); let b = gtk::Box::new(gtk::Orientation::Vertical, 0); b.append(&top); b.append(&hint); b.append(&sw); b.upcast()
 }
 
 // ---------- System ----------
@@ -316,7 +365,7 @@ fn apply_fonts(ui: &str, ui_sz: i64, mono: &str, mono_sz: i64) {
 pub fn launcher_page() -> gtk::Widget {
     let h = home(); let fz = format!("{h}/.config/fuzzel/fuzzel.ini"); // settings file shared with the launcher
     let lay = { let cur = json_file(&app_file())["launcher_layout"].as_str() == Some("grid");
-        combo_row("Layout", Some("Rows with descriptions, or a grid of big icons"), &["List", "Grid"], cur as u32, |i| { let mut o = json_file(&app_file()); o["launcher_layout"] = serde_json::json!(if i == 1 { "grid" } else { "list" }); let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&o).unwrap_or_default()); toast("Changed · press Apply to keep"); }) };
+        combo_row("Layout", Some("Rows with descriptions, or a grid of big icons"), &["List", "Grid"], cur as u32, |i| { let mut o = json_file(&app_file()); o["launcher_layout"] = serde_json::json!(if i == 1 { "grid" } else { "list" }); let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&o).unwrap_or_default()); toast("Saved"); }) };
     let g1 = group("App launcher", Some("Opens with Super+Space or Super+D"), &[&w(&action_row("Try it", Some("Open the launcher now"), "Open", || spawn(&["rslauncher"]))), &w(&lay)]);
     let fzg = { let fz = fz.clone(); move |k: &str, d: &str| ini_get(&fz, "main", k, d) };
     // (key, title, sub, lo, hi, default, section)
@@ -326,11 +375,11 @@ pub fn launcher_page() -> gtk::Widget {
     for (key, title, sub, lo, hi, d, sec) in spec {
         let v = if key == "size" { re(r"size=(\d+)").captures(&fzg("font", "x:size=14")).and_then(|m| m[1].parse().ok()).unwrap_or(14.0) } else { ini_get(&fz, sec, key, d).parse::<f64>().unwrap_or(d.parse().unwrap()) };
         let fz2 = fz.clone(); let r = spin_row(title, sub, lo, hi, 1.0, 0, v, move |v| { let v = v as i64;
-            if key == "size" { let f = ini_get(&fz2, "main", "font", "Maple Mono:size=14"); ini_set(&fz2, "main", "font", &rep(&f, &re(r"size=\d+"), |_| format!("size={v}"))); } else { ini_set(&fz2, sec, key, &v.to_string()); if key == "radius" { glass_write(&glass_read()); } } toast("Changed · press Apply to keep"); });
+            if key == "size" { let f = ini_get(&fz2, "main", "font", "Maple Mono:size=14"); ini_set(&fz2, "main", "font", &rep(&f, &re(r"size=\d+"), |_| format!("size={v}"))); } else { ini_set(&fz2, sec, key, &v.to_string()); if key == "radius" { glass_write(&glass_read()); } } toast("Saved"); });
         spins.borrow_mut().push((key.to_string(), r.clone())); ctrl.push(w(&r));
     }
-    let icons = { let fz2 = fz.clone(); switch_row("App icons", Some("Hide them for a denser list"), fzg("icons-enabled", "yes") != "no", move |on| { ini_set(&fz2, "main", "icons-enabled", if on { "yes" } else { "no" }); toast("Changed · press Apply to keep"); }) };
-    let anchor = fzg("anchor", "top"); let pos = { let fz2 = fz.clone(); combo_row("Position", Some("Where the launcher appears"), &["Top", "Center", "Bottom"], match anchor.as_str() { "center" => 1, "bottom" => 2, _ => 0 }, move |i| { ini_set(&fz2, "main", "anchor", ["top", "center", "bottom"][i as usize]); toast("Changed · press Apply to keep"); }) };
+    let icons = { let fz2 = fz.clone(); switch_row("App icons", Some("Hide them for a denser list"), fzg("icons-enabled", "yes") != "no", move |on| { ini_set(&fz2, "main", "icons-enabled", if on { "yes" } else { "no" }); toast("Saved"); }) };
+    let anchor = fzg("anchor", "top"); let pos = { let fz2 = fz.clone(); combo_row("Position", Some("Where the launcher appears"), &["Top", "Center", "Bottom"], match anchor.as_str() { "center" => 1, "bottom" => 2, _ => 0 }, move |i| { ini_set(&fz2, "main", "anchor", ["top", "center", "bottom"][i as usize]); toast("Saved"); }) };
     let presets: [(&str, [i64; 8], bool); 3] = [("Compact", [30, 6, 24, 12, 12, 4, 14, 10], false), ("Comfortable", [46, 7, 34, 14, 18, 10, 20, 16], true), ("Large", [56, 9, 40, 16, 22, 12, 26, 20], true)];
     let pre = { let (spins, icons) = (spins.clone(), icons.clone()); combo_row("Size preset", Some("Pick a starting point, then fine-tune below"), &["Custom", "Compact", "Comfortable", "Large"], 0, move |i| { if i == 0 { return; } let (_, vals, ic) = &presets[i as usize - 1]; icons.set_active(*ic); for (n, (_, sp)) in spins.borrow().iter().enumerate() { sp.set_value(vals[n] as f64); } }) };
     let g2 = group("Look", Some("Transparency is under Glass."), &[&w(&pre), &w(&pos), &w(&icons)]);

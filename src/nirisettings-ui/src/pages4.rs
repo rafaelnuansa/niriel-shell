@@ -94,9 +94,9 @@ pub fn notify_page() -> gtk::Widget {
     let f = format!("{}/.config/wbpanel/config.json", home()); let j = json_file(&f);
     let pos = ["top-right", "top-left", "bottom-right", "bottom-left"]; let cur = j["notif_pos"].as_str().unwrap_or("top-right");
     let (f1, f2, f3) = (f.clone(), f.clone(), f.clone());
-    let place = combo_row("Position", Some("Where popups appear"), &["Top right", "Top left", "Bottom right", "Bottom left"], pos.iter().position(|p| *p == cur).unwrap_or(0) as u32, move |i| { json_set(&f1, "notif_pos", serde_json::json!(pos[i as usize])); toast("Changed · press Apply to keep"); spawn(&["notify-send", "-a", "Niriel", "Position changed", "Notifications will appear here"]); });
-    let secs = spin_row("Show for", Some("Seconds before a popup goes away (urgent ones stay)"), 2.0, 30.0, 1.0, 0, j["notif_timeout"].as_f64().unwrap_or(6.0), move |v| { json_set(&f2, "notif_timeout", serde_json::json!(v)); toast("Changed · press Apply to keep"); });
-    let op = scale_row("Opacity", Some("100 = solid, lower = more see-through"), 20.0, 100.0, 5.0, (j["notif_opacity"].as_f64().unwrap_or(0.9) * 100.0).round(), move |v| { json_set(&f3, "notif_opacity", serde_json::json!(v / 100.0)); toast("Changed · press Apply to keep"); });
+    let place = combo_row("Position", Some("Where popups appear"), &["Top right", "Top left", "Bottom right", "Bottom left"], pos.iter().position(|p| *p == cur).unwrap_or(0) as u32, move |i| { json_set(&f1, "notif_pos", serde_json::json!(pos[i as usize])); toast("Saved"); spawn(&["notify-send", "-a", "Niriel", "Position changed", "Notifications will appear here"]); });
+    let secs = spin_row("Show for", Some("Seconds before a popup goes away (urgent ones stay)"), 2.0, 30.0, 1.0, 0, j["notif_timeout"].as_f64().unwrap_or(6.0), move |v| { json_set(&f2, "notif_timeout", serde_json::json!(v)); toast("Saved"); });
+    let op = scale_row("Opacity", Some("100 = solid, lower = more see-through"), 20.0, 100.0, 5.0, (j["notif_opacity"].as_f64().unwrap_or(0.9) * 100.0).round(), move |v| { json_set(&f3, "notif_opacity", serde_json::json!(v / 100.0)); toast("Saved"); });
     page(&[group("Popups", None, &[&w(&place), &w(&secs), &w(&op), &w(&action_row("Send a test", None, "Send", || spawn(&["notify-send", "-a", "Niriel", "Hello", "This is how a notification looks"])))]),
         group("Control center", Some("Opens from the bell in the top bar, or with Super+N"), &[&w(&action_row("Open control center", None, "Open", || spawn(&["rsnotify", "toggle"])))])])
 }

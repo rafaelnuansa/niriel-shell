@@ -5,7 +5,7 @@ use gtk4 as gtk;
 use libadwaita as adw;
 use serde_json::Value;
 
-fn changed() { toast("Changed · press Apply to keep"); }
+fn changed() { toast("Saved"); }
 /// (name, description, is default) of every sink ("sinks") or source ("sources") without monitors.
 fn devices(kind: &str) -> Vec<(String, String, bool)> {
     let def = run(&["pactl", if kind == "sinks" { "get-default-sink" } else { "get-default-source" }]);
@@ -41,7 +41,18 @@ pub fn power_page() -> gtk::Widget {
         let health = if design > 0.0 { format!("{:.0}% of original capacity", full / design * 100.0) } else { "unknown".into() };
         let rate: f64 = bat("power_now").parse().unwrap_or(0.0) / 1e6; let lim = bat("charge_control_end_threshold");
         let mut rows = vec![w(&ar("Charge", Some(&format!("{cap}% · {st}")))), w(&ar("Battery health", Some(&health))), w(&ar("Power draw", Some(&format!("{rate:.1} W"))))];
-        if !lim.is_empty() { rows.push(w(&ar("Charge limit", Some(&format!("{lim}% · set it with a udev rule or your firmware"))))); }
+        if !lim.is_empty() {
+            let f = "/sys/class/power_supply/BAT0/charge_control_end_threshold";
+            if std::fs::OpenOptions::new().write(true).open(f).is_ok() {
+                // in the "defaults" capture (QUIET) the default is 100: no limit
+                let cur = json_file(&app_file())["charge_limit"].as_f64().unwrap_or(if QUIET.with(|q| q.get()) { 100.0 } else { lim.parse().unwrap_or(100.0) });
+                rows.push(w(&spin_row("Charge limit", Some("Stop charging at this level so the battery lasts longer. 80% suits everyday use, 100% = no limit"), 50.0, 100.0, 5.0, 0, cur,
+                    move |v| { if std::fs::write(f, (v as i64).to_string()).is_ok() { json_set(&app_file(), "charge_limit", serde_json::json!(v as i64)); changed(); } else { toast("Could not change the charge limit"); } })));
+            } else {
+                rows.push(w(&action_row("Charge limit", Some(&format!("Now {lim}%. Allow Niriel to change it (asks for your password once)")), "Allow", move || {
+                    spawn(&["pkexec", "sh", "-c", &format!("printf 'z {f} 0664 root wheel -\\n' > /etc/tmpfiles.d/niriel-battery.conf && systemd-tmpfiles --create /etc/tmpfiles.d/niriel-battery.conf")]); toast("Reopen this page after approving"); })));
+            }
+        }
         groups.push(group("Battery", None, &rows.iter().collect::<Vec<_>>()));
     }
     groups.push(group("When to sleep", None, &[&w(&action_row("Lock, screen off and suspend times", Some("Set in Lock & screensaver"), "Open", || spawn(&["nirisettings", "lock"])))]));
