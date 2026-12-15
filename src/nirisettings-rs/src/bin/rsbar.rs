@@ -284,6 +284,16 @@ fn tray_widget(cfg: &Value) -> gtk::Widget {
     bx.upcast()
 }
 
+/// icon of an app from its niri app_id: desktop file first, then the icon theme
+fn app_icon(app: &str) -> Option<gio::Icon> {
+    thread_local! { static CACHE: std::cell::RefCell<std::collections::HashMap<String, Option<gio::Icon>>> = Default::default(); }
+    if let Some(hit) = CACHE.with(|c| c.borrow().get(app).cloned()) { return hit; }
+    let low = app.to_lowercase(); let mut found: Option<gio::Icon> = None;
+    for id in [app.to_string(), low.clone(), format!("{app}.desktop"), format!("{low}.desktop")] { if let Some(d) = gio::DesktopAppInfo::new(&if id.ends_with(".desktop") { id } else { format!("{id}.desktop") }) { found = gio::prelude::AppInfoExt::icon(&d); if found.is_some() { break; } } }
+    if found.is_none() { found = gio::AppInfo::all().into_iter().find(|a| a.id().map(|i| i.to_lowercase().trim_end_matches(".desktop") == low).unwrap_or(false) || a.commandline().and_then(|c| c.file_name().map(|e| e.to_string_lossy().to_lowercase())).map(|c| c.split_whitespace().next().unwrap_or("") == low).unwrap_or(false)).and_then(|a| a.icon()); }
+    if found.is_none() { if let Some(t) = gtk::IconTheme::default() { if t.has_icon(&low) { found = Some(gio::ThemedIcon::new(&low).upcast()); } } }
+    CACHE.with(|c| c.borrow_mut().insert(app.to_string(), found.clone())); found
+}
 fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
     let base = id.split('#').next().unwrap_or(id);
     let conf = cfg.get(id).or_else(|| cfg.get(base)).cloned().unwrap_or(Value::Null);
@@ -356,10 +366,19 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
                 let out = arr.iter().filter_map(|w| w["output"].as_str()).min().unwrap_or("").to_string();
                 let mut list: Vec<&Value> = arr.iter().filter(|w| w["output"].as_str().unwrap_or("") == out).collect(); list.sort_by_key(|w| w["idx"].as_i64().unwrap_or(0));
                 for c in bx2.children() { bx2.remove(&c); }
+                let wins = if f == "apps" { niri_json("windows") } else { Value::Null };
                 for w in list {
                     let idx = w["idx"].as_i64().unwrap_or(0); let active = w["is_active"].as_bool().unwrap_or(false) || w["is_focused"].as_bool().unwrap_or(false);
                     let txt = if f.is_empty() { String::new() } else { f.replace("{index}", &idx.to_string()).replace("{icon}", if active { &ia } else { &id_ }) };
-                    let b = gtk::Button::with_label(&txt); b.set_relief(gtk::ReliefStyle::None); b.set_can_focus(false);
+                    let b = if f == "apps" {
+                        // the workspace shows the icons of the apps on it (a dot when it is empty)
+                        let wid = w["id"].as_i64().unwrap_or(-1); let b = gtk::Button::new(); let row = gtk::Box::new(gtk::Orientation::Horizontal, 3);
+                        let apps: Vec<String> = wins.as_array().map(|a| a.iter().filter(|x| x["workspace_id"].as_i64() == Some(wid)).filter_map(|x| x["app_id"].as_str().map(String::from)).collect()).unwrap_or_default();
+                        for app in apps.iter().take(3) { let img = gtk::Image::new(); img.set_pixel_size(16); match app_icon(app) { Some(ic) => img.set_from_gicon(&ic, gtk::IconSize::Button), None => img.set_from_icon_name(Some("application-x-executable"), gtk::IconSize::Button) } row.pack_start(&img, false, false, 0); }
+                        if apps.len() > 3 { let more = gtk::Label::new(Some(&format!("+{}", apps.len() - 3))); more.style_context().add_class("more"); row.pack_start(&more, false, false, 0); }
+                        if apps.is_empty() { row.pack_start(&gtk::Label::new(Some(if active { if ia.is_empty() { "●" } else { &ia } } else if id_.is_empty() { "○" } else { &id_ })), false, false, 0); }
+                        b.add(&row); b
+                    } else { gtk::Button::with_label(&txt) }; b.set_relief(gtk::ReliefStyle::None); b.set_can_focus(false);
                     if active { b.style_context().add_class("active"); b.style_context().add_class("focused"); }
                     b.connect_clicked(move |_| spawn(&format!("niri msg action focus-workspace {idx}"))); bx2.pack_start(&b, false, false, 0);
                 }

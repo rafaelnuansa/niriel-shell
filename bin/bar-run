@@ -1,5 +1,4 @@
 #!/bin/sh
-# (Re)starts the native Rust top bar.
-pkill -x rsbar
-sleep 0.3
-exec rsbar
+# (Re)starts the native Rust bar. Serialised with flock so several quick restarts (a style change fires a few) never leave two bars behind.
+lock="${XDG_RUNTIME_DIR:-/tmp}/bar-run.lock"
+exec flock -o "$lock" sh -c 'pkill -x rsbar; sleep 0.3; setsid rsbar </dev/null >/dev/null 2>&1 &'

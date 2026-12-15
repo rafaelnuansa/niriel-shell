@@ -57,6 +57,7 @@ fn ws_css(d: &Ws) -> String {
     let extra = match d.style.as_str() {
         "pill" => format!("#workspaces button {{ font-size: 1px; padding: 0 {}px; margin: {mm}px {h}px; background: rgba(230,224,233,.4); }}\n#workspaces button.active, #workspaces button.focused {{ padding: 0 {}px; background: {c}; }}\n", s / 2, (sa as f64 * 1.5) as i64),
         "numbers" => format!("#workspaces button {{ font-size: {}px; padding: 0 {}px; margin: 3px {h}px; }}\n#workspaces button.active, #workspaces button.focused {{ background: {c}; color: #1d1b20; font-weight: bold; font-size: {}px; }}\n", s + 2, s - 2, sa + 2),
+        "apps" => format!("#workspaces button {{ font-size: {s}px; padding: 2px 7px; margin: 3px {h}px; border-radius: 12px; }}\n#workspaces button image {{ opacity: .6; }}\n#workspaces button.active, #workspaces button.focused {{ background: alpha({c}, 0.28); }}\n#workspaces button.active image, #workspaces button.focused image {{ opacity: 1; }}\n#workspaces button .more {{ font-size: 10px; }}\n"),
         "lines" => format!("#workspaces button {{ font-size: 1px; border-radius: 0; padding: 0 {s}px; margin: 0 {h}px; box-shadow: inset 0 -3px rgba(230,224,233,.45); }}\n#workspaces button.active, #workspaces button.focused {{ padding: 0 {}px; box-shadow: inset 0 -3px {c}; }}\n", (sa as f64 * 1.8) as i64),
         _ => format!("#workspaces button.active, #workspaces button.focused {{ color: {c}; font-size: {sa}px; }}\n") };
     format!("/* ws: style={} size={s} sa={sa} gap={g} anim={} color={c} ia={} ib={} */\n{base}{extra}", d.style, d.anim, d.ia, d.ib)
@@ -64,7 +65,7 @@ fn ws_css(d: &Ws) -> String {
 fn ws_write(d: &Ws) {
     let mut css = re(r"(?s)/\* ws-begin \*/.*?/\* ws-end \*/\n?").replace(&rd(&bar_css()), "").into_owned(); css = re(r"(?m)^#workspaces button[^\n]*\n").replace_all(&css, "").into_owned();
     write_file(&bar_css(), &format!("{}\n\n/* ws-begin */\n{}/* ws-end */\n", css.trim_end_matches('\n'), ws_css(d)));
-    let fmt: String = match d.style.as_str() { "dots" => { let g = |h: &str| u32::from_str_radix(h, 16).ok().and_then(char::from_u32).map(String::from).unwrap_or_default(); format!(r#"{{ "format": "{{icon}}", "format-icons": {{ "default": "{}", "active": "{}", "focused": "{}" }} }}"#, g(&d.ib), g(&d.ia), g(&d.ia)) }, "numbers" => r#"{ "format": "{index}" }"#.to_string(), _ => r#"{ "format": "" }"#.to_string() };
+    let fmt: String = match d.style.as_str() { "dots" => { let g = |h: &str| u32::from_str_radix(h, 16).ok().and_then(char::from_u32).map(String::from).unwrap_or_default(); format!(r#"{{ "format": "{{icon}}", "format-icons": {{ "default": "{}", "active": "{}", "focused": "{}" }} }}"#, g(&d.ib), g(&d.ia), g(&d.ia)) }, "numbers" => r#"{ "format": "{index}" }"#.to_string(), "apps" => r#"{ "format": "apps", "format-icons": { "default": "○", "active": "●" } }"#.to_string(), _ => r#"{ "format": "" }"#.to_string() };
     write_file(&bar_cfg(), &rep(&rd(&bar_cfg()), &re(r#"("niri/workspaces": )\{[^\n]*\}(,?)\n"#), |m| format!("{}{}{}\n", &m[1], fmt, &m[2]))); restart_bar(); toast("Changed · press Apply to keep");
 }
 
@@ -246,8 +247,8 @@ pub fn bar_page() -> gtk::Widget {
     // workspace dots
     let d = Rc::new(RefCell::new(ws_read()));
     let upd = { let d = d.clone(); move |f: Box<dyn Fn(&mut Ws)>| { if !ready() { return; } f(&mut d.borrow_mut()); let d = d.clone(); later("ws", 500, move || ws_write(&d.borrow())); } }; let upd = Rc::new(upd);
-    let styles = ["dots", "pill", "numbers", "lines"]; let anims = ["none", "smooth", "bouncy"];
-    let st = { let u = upd.clone(); combo_row("Style", Some("Dots, a stretching pill, numbers or an underline"), &["Dots", "Pill", "Numbers", "Lines"], styles.iter().position(|s| *s == d.borrow().style).unwrap_or(0) as u32, move |i| u(Box::new(move |d| d.style = styles[i as usize].into()))) };
+    let styles = ["dots", "pill", "numbers", "lines", "apps"]; let anims = ["none", "smooth", "bouncy"];
+    let st = { let u = upd.clone(); combo_row("Style", Some("Dots, a stretching pill, numbers, an underline, or the icons of the apps on each workspace"), &["Dots", "Pill", "Numbers", "Lines", "App icons"], styles.iter().position(|s| *s == d.borrow().style).unwrap_or(0) as u32, move |i| u(Box::new(move |d| d.style = styles[i as usize].into()))) };
     let an = { let u = upd.clone(); combo_row("Animation", Some("How the active workspace moves"), &["None", "Smooth", "Bouncy"], anims.iter().position(|s| *s == d.borrow().anim).unwrap_or(1) as u32, move |i| u(Box::new(move |d| d.anim = anims[i as usize].into()))) };
     let col = { let u = upd.clone(); let c = color_button(&d.borrow().color, move |c| u(Box::new(move |d| d.color = c.clone()))); let r = ar("Active colour", None); r.add_suffix(&c); r };
     let sz = { let u = upd.clone(); adw_spin("Inactive size", "Dot size of the other workspaces, in pixels", 4.0, 20.0, d.borrow().size as f64, move |v| u(Box::new(move |d| d.size = v as i64))) };
