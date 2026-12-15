@@ -70,73 +70,36 @@ pub fn icons_page() -> gtk::Widget {
 // ---------- Lock screen & idle ----------
 pub fn wallpaper() -> String { re(r#"spawn-at-startup "swaybg" "-i" "([^"]+)""#).captures(&read()).map(|m| m[1].to_string()).unwrap_or_default() }
 /// hyprlock follows the theme and mirrors the SDDM login: blurred wallpaper, date + big clock, avatar, name, pill password field.
+/// settings shared by the lock screen (hyprlock) and the login screen (SDDM)
+pub struct Lc { pub style: String, pub time: usize, pub date: usize, pub size: i64, pub avatar: String, pub field: String, pub blur: i64, pub dim: f64, pub font: String }
+/// (key, strftime for hyprlock, Qt format for SDDM)
+pub const TIMES: [(&str, &str, &str); 3] = [("24", "%H:%M", "hh:mm"), ("12", "%I:%M %p", "hh:mm AP"), ("24s", "%H:%M:%S", "hh:mm:ss")];
+pub const DATES: [(&str, &str, &str); 5] = [("long", "%A, %-d %B", "dddd, d MMMM"), ("medium", "%a, %-d %b", "ddd, d MMM"), ("short", "%-d %b %Y", "d MMM yyyy"), ("numeric", "%d/%m/%Y", "dd/MM/yyyy"), ("none", "", "")];
+pub fn lc() -> Lc {
+    let s = json_file(&app_file()); let g = |k: &str, d: &str| s[k].as_str().unwrap_or(d).to_string(); let (t, d) = (g("lock_time", "24"), g("lock_date", "long"));
+    Lc { style: g("lock_style", "centered"), time: TIMES.iter().position(|x| x.0 == t).unwrap_or(0), date: DATES.iter().position(|x| x.0 == d).unwrap_or(0), size: s["lock_clock_size"].as_i64().unwrap_or(120), avatar: g("lock_avatar", "circle"), field: g("lock_field", "pill"),
+        blur: s["lock_blur"].as_i64().unwrap_or(3), dim: s["lock_dim"].as_f64().unwrap_or(if s["scheme"].as_str() == Some("light") { 0.9 } else { 0.65 }), font: g("lock_font", "SF Pro Display") }
+}
+/// hyprlock follows the theme and mirrors the SDDM login: layout style, clock and date format, avatar and field shape all come from lc().
 pub fn lock_write() {
-    let st = json_file(&app_file()); let light = st["scheme"].as_str() == Some("light");
+    let st = json_file(&app_file()); let light = st["scheme"].as_str() == Some("light"); let c = lc();
     let (bg, fg) = if light { ("fef7ff", "1d1b20") } else { ("141218", "e6e0e9") };
     let img = if st["lock_wallpaper"].as_bool().unwrap_or(true) && !wallpaper().is_empty() { format!("path = {}\n    ", wallpaper()) } else { String::new() };
-    let t = format!(r#"general {{ hide_cursor = true }}
-background {{
-    {img}color = rgba({bg}ff)
-    blur_passes = 3
-    blur_size = 8
-    brightness = {}
-}}
-label {{
-    text = cmd[update:60000] date +"%A, %-d %B"
-    color = rgba({fg}d9)
-    font_size = 24
-    font_family = SF Pro Display
-    position = 0, -90
-    halign = center
-    valign = top
-}}
-label {{
-    text = cmd[update:1000] date +"%H:%M"
-    color = rgba({fg}ff)
-    font_size = 120
-    font_family = SF Pro Display Semibold
-    position = 0, -110
-    halign = center
-    valign = top
-}}
-image {{
-    path = {}/.face
-    size = 88
-    rounding = 44
-    border_size = 0
-    position = 0, -20
-    halign = center
-    valign = center
-}}
-label {{
-    text = $USER
-    color = rgba({fg}ff)
-    font_size = 20
-    font_family = SF Pro Display Semibold
-    position = 0, -90
-    halign = center
-    valign = center
-}}
-input-field {{
-    size = 240, 36
-    rounding = -1
-    outline_thickness = 1
-    outer_color = rgba({fg}24)
-    inner_color = rgba({fg}29)
-    font_color = rgba({fg}ff)
-    font_family = SF Pro Display
-    check_color = rgba({fg}4d)
-    fail_color = rgba(ff8a80ff)
-    placeholder_text = Enter Password
-    fail_text = Incorrect password
-    dots_size = 0.25
-    dots_spacing = 0.3
-    fade_on_empty = false
-    position = 0, -140
-    halign = center
-    valign = center
-}}
-"#, if light { "0.9" } else { "0.65" }, home());
+    let (tf, df, sz) = (TIMES[c.time].1, DATES[c.date].1, c.size as f64); let tfont = if c.font == "SF Pro Display" { "SF Pro Display Semibold".to_string() } else { c.font.clone() };
+    let label = |text: String, size: i64, alpha: &str, font: &str, x: i64, y: i64, h: &str, v: &str| format!("label {{\n    text = {text}\n    color = rgba({fg}{alpha})\n    font_size = {size}\n    font_family = {font}\n    position = {x}, {y}\n    halign = {h}\n    valign = {v}\n}}\n");
+    let time_l = |x: i64, y: i64, h: &str, v: &str| label(format!("cmd[update:1000] date +\"{tf}\""), c.size, "ff", &tfont, x, y, h, v);
+    let date_l = |x: i64, y: i64, h: &str, v: &str| if df.is_empty() { String::new() } else { label(format!("cmd[update:60000] date +\"{df}\""), 24, "d9", &c.font, x, y, h, v) };
+    let avatar = |x: i64, y: i64, h: &str, v: &str| if c.avatar == "none" { String::new() } else { format!("image {{\n    path = {}/.face\n    size = 88\n    rounding = {}\n    border_size = 0\n    position = {x}, {y}\n    halign = {h}\n    valign = {v}\n}}\n", home(), if c.avatar == "rounded" { 22 } else { 44 }) };
+    let name = |x: i64, y: i64, h: &str, v: &str| label("$USER".into(), 20, "ff", &c.font, x, y, h, v);
+    let field = |x: i64, y: i64, h: &str, v: &str| format!("input-field {{\n    size = 240, 36\n    rounding = {}\n    outline_thickness = 1\n    outer_color = rgba({fg}24)\n    inner_color = rgba({fg}29)\n    font_color = rgba({fg}ff)\n    font_family = {}\n    check_color = rgba({fg}4d)\n    fail_color = rgba(ff8a80ff)\n    placeholder_text = Enter Password\n    fail_text = Incorrect password\n    dots_size = 0.25\n    dots_spacing = 0.3\n    fade_on_empty = false\n    position = {x}, {y}\n    halign = {h}\n    valign = {v}\n}}\n", match c.field.as_str() { "rounded" => 12, "square" => 3, _ => -1 }, c.font);
+    let top = (70.0 + sz / 2.0) as i64; let dy = (top as f64 - 0.36 * sz - 26.0) as i64; // the date sits just above the digits
+    let body = match c.style.as_str() {
+        "left" => format!("{}{}{}{}{}", time_l(80, -top, "left", "top"), date_l(80, -dy, "left", "top"), avatar(80, 190, "left", "bottom"), name(80, 120, "left", "bottom"), field(80, 70, "left", "bottom")),
+        "card" => format!("shape {{\n    size = 340, 256\n    color = rgba({bg}c8)\n    rounding = 26\n    border_size = 1\n    border_color = rgba({fg}24)\n    position = 0, -40\n    halign = center\n    valign = center\n}}\n{}{}{}{}{}", time_l(0, -top, "center", "top"), date_l(0, -dy, "center", "top"), avatar(0, 30, "center", "center"), name(0, -45, "center", "center"), field(0, -100, "center", "center")),
+        "minimal" => format!("{}{}{}", time_l(0, 40, "center", "center"), date_l(0, 40 - (0.36 * sz) as i64 - 34, "center", "center"), field(0, 40 - (0.36 * sz) as i64 - 110, "center", "center")),
+        _ => format!("{}{}{}{}{}", date_l(0, -dy, "center", "top"), time_l(0, -top, "center", "top"), avatar(0, -20, "center", "center"), name(0, -90, "center", "center"), field(0, -140, "center", "center")),
+    };
+    let t = format!("general {{ hide_cursor = true }}\nbackground {{\n    {img}color = rgba({bg}ff)\n    blur_passes = {}\n    blur_size = 8\n    brightness = {}\n}}\n{body}", c.blur, c.dim);
     let dir = format!("{}/.config/hypr", home()); let _ = std::fs::create_dir_all(&dir); write_file(&format!("{dir}/hyprlock.conf"), &t);
 }
 fn idle_get(k: &str, d: f64) -> f64 { json_file(&app_file())["idle"][k].as_f64().unwrap_or(d) }
@@ -150,7 +113,7 @@ fn sddm_prepare() -> String {
     let radius = ini_get(&format!("{}/.config/fuzzel/fuzzel.ini", home()), "border", "radius", "18");
     let (bg, fg) = if light { ("#fef7ff", "#1d1b20") } else { ("#141218", "#e6e0e9") };
     let _ = std::fs::write(format!("{dir}/Main.qml"), include_str!("../../../sddm/niri-rust/Main.qml")); let _ = std::fs::write(format!("{dir}/metadata.desktop"), include_str!("../../../sddm/niri-rust/metadata.desktop"));
-    let _ = std::fs::write(format!("{dir}/theme.conf"), format!("[General]\nbg={bg}\nfg={fg}\naccent={acc}\nradius={radius}\nscrim={}\ncardAlpha=0.78\nbackground={}\n", if light { "0.25" } else { "0.35" }, if has_bg { "bg.jpg" } else { "" }));
+    let _ = std::fs::write(format!("{dir}/theme.conf"), { let c = lc(); format!("[General]\nbg={bg}\nfg={fg}\naccent={acc}\nradius={radius}\nscrim={}\ncardAlpha=0.78\nbackground={}\nstyle={}\ntimeFmt={}\ndateFmt={}\nclockSize={}\navatar={}\nfield={}\nblur={:.2}\nfont={}\n", (1.0 - c.dim).clamp(0.0, 0.7) * 0.8, if has_bg { "bg.jpg" } else { "" }, c.style, TIMES[c.time].2, DATES[c.date].2, c.size, c.avatar, c.field, (c.blur as f64 / 8.0).min(1.0), c.font) });
     dir
 }
 fn sddm_install() {
@@ -166,6 +129,9 @@ fn frame(child: &impl IsA<gtk::Widget>) -> gtk::Widget {
     let f = gtk::Box::builder().halign(gtk::Align::Start).width_request(480).height_request(270).margin_top(10).margin_bottom(10).margin_start(12).overflow(gtk::Overflow::Hidden).css_classes(["card"]).build();
     child.set_hexpand(true); child.set_vexpand(true); f.append(child); row_of(&f)
 }
+thread_local! { static LOCK_MOCK: std::cell::RefCell<Vec<gtk::DrawingArea>> = std::cell::RefCell::new(vec![]); }
+/// redraw the lock screen mock after a setting changed
+fn lock_changed() { lock_write(); LOCK_MOCK.with(|m| for a in m.borrow().iter() { a.queue_draw(); }); changed(); }
 /// mock of the lock screen, drawn from the same colours lock_write() hands to hyprlock
 fn lock_preview() -> (gtk::Widget, gtk::Picture) {
     let st = json_file(&app_file()); let light = st["scheme"].as_str() == Some("light"); let acc = st["accent"].as_str().unwrap_or("#6750a4").to_string(); let accl = if light { acc.clone() } else { mix(&acc, "#ffffff", 0.6) };
@@ -174,17 +140,12 @@ fn lock_preview() -> (gtk::Widget, gtk::Picture) {
     let area = gtk::DrawingArea::new(); area.set_content_width(10); area.set_content_height(10);
     let fgc = if light { "#1d1b20" } else { "#e6e0e9" }; let _ = accl;
     area.set_draw_func(move |_, cr, w, h| {
-        // a sketch of the lock screen: date, big clock, avatar and a pill password field (the same layout hyprlock draws)
-        let (w, h) = (w as f64, h as f64); let (r, g, b) = rgba(bgc); let (fr, fg, fb) = rgba(fgc); let cx = w / 2.0;
-        cr.set_source_rgba(r, g, b, 0.45); let _ = cr.paint();
-        cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Bold);
-        let text = |t: &str, size: f64, y: f64, a: f64| { cr.set_font_size(size); let e = cr.text_extents(t).unwrap(); cr.set_source_rgba(fr, fg, fb, a); cr.move_to(cx - e.width() / 2.0 - e.x_bearing(), y); let _ = cr.show_text(t); };
-        text("Tuesday, 15 December", h * 0.055, h * 0.16, 0.85); text("16:00", h * 0.22, h * 0.36, 1.0);
-        cr.set_source_rgba(fr, fg, fb, 0.16); cr.arc(cx, h * 0.55, h * 0.07, 0.0, std::f64::consts::TAU); let _ = cr.fill();
-        text("rafael", h * 0.05, h * 0.71, 1.0);
-        let (pw, ph) = (w * 0.34, h * 0.075); cr.new_sub_path(); cr.arc(cx - pw / 2.0 + ph / 2.0, h * 0.8 + ph / 2.0, ph / 2.0, std::f64::consts::FRAC_PI_2, 3.0 * std::f64::consts::FRAC_PI_2); cr.arc(cx + pw / 2.0 - ph / 2.0, h * 0.8 + ph / 2.0, ph / 2.0, -std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2); cr.close_path();
-        cr.set_source_rgba(fr, fg, fb, 0.18); let _ = cr.fill();
+        let (w, h) = (w as f64, h as f64); let (r, g, b) = rgba(bgc); let fgrgb = rgba(fgc); let c = lc(); let now = gtk::glib::DateTime::now_local().ok();
+        cr.set_source_rgba(r, g, b, 1.0 - c.dim.clamp(0.0, 1.0) * 0.6); let _ = cr.paint();
+        let f = |fmt: &str| if fmt.is_empty() { String::new() } else { now.as_ref().and_then(|d| d.format(fmt).ok()).map(|s| s.to_string()).unwrap_or_default() };
+        crate::previews::lock_mock(cr, w, h, &c.style, &f(TIMES[c.time].1), &f(DATES[c.date].1), &c.avatar, &c.field, fgrgb, c.size as f64);
     });
+    LOCK_MOCK.with(|m| m.borrow_mut().push(area.clone()));
     let ov = gtk::Overlay::new(); let base = gtk::Box::new(gtk::Orientation::Vertical, 0); base.set_hexpand(true); base.set_vexpand(true);
     let (r, g, b) = rgba(bgc); let css = gtk::CssProvider::new(); css.load_from_data(&format!(".lockbase {{ background: rgb({},{},{}); }}", (r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)); base.add_css_class("lockbase");
     gtk::style_context_add_provider_for_display(&gtk::gdk::Display::default().unwrap(), &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -210,8 +171,28 @@ pub fn lock_page() -> gtk::Widget {
     let status = gtk::Label::builder().label(if have { "Last capture" } else { "No capture yet, press Capture" }).xalign(0.0).margin_start(12).margin_bottom(8).css_classes(["dim-label"]).build();
     let login_pv = frame(&login_pic); let (lp, st2) = (login_pic.clone(), status.clone());
     lock_write();
+    let sv = |k: &'static str, v: serde_json::Value| { json_set(&app_file(), k, v); lock_changed(); };
+    let c = lc(); let (sty, avs, fls) = (["centered", "left", "card", "minimal"], ["circle", "rounded", "none"], ["pill", "rounded", "square"]);
+    let layout = crate::previews::style_picker("Layout", &["Centered", "Left", "Card", "Minimal"], sty.iter().position(|x| *x == c.style).unwrap_or(0), crate::previews::lock_layout, move |i| sv("lock_style", serde_json::json!(sty[i])));
+    let now = gtk::glib::DateTime::now_local().ok(); let fmt = move |f: &str| now.as_ref().and_then(|d| d.format(f).ok()).map(|s| s.to_string()).unwrap_or_default();
+    let tl: Vec<String> = TIMES.iter().map(|t| fmt(t.1)).collect(); let tls: Vec<&str> = tl.iter().map(|x| x.as_str()).collect();
+    let dl: Vec<String> = DATES.iter().map(|d| if d.1.is_empty() { "No date".to_string() } else { fmt(d.1) }).collect(); let dls: Vec<&str> = dl.iter().map(|x| x.as_str()).collect();
+    let (tl2, dl2) = (tl.clone(), dl.clone());
+    let time = crate::previews::style_picker_with("Time format", &tls, c.time, move |i| { let l = gtk::Label::new(None); l.set_markup(&format!("<span size='20000' weight='600'>{}</span>", gtk::glib::markup_escape_text(&tl2[i]))); l.set_height_request(76); l.upcast() }, move |i| sv("lock_time", serde_json::json!(TIMES[i].0)));
+    let date = crate::previews::style_picker_with("Date format", &dls, c.date, move |i| { let l = gtk::Label::new(None); l.set_markup(&format!("<span size='13000'>{}</span>", gtk::glib::markup_escape_text(&dl2[i]))); l.set_height_request(76); l.set_wrap(true); l.set_justify(gtk::Justification::Center); l.upcast() }, move |i| sv("lock_date", serde_json::json!(DATES[i].0)));
+    let size = spin_row("Clock size", Some("Height of the digits"), 60.0, 200.0, 10.0, 0, c.size as f64, move |v| sv("lock_clock_size", serde_json::json!(v as i64)));
+    let fb = gtk::FontDialogButton::new(Some(gtk::FontDialog::new())); fb.set_valign(gtk::Align::Center); fb.set_level(gtk::FontLevel::Family); fb.set_font_desc(&gtk::pango::FontDescription::from_string(&c.font));
+    fb.connect_font_desc_notify(move |b| { if !ready() { return; } if let Some(f) = b.font_desc().and_then(|d| d.family().map(|f| f.to_string())) { sv("lock_font", serde_json::json!(f)); } });
+    let font_row = ar("Font", Some("For the clock, date, name and password field")); font_row.add_suffix(&fb);
+    let avatar = crate::previews::style_picker("Avatar", &["Circle", "Rounded", "None"], avs.iter().position(|x| *x == c.avatar).unwrap_or(0), crate::previews::lock_avatar, move |i| sv("lock_avatar", serde_json::json!(avs[i])));
+    let fieldp = crate::previews::style_picker("Password field", &["Pill", "Rounded", "Square"], fls.iter().position(|x| *x == c.field).unwrap_or(0), crate::previews::lock_field, move |i| sv("lock_field", serde_json::json!(fls[i])));
+    let blur = scale_row("Background blur", Some("0 = sharp wallpaper"), 0.0, 8.0, 1.0, c.blur as f64, move |v| sv("lock_blur", serde_json::json!(v as i64)));
+    let dim = scale_row("Background brightness", None, 30.0, 100.0, 5.0, (c.dim * 100.0).round(), move |v| sv("lock_dim", serde_json::json!(v / 100.0)));
     page(&[group("When idle", Some("Minutes of no activity, 0 = never"), &[&mins("Lock the screen", "Ask for your password", "lock", 5.0), &mins("Turn the screen off", "Saves battery, wakes on any key", "screen_off", 10.0), &mins("Suspend", "Sleep the whole computer", "suspend", 0.0)]),
         group("Lock screen", Some("Colours follow the theme and accent"), &[&lock_pv, &w(&wall), &w(&action_row("Lock now", Some("See how it looks"), "Lock", || spawn(&["hyprlock"])))]),
+        group("Style", Some("Applies to the lock screen right away, and to the login screen after you press Install below"), &[&layout]),
+        group("Clock and date", None, &[&time, &date, &w(&size), &w(&font_row)]),
+        group("Details", None, &[&avatar, &fieldp, &w(&blur), &w(&dim)]),
         group("Login screen", Some("SDDM, the screen you see after boot. Uses your scheme, accent and wallpaper."), &[
             &login_pv, &row_of(&status), &w(&action_row("Capture the login screen", Some("Runs the real login screen for a few seconds and takes a screenshot"), "Capture", move || login_capture(lp.clone(), st2.clone()))),
             &w(&action_row("Install or update the login theme", Some("Asks for your administrator password"), "Install", sddm_install)),

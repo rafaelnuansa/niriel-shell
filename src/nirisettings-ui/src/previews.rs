@@ -128,3 +128,38 @@ pub fn launcher(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
     if i == 0 { for k in 0..4 { let ry = y + 18.0 + k as f64 * 12.0; if k == 0 { rr(cr, x + 4.0, ry - 1.0, cw - 8.0, 11.0, 4.0); fill(cr, ac, 0.55); } rr(cr, x + 8.0, ry + 1.0, 7.0, 7.0, 2.0); fill(cr, fg, 0.7); rr(cr, x + 20.0, ry + 3.0, 26.0 + (k as f64 * 7.0) % 16.0, 3.0, 1.5); fill(cr, fg, 0.7); rr(cr, x + 62.0, ry + 3.5, cw - 76.0, 2.0, 1.0); fill(cr, fg, 0.3); } }
     else { for r in 0..2 { for c in 0..4 { let (cx, cy) = (x + 12.0 + c as f64 * ((cw - 24.0) / 4.0), y + 20.0 + r as f64 * 22.0); if r == 0 && c == 0 { rr(cr, cx - 4.0, cy - 3.0, 22.0, 21.0, 4.0); fill(cr, ac, 0.55); } rr(cr, cx, cy, 14.0, 12.0, 4.0); fill(cr, fg, 0.7); rr(cr, cx + 1.0, cy + 14.0, 12.0, 2.0, 1.0); fill(cr, fg, 0.4); } } }
 }
+
+/// A sketch of the lock/login screen with the layout hyprlock draws (all offsets are the real ones, scaled to the frame).
+pub fn lock_mock(cr: &Context, w: f64, h: f64, style: &str, time: &str, date: &str, avatar: &str, field: &str, fg: (f64, f64, f64), csize: f64) {
+    let s = h / 1080.0; let col = |a: f64| cr.set_source_rgba(fg.0, fg.1, fg.2, a);
+    let text = |t: &str, size: f64, cx: f64, cy: f64, left: bool, a: f64| { if t.is_empty() { return; } let px = size * s; let tw = t.chars().count() as f64 * px * 0.55;
+        if px < 6.0 { let x = if left { cx } else { cx - tw / 2.0 }; rr(cr, x, cy - px * 0.4, tw, px * 0.8, px * 0.4); col(a * 0.8); let _ = cr.fill(); return; }
+        cr.set_font_size(px); let e = cr.text_extents(t).unwrap(); col(a); cr.move_to(if left { cx - e.x_bearing() } else { cx - e.width() / 2.0 - e.x_bearing() }, cy + e.height() / 2.0); let _ = cr.show_text(t); };
+    cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Bold);
+    let top = 70.0 + csize / 2.0; let dy = top - 0.36 * csize - 26.0; let left = style == "left"; let lx = 80.0 * s;
+    let av = |cr: &Context, cx: f64, cy: f64| { if avatar == "none" { return; } let r = 44.0 * s; if avatar == "rounded" { rr(cr, cx - r, cy - r, 2.0 * r, 2.0 * r, 22.0 * s); } else { cr.new_sub_path(); cr.arc(cx, cy, r, 0.0, TAU); } col(0.2); let _ = cr.fill(); };
+    let fl = |cr: &Context, cx: f64, cy: f64| { let (fw, fh) = (240.0 * s, 36.0 * s); let r = match field { "rounded" => 12.0 * s, "square" => 3.0 * s, _ => fh / 2.0 }; rr(cr, cx - fw / 2.0, cy - fh / 2.0, fw, fh, r); col(0.2); let _ = cr.fill(); };
+    let fll = |cr: &Context, x: f64, cy: f64| fl(cr, x + 120.0 * s, cy);
+    match style {
+        "left" => { text(time, csize, lx, top * s, true, 1.0); text(date, 24.0, lx, dy * s, true, 0.85); av(cr, lx + 44.0 * s, h - 190.0 * s); text("user", 20.0, lx, h - 120.0 * s, true, 1.0); fll(cr, lx, h - 70.0 * s); }
+        "card" => { rr(cr, w / 2.0 - 170.0 * s, h / 2.0 + 40.0 * s - 128.0 * s, 340.0 * s, 256.0 * s, 26.0 * s); col(0.12); let _ = cr.fill(); text(time, csize, w / 2.0, top * s, false, 1.0); text(date, 24.0, w / 2.0, dy * s, false, 0.85); av(cr, w / 2.0, h / 2.0 - 30.0 * s); text("user", 20.0, w / 2.0, h / 2.0 + 45.0 * s, false, 1.0); fl(cr, w / 2.0, h / 2.0 + 100.0 * s); }
+        "minimal" => { text(time, csize, w / 2.0, h / 2.0 - 40.0 * s, false, 1.0); text(date, 24.0, w / 2.0, h / 2.0 - 40.0 * s + 0.36 * csize * s + 34.0 * s, false, 0.85); fl(cr, w / 2.0, h / 2.0 - 40.0 * s + 0.36 * csize * s + 110.0 * s); }
+        _ => { text(date, 24.0, w / 2.0, dy * s, false, 0.85); text(time, csize, w / 2.0, top * s, false, 1.0); av(cr, w / 2.0, h / 2.0 + 20.0 * s); text("user", 20.0, w / 2.0, h / 2.0 + 90.0 * s, false, 1.0); fl(cr, w / 2.0, h / 2.0 + 140.0 * s); }
+    }
+}
+/// layout cards: centered, left, card, minimal
+pub fn lock_layout(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
+    rr(cr, 0.0, 0.0, w, h, 8.0); fill(cr, ac, 0.2); rr(cr, 0.0, 0.0, w, h, 8.0); fill(cr, fg, 0.05);
+    let st = ["centered", "left", "card", "minimal"][i]; cr.save().ok(); rr(cr, 0.0, 0.0, w, h, 8.0); cr.clip();
+    lock_mock(cr, w, h, st, "12:30", "Tue 15 Dec", "circle", "pill", (fg.red() as f64, fg.green() as f64, fg.blue() as f64), 120.0); cr.restore().ok();
+}
+/// avatar shape cards: circle, rounded, none
+pub fn lock_avatar(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, _ac: &RGBA) {
+    rr(cr, 0.0, 0.0, w, h, 8.0); fill(cr, fg, 0.07); let (cx, cy, r) = (w / 2.0, h / 2.0, 22.0);
+    match i { 0 => { cr.arc(cx, cy, r, 0.0, TAU); fill(cr, fg, 0.4); } 1 => { rr(cr, cx - r, cy - r, 2.0 * r, 2.0 * r, 10.0); fill(cr, fg, 0.4); } _ => { cr.set_font_size(11.0); cr.move_to(cx - 14.0, cy + 4.0); let _ = cr.show_text("none"); fill(cr, fg, 0.5); } }
+}
+/// password field shape cards: pill, rounded, square
+pub fn lock_field(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, _ac: &RGBA) {
+    rr(cr, 0.0, 0.0, w, h, 8.0); fill(cr, fg, 0.07); let (fw, fh) = (92.0, 24.0); rr(cr, (w - fw) / 2.0, (h - fh) / 2.0, fw, fh, [fh / 2.0, 7.0, 2.0][i]); fill(cr, fg, 0.3);
+    for k in 0..4 { cr.arc((w - fw) / 2.0 + 14.0 + k as f64 * 8.0, h / 2.0, 2.0, 0.0, TAU); fill(cr, fg, 0.8); }
+}
