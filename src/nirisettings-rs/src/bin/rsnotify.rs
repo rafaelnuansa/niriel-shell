@@ -167,9 +167,12 @@ fn slide(ui: &Rc<Ui>, open: bool) {
         if !open { ui.panel.hide(); ui.catcher.hide(); } glib::ControlFlow::Break
     });
 }
+fn libc_uid() -> u32 { std::fs::metadata("/proc/self").map(|m| std::os::unix::fs::MetadataExt::uid(&m)).unwrap_or(1000) }
 fn toggle(ui: &Rc<Ui>) {
     load_css(); // pick up a changed scheme/accent/opacity
-    if ui.open.get() { ui.open.set(false); slide(ui, false); return; }
+    let mark = format!("/run/user/{}/rsnotify.open", libc_uid());
+    if ui.open.get() { ui.open.set(false); let _ = std::fs::remove_file(&mark); slide(ui, false); return; }
+    let _ = std::fs::write(&mark, "1");
     ui.open.set(true); let ids: Vec<u32> = ui.toasts.borrow().iter().map(|t| t.0).collect(); for id in ids { remove_toast(ui, id); }
     refresh(ui); render_list(ui); ui.panel.set_layer_shell_margin(Edge::Right, HIDDEN); ui.catcher.show_all(); ui.panel.show_all();
     { let u = ui.clone(); glib::timeout_add_local_once(Duration::from_millis(120), move || if u.open.get() { slide(&u, true) }); } // let the surface map at its hidden position first

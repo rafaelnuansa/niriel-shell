@@ -11,12 +11,12 @@ mod icons;
 /// set a module label, swapping icon glyphs for Material Symbols when chosen
 fn put(l: &gtk::Label, s: &str) {
     let img = l.parent().and_then(|p| p.downcast::<gtk::Box>().ok()).and_then(|b| b.children().into_iter().next()).and_then(|w| w.downcast::<gtk::Image>().ok());
+    if let Some(n) = icons::override_for(&l.widget_name()) { if let Some(i) = &img { i.set_visible(false); } l.set_markup(&icons::with_override(&n, s)); l.set_visible(true); return; }
     match img {
         Some(img) if icons::themed() => { let (n, rest) = icons::split(s); img.set_visible(n.is_some()); if let Some(n) = n { img.set_from_icon_name(Some(n), gtk::IconSize::Menu); } l.set_markup(&icons::markup(rest)); l.set_visible(!rest.is_empty() || n.is_none()); }
         _ => l.set_markup(&icons::markup(s)),
     }
 }
-
 fn home() -> String { std::env::var("HOME").unwrap_or_default() }
 
 fn sh(cmd: &str) -> String {
@@ -40,12 +40,30 @@ fn set_classes(w: &impl IsA<gtk::Widget>, classes: &[String], prev: &mut Vec<Str
     *prev = classes.to_vec();
 }
 
-/// EventBox named like waybar's CSS id (custom/battery -> #custom-battery) holding one label; actions come from the config.
+
+/// Mark the module "active" while the popup it opened (wbpanel / control center) is still on screen.
+fn track_open(eb: &gtk::EventBox, cmd: &str) {
+    let uid = std::fs::metadata("/proc/self").map(|m| std::os::unix::fs::MetadataExt::uid(&m)).unwrap_or(1000);
+    let marker = if cmd.contains("rsnotify") { Some(format!("/run/user/{uid}/rsnotify.open")) } else { None };
+    if marker.is_none() && !(cmd.starts_with("wbpanel") || cmd.starts_with("wbmenu")) { return; }
+    let (eb, pid) = (eb.clone(), format!("/run/user/{uid}/wbpanel.pid")); let ctx = eb.style_context();
+    let was_open = marker.as_ref().map(|m| std::path::Path::new(m).exists()).unwrap_or(false);
+    let was_panel = std::fs::read_to_string(&pid).ok().and_then(|p| p.trim().parse::<u32>().ok()).map(|p| std::path::Path::new(&format!("/proc/{p}")).exists()).unwrap_or(false);
+    if was_open || was_panel { ctx.remove_class("active"); return; } // this click closes it
+    let mut ticks = 0;
+    glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
+        ticks += 1;
+        let alive = match &marker { Some(m) => std::path::Path::new(m).exists(), None => std::fs::read_to_string(&pid).ok().and_then(|p| p.trim().parse::<u32>().ok()).map(|p| std::fs::read_to_string(format!("/proc/{p}/cmdline")).map(|c| c.contains("wbpanel")).unwrap_or(false)).unwrap_or(false) };
+        if ticks == 1 || alive { ctx.add_class("active"); }
+        if ticks > 8 && !alive { ctx.remove_class("active"); return glib::ControlFlow::Break; }
+        glib::ControlFlow::Continue
+    });
+}
 fn module_box(id: &str, conf: &Value) -> (gtk::EventBox, gtk::Label) {
     let base = id.split('#').next().unwrap_or(id);
     let eb = gtk::EventBox::new();
     eb.set_widget_name(&base.replace('/', "-").replace("niri-", ""));
-    let lbl = gtk::Label::new(None);
+    let lbl = gtk::Label::new(None); lbl.set_widget_name(base);
     // GtkEventBox ignores CSS padding, so the "padding: 0 8px" of the pills is applied as label margins (not on spacers/separators)
     if !base.starts_with("custom/spacer") && base != "custom/sep" { lbl.set_margin_start(8); lbl.set_margin_end(8); }
     let hb = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -54,9 +72,9 @@ fn module_box(id: &str, conf: &Value) -> (gtk::EventBox, gtk::Label) {
     hb.pack_start(&lbl, false, false, 0); eb.add(&hb);
     eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::SCROLL_MASK);
     let conf2 = conf.clone();
-    eb.connect_button_press_event(move |_, e| {
+    eb.connect_button_press_event(move |eb, e| {
         let key = match e.button() { 1 => "on-click", 2 => "on-click-middle", 3 => "on-click-right", _ => "" };
-        if let Some(c) = conf2.get(key).and_then(|v| v.as_str()) { spawn(c); }
+        if let Some(c) = conf2.get(key).and_then(|v| v.as_str()) { spawn(c); track_open(eb, c); }
         glib::Propagation::Stop
     });
     let conf3 = conf.clone();
@@ -116,7 +134,7 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
     match base {
         "tray" => Some(tray_widget(cfg)),
         "custom/distro" => { let (eb, l) = module_box(id, &conf); put(&l, &fmt("format", "")); Some(eb.upcast()) }
-        "custom/power" | "custom/notify" => { let (eb, l) = module_box(id, &conf); put(&l, &fmt("format", "")); Some(eb.upcast()) }
+        "custom/power" | "custom/notify" | "custom/display" => { let (eb, l) = module_box(id, &conf); put(&l, &fmt("format", "")); Some(eb.upcast()) }
         "clock" => {
             let (eb, l) = module_box(id, &conf); let f = fmt("format", "{:%H:%M}"); let f = f.trim_start_matches("{:").trim_end_matches('}').to_string();
             let tf = fmt("tooltip-format", ""); let tf = tf.trim_start_matches("{:").trim_end_matches('}').to_string(); let eb2 = eb.clone();
@@ -220,6 +238,9 @@ fn main() {
     let cfg = load_cfg();
     let css = gtk::CssProvider::new();
     if css.load_from_path(&format!("{}/.config/waybar/style.css", home())).is_ok() { gtk::StyleContext::add_provider_for_screen(&gdk::Screen::default().unwrap(), &css, gtk::STYLE_PROVIDER_PRIORITY_USER); }
+    { let acc = std::fs::read_to_string(format!("{}/.config/nirisettings/settings.json", home())).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["accent"].as_str().map(String::from)).unwrap_or("#6750a4".into());
+      let p = gtk::CssProvider::new(); let _ = p.load_from_data(format!("eventbox.active {{ background: {acc}; border-radius: 12px; }} eventbox.active label, eventbox.active image {{ color: #ffffff; }}").as_bytes());
+      gtk::StyleContext::add_provider_for_screen(&gdk::Screen::default().unwrap(), &p, gtk::STYLE_PROVIDER_PRIORITY_USER + 1); }
     let win = gtk::Window::new(gtk::WindowType::Toplevel); win.set_widget_name("waybar"); win.set_decorated(false);
     win.init_layer_shell(); win.set_namespace("waybar"); win.set_layer(gtk_layer_shell::Layer::Top);
     for e in [gtk_layer_shell::Edge::Top, gtk_layer_shell::Edge::Left, gtk_layer_shell::Edge::Right] { win.set_anchor(e, true); }

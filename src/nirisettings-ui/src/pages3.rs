@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 pub fn restart_bar() { spawn(&["bar-run"]); }
 const WIDGETS: &[(&str, &str, &str)] = &[("custom/distro", "App launcher", "Logo button that opens the app menu"), ("niri/workspaces", "Workspaces", "Dots showing your workspaces"), ("niri/window", "Window title", "Name of the focused window"),
-    ("clock", "Clock", "Date and time"), ("tray", "System tray", "Icons of background apps"), ("bluetooth", "Bluetooth", ""), ("pulseaudio", "Volume", ""), ("backlight", "Brightness", "Screen brightness, scroll to change"),
+    ("clock", "Clock", "Date and time"), ("custom/display", "Display", "Quick brightness, scale and screen modes"), ("tray", "System tray", "Icons of background apps"), ("bluetooth", "Bluetooth", ""), ("pulseaudio", "Volume", ""), ("backlight", "Brightness", "Screen brightness, scroll to change"),
     ("network", "Wi-Fi", ""), ("cpu", "CPU usage", ""), ("memory", "Memory usage", ""), ("temperature", "Temperature", "CPU temperature"), ("idle_inhibitor", "Keep awake", "Click to stop the screen from sleeping"),
     ("custom/battery", "Battery", ""), ("custom/notify", "Control center", "Notifications and quick settings panel"), ("custom/power", "Power button", "Lock, suspend, restart, shut down")];
 const SPACERS: &[(&str, &str, &str)] = &[("custom/spacer", "Spacer", "Small empty gap"), ("custom/spacerw", "Wide spacer", "Large empty gap"), ("custom/sep", "Separator", "Thin vertical line")];
@@ -158,6 +158,23 @@ fn cfg_set(module: &str, key: &str, val: &str) {
     }
     write_file(&bar_cfg(), &t); restart_bar(); toast("Changed · press Apply to keep");
 }
+/// per-widget icon: a Material Symbols name typed here replaces that widget's icon on the bar (empty = default)
+fn icon_group() -> adw::PreferencesGroup {
+    let mods = [("custom/distro", "App launcher"), ("bluetooth", "Bluetooth"), ("network", "Wi-Fi"), ("cpu", "CPU"), ("memory", "Memory"), ("pulseaudio", "Volume"), ("custom/battery", "Battery"), ("custom/display", "Display"), ("custom/notify", "Control center"), ("custom/power", "Power"), ("idle_inhibitor", "Keep awake")];
+    let cur = json_file(&app_file())["bar_icon"].clone(); let mut rows: Vec<gtk::Widget> = vec![];
+    for (id, title) in mods {
+        let r = adw::EntryRow::builder().title(format!("{title} icon")).show_apply_button(true).text(cur[id].as_str().unwrap_or("")).build();
+        let pre = gtk::Label::new(None); pre.set_width_chars(2); r.add_prefix(&pre);
+        let show = { let pre = pre.clone(); move |n: &str| pre.set_markup(&format!("<span font_family=\"Material Symbols Rounded\" size=\"16pt\">{}</span>", gtk::glib::markup_escape_text(n))) }; show(cur[id].as_str().unwrap_or(""));
+        r.connect_changed({ let show = show.clone(); move |e| show(e.text().trim()) });
+        r.connect_apply(move |e| { let mut d = json_file(&app_file()); let n: String = e.text().trim().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+            if n.is_empty() { if let Some(o) = d["bar_icon"].as_object_mut() { o.remove(id); } } else { d["bar_icon"][id] = serde_json::json!(n); }
+            json_set(&app_file(), "bar_icon", d["bar_icon"].clone()); restart_bar(); toast("Changed · press Apply to keep"); });
+        rows.push(r.upcast());
+    }
+    rows.push(w(&action_row("Find icon names", Some("fonts.google.com/icons, pick one and copy its name"), "Open", || spawn(&["xdg-open", "https://fonts.google.com/icons?icon.set=Material+Symbols"]))));
+    group("Widget icons", Some("Type a Material Symbols name (like rocket_launch) and press the tick. Empty goes back to the default"), &rows.iter().collect::<Vec<_>>())
+}
 fn option_groups() -> Vec<adw::PreferencesGroup> {
     let sty = json_file(&app_file())["bar_style"].as_str().unwrap_or("glass").to_string();
     let style = combo_row("Bar style", Some("Floating also needs the margins below, they are set for you"), &BAR_STYLES.map(|s| s.1), BAR_STYLES.iter().position(|s| s.0 == sty).unwrap_or(0) as u32, |i| {
@@ -177,7 +194,7 @@ fn option_groups() -> Vec<adw::PreferencesGroup> {
     let mut rows: Vec<gtk::Widget> = vec![];
     for (m, title, def) in defaults { let cur = cfg_get(m, "on-click").unwrap_or_default(); let idx = if cur == def || cur.is_empty() { 0 } else { acts.iter().position(|a| a.1 == cur).unwrap_or(0) };
         rows.push(w(&combo_row(title, Some(&format!("Click opens: {def}")), &acts.map(|a| a.0), idx as u32, move |i| cfg_set(m, "on-click", if i == 0 { def } else { acts[i as usize].1 })))); }
-    vec![group("Style", Some("Light and dark follow Appearance"), &[&w(&style)]), group("Widget options", None, &[&w(&clock), &w(&cpu), &w(&mem)]), group("Click actions", Some("What each widget opens when you click it"), &rows.iter().collect::<Vec<_>>())]
+    vec![icon_group(), group("Style", Some("Light and dark follow Appearance"), &[&w(&style)]), group("Widget options", None, &[&w(&clock), &w(&cpu), &w(&mem)]), group("Click actions", Some("What each widget opens when you click it"), &rows.iter().collect::<Vec<_>>())]
 }
 
 pub fn bar_page() -> gtk::Widget {

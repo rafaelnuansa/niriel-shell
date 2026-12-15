@@ -20,7 +20,7 @@ fn theme_name(c: char) -> Option<&'static str> {
         0xF05A9 => "network-wireless-signal-excellent-symbolic", 0xF05AA => "network-wireless-offline-symbolic", 0xF0200 => "network-wired-symbolic", 0xF00AF => "bluetooth-active-symbolic", 0xF00B1 => "bluetooth-active-symbolic", 0xF00B2 => "bluetooth-disabled-symbolic",
         0xF057E => "audio-volume-high-symbolic", 0xF0580 => "audio-volume-low-symbolic", 0xF057F => "audio-volume-muted-symbolic", 0xF075F => "audio-volume-muted-symbolic", 0xF00E0 => "display-brightness-symbolic",
         0xF009A => "preferences-system-notifications-symbolic", 0xF0425 => "system-shutdown-symbolic", 0xF0EE0 => "utilities-system-monitor-symbolic", 0xF035B => "drive-harddisk-symbolic", 0xF050F => "temperature-symbolic",
-        0xF0493 => "emblem-system-symbolic", 0xF0156 => "window-close-symbolic", 0xF303 => "start-here-symbolic", _ => return None })
+        0xF0493 => "emblem-system-symbolic", 0xF0156 => "window-close-symbolic", 0xF303 => "start-here-symbolic", 0xF0379 => "video-display-symbolic", _ => return None })
 }
 /// In theme mode: the leading glyph as an icon name, and the rest of the text.
 pub fn split(s: &str) -> (Option<&'static str>, &str) {
@@ -39,7 +39,7 @@ fn name(c: char) -> Option<&'static str> {
         0xF05A9 => "wifi", 0xF05AA => "wifi_off", 0xF0200 => "lan", 0xF00AF => "bluetooth", 0xF00B1 => "bluetooth_connected", 0xF00B2 => "bluetooth_disabled",
         0xF057E => "volume_up", 0xF0580 => "volume_down", 0xF057F => "volume_mute", 0xF075F => "volume_off", 0xF00E0 => "brightness_medium",
         0xF009A => "notifications", 0xF009B => "notifications_off", 0xF0425 => "power_settings_new", 0xF0EE0 => "speed", 0xF035B => "memory", 0xF050F => "thermostat",
-        0xF0176 => "local_cafe", 0xF0FC6 => "bedtime", 0xF0493 => "settings", 0xF0156 => "close", 0xF303 => "apps", _ => return None })
+        0xF0176 => "local_cafe", 0xF0FC6 => "bedtime", 0xF0493 => "settings", 0xF0156 => "close", 0xF303 => "apps", 0xF0379 => "desktop_windows", _ => return None })
 }
 /// Pango markup for `s`: plain (escaped) text, with icon glyphs swapped for Material Symbols when that style is chosen.
 pub fn markup(s: &str) -> String {
@@ -51,4 +51,21 @@ pub fn markup(s: &str) -> String {
         }
     }
     out
+}
+
+/// Per-widget icon chosen in settings (`bar_icon` map in settings.json): a Material Symbols name
+pub fn override_for(id: &str) -> Option<String> {
+    static M: OnceLock<serde_json::Value> = OnceLock::new();
+    let m = M.get_or_init(|| {
+        let p = format!("{}/.config/nirisettings/settings.json", std::env::var("HOME").unwrap_or_default());
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(p).unwrap_or_default()).map(|v| v["bar_icon"].clone()).unwrap_or_default()
+    });
+    m[id].as_str().filter(|s| !s.is_empty()).map(String::from)
+}
+/// `s` with its leading icon glyph (if any) replaced by the chosen Material icon
+pub fn with_override(name: &str, s: &str) -> String {
+    let mut it = s.chars(); let first = it.clone().next().map(|c| (c as u32 >= 0xE000 && (c as u32) <= 0xF8FF) || c as u32 >= 0xF0000).unwrap_or(false);
+    let rest = if first { it.next(); it.as_str().to_string() } else { s.to_string() };
+    let esc = rest.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    format!("<span font_family=\"Material Symbols Rounded\" size=\"large\">{}</span>{}", name.replace(|c: char| !(c.is_ascii_alphanumeric() || c == '_'), ""), esc)
 }
