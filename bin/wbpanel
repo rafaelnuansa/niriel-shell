@@ -12,6 +12,7 @@ window { background: transparent; }
 #card { background: @@SURF@@; border-radius: @@R@@px; border: 1px solid @@LINE@@; padding: 18px; }
 .title { font-size: 15px; font-weight: bold; }
 .sub { color: @@FG2@@; font-size: 12px; }
+.ic { font-size: 14px; }
 .big { font-size: 34px; font-weight: bold; }
 button { background: @@TINT@@; border: none; border-radius: @@RB@@px; padding: 8px 14px; min-height: 0; min-width: 0; }
 button:hover { background: @@TINTH@@; }
@@ -165,16 +166,21 @@ def network(close):
                 if use == "*": return
                 if sec and ssid not in saved: wifi_password(outer, ssid, rebuild, close)
                 else: spawn("sh", "-c", cmd, "_", ssid); close()
-            r = row(f"{'✓' if use == '*' else ' '}  {ssid}", pick, on=use == "*")
-            h = r.get_child(); h.pack_end(label(icon, "sub"), False, False, 0)
-            if sec: h.pack_end(label("󰌾", "sub"), False, False, 0)
+            r = Gtk.Button(); r.get_style_context().add_class("flat")
+            if use == "*": r.get_style_context().add_class("on")
+            h = Gtk.Box(spacing=8)
+            ck = label("✓" if use == "*" else "", "ic"); ck.set_width_chars(2); h.pack_start(ck, False, False, 0)
+            nm = label(ssid); nm.set_ellipsize(3); nm.set_max_width_chars(26); h.pack_start(nm, True, True, 0)
+            for t in (icon, "󰌾" if sec else ""):
+                l = label(t, "ic"); l.set_width_chars(2); h.pack_end(l, False, False, 0)
+            r.add(h); r.connect("clicked", lambda _b: pick())
             return r
         order = sorted(best.items(), key=lambda x: (x[1][0] != "*", -int(x[1][1])))
         known = [i for i in order if i[1][0] == "*" or i[0] in saved]; other = [i for i in order if i not in known]
         for title, grp in (("Known networks", known), ("Other networks", other[:8])):
             if not grp: continue
             inner = box(*[item(s, u, g, c) for s, (u, g, c) in grp], spacing=2)
-            kids += [label(title, "sub"), inner]
+            sl = label(title, "sub"); sl.set_margin_start(10); kids += [sl, inner]
         if not order: kids.append(label("No networks found", "sub"))
     kids += [Gtk.Separator(), row("Network settings…", lambda: (spawn("nirisettings", "network"), close()))]
     for k in kids: outer.pack_start(k, False, False, 0)
