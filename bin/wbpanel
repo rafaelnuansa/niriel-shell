@@ -603,7 +603,7 @@ def resources(close):
             except (OSError, IndexError, ValueError): pass
         return out
     def fmt(b): return f"{b / 1073741824:.1f} GB" if b >= 1073741824 else f"{b / 1048576:.0f} MB"
-    st = {"sort": "cpu", "tot": cpu_total(), "pr": procs(), "rows": []}
+    st = {"sort": "cpu", "tot": cpu_total(), "pr": procs(), "rows": [], "q": ""}
     def meter(name):
         bar = Gtk.LevelBar(); bar.set_min_value(0); bar.set_max_value(100); bar.set_hexpand(True); bar.set_valign(Gtk.Align.CENTER)
         val = label("", "sub", 1.0); val.set_width_chars(16)
@@ -638,7 +638,7 @@ def resources(close):
         pr = procs(); groups = {}
         for pid, (name, ticks, rss) in pr.items():
             g = groups.setdefault(name, {"cpu": 0.0, "mem": 0, "pids": []}); g["cpu"] += max(0, ticks - st["pr"].get(pid, (0, ticks, 0))[1]) / dt * 100; g["mem"] += rss; g["pids"].append(pid)
-        top = sorted(groups.items(), key=lambda kv: -kv[1]["cpu" if st["sort"] == "cpu" else "mem"])[:8]
+        top = sorted(((k, v) for k, v in groups.items() if st["q"] in k.lower()), key=lambda kv: -kv[1]["cpu" if st["sort"] == "cpu" else "mem"])[:8]
         for slot, (name, g) in zip(st["rows"], top):
             slot["pids"] = g["pids"]; slot["n"].set_text(name + (f"  ×{len(g['pids'])}" if len(g["pids"]) > 1 else "")); slot["d"].set_text(f"{g['cpu']:.0f}%  ·  {fmt(g['mem'])}")
             slot["x"].set_visible(name not in PROTECTED); slot["box"].show()
@@ -646,7 +646,8 @@ def resources(close):
         if advance: st["tot"], st["pr"] = t, pr
         return True
     tick(); GLib.timeout_add(2000, tick)
-    box_ = box(header("Resources"), cpu_h, mem_h, dsk_h, Gtk.Separator(), hbox(chips["cpu"], chips["mem"], homog=True), section("Apps"), rows, spacing=8)
+    find = Gtk.SearchEntry(); find.set_placeholder_text("Search apps"); find.set_margin_start(8); find.set_margin_end(4); find.connect("search-changed", lambda e: (st.update(q=e.get_text().strip().lower()), tick(False)))
+    box_ = box(header("Resources"), cpu_h, mem_h, dsk_h, Gtk.Separator(), hbox(chips["cpu"], chips["mem"], homog=True), section("Apps"), find, rows, spacing=8)
     rows.show_all(); return box_
 
 def media(close):
@@ -770,6 +771,9 @@ def main():
         try: at = int(sys.argv[i + 1])
         except (IndexError, ValueError): pass
         del sys.argv[i:i + 2]
+    out = None  # "--out NAME": screen of the bar that was clicked; without it the popup opens on whichever screen has focus
+    if "--out" in sys.argv:
+        i = sys.argv.index("--out"); out = sys.argv[i + 1] if i + 1 < len(sys.argv) else None; del sys.argv[i:i + 2]
     which = sys.argv[1] if len(sys.argv) > 1 else "power"
     if which not in ("clock", "volume", "network", "bluetooth", "battery", "resources", "wallpaper", "power", "display", "displayctl", "iconpick", "ai", "media"): sys.exit(__doc__)
     # calling again closes the open panel; asking for a different one swaps them (the pid file holds "pid name")
@@ -792,6 +796,12 @@ def main():
     catcher.add_events(Gdk.EventMask.BUTTON_PRESS_MASK); catcher.connect("button-press-event", lambda *_: Gtk.main_quit())
     catcher.connect("realize", lambda w: None); catcher.show_all()
     win = Gtk.Window(); LS.init_for_window(win); LS.set_namespace(win, "wbpanel-display" if which in ("display", "power", "wallpaper") else "wbpanel"); LS.set_layer(win, LS.Layer.OVERLAY); LS.set_keyboard_mode(win, LS.KeyboardMode.ON_DEMAND)
+    mon = None
+    if out:
+        scr = Gdk.Screen.get_default(); dpy = Gdk.Display.get_default()
+        for i in range(scr.get_n_monitors()):
+            if scr.get_monitor_plug_name(i) == out: mon = dpy.get_monitor(i)
+    if mon: LS.set_monitor(win, mon); LS.set_monitor(catcher, mon)
     mode = popup_mode()
     if which == "wallpaper":
         for e in (LS.Edge.BOTTOM, LS.Edge.LEFT, LS.Edge.RIGHT): LS.set_anchor(win, e, True); LS.set_margin(win, e, gaps)
@@ -812,7 +822,7 @@ def main():
              "battery": lambda: battery(Gtk.main_quit), "resources": lambda: resources(Gtk.main_quit), "ai": lambda: ai(Gtk.main_quit), "media": lambda: media(Gtk.main_quit), "wallpaper": lambda: wallpaper(Gtk.main_quit), "iconpick": lambda: iconpick(Gtk.main_quit, sys.argv[2] if len(sys.argv) > 2 else "custom/distro"), "bluetooth": lambda: bluetooth(Gtk.main_quit), "displayctl": lambda: displayctl(Gtk.main_quit), "display": lambda: display(Gtk.main_quit), "power": lambda: power(Gtk.main_quit)}[which]()
     card = Gtk.Box(); card.set_name("card"); card.set_size_request(-1 if which == "wallpaper" else 400 if which in ("resources", "ai", "volume", "media") else 780 if which == "power" else 580 if which == "display" else 340 if which in ("network", "bluetooth", "iconpick") else 400 if which == "displayctl" else 300, -1); card.pack_start(inner, True, True, 0)
     if at is not None and mode in ("dropdown", "floating") and which not in SPECIAL:
-        card.show_all(); cw = card.get_preferred_width()[1]; sw = Gdk.Display.get_default().get_monitor(0).get_geometry().width
+        card.show_all(); cw = card.get_preferred_width()[1]; sw = (mon or Gdk.Display.get_default().get_monitor(0)).get_geometry().width
         LS.set_anchor(win, LS.Edge.RIGHT, False); LS.set_anchor(win, LS.Edge.LEFT, True); LS.set_margin(win, LS.Edge.LEFT, int(max(gaps, min(at - cw / 2, sw - cw - gaps))))
     win.add(card); win.show_all()
     open_anim(win, which, gaps, mode)

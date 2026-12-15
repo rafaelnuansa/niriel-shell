@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+
+## 2.11.0
+- Bar popups (Resources, clock, volume, …) open under the module you clicked, on the screen of that bar: the popup used to open on whichever screen had focus while the position was measured on the clicked bar, so with two screens it landed in the wrong place. Resources has a search box for the Apps list.
+- Screen layout: preset thumbnails now carry the same screen numbers as the preview, so Flip order and Stacked, flipped are visibly different; the alignment presets (Top/Bottom/Left/Right aligned) only show when the screens differ in size (with equal screens they were identical); the made-up "PRIMARY" tag that overlapped the screen name is gone.
 - Icon themes: new `niriel-icons` installer (MacTahoe = the latest macOS look, WhiteSur, Tela, Colloid, Fluent) and an "Install" button on Settings → Icons & cursor. The themes are downloaded from their upstream repos into `~/.local/share/icons` instead of being shipped here (hundreds of MB).
 - Changing the wallpaper no longer hides the desktop widgets: the widgets were on the same background layer as the wallpaper, and the freshly started wallpaper surface landed on top of them. They now sit on the layer above (still under windows), and rsdesktop restarts to pick up the new wallpaper for its glass.
 - Top bar edit mode: dragging shows the real module under the pointer, the original dims, a bar marks where it will land (before/after a module, or the whole section when dropped on empty space), and the drop is applied in place instead of restarting the bar, so nothing flashes or jumps. Edit outlines and the toolbar now use your Widget corner radius and accent.

@@ -185,13 +185,13 @@ fn module_box(id: &str, conf: &Value) -> (gtk::Box, gtk::Label) {
     let lbl = gtk::Label::new(None); lbl.set_widget_name(base);
     let img = gtk::Image::new(); img.set_visible(false); img.set_pixel_size(px(if base == "custom/distro" { setting("distro_size").as_i64().unwrap_or(16) as i32 } else { 16 })); img.set_widget_name("baricon");
     hb.append(&img); hb.append(&lbl);
-    let conf2 = conf.clone(); let g = gtk::GestureClick::new(); g.set_button(0);
+    let out = CUR_OUT.with(|c| c.borrow().clone()); let conf2 = conf.clone(); let g = gtk::GestureClick::new(); g.set_button(0);
     g.connect_pressed(move |g, _, _, _| {
         let key = match g.current_button() { 1 => "on-click", 2 => "on-click-middle", 3 => "on-click-right", _ => "" };
         if let Some(c) = conf2.get(key).and_then(|v| v.as_str()) {
             // popups open right under the widget that was clicked: pass its horizontal centre (screen pixels)
             let at = g.widget().and_then(|w| { let root = w.root()?.upcast::<gtk::Widget>(); let b = w.compute_bounds(&root)?; Some((b.x() + b.width() / 2.0) as i32 + MARGIN_LEFT.with(|m| m.get())) });
-            match at { Some(x) if c.starts_with("wbpanel ") && !c.contains("--at") => spawn(&format!("{c} --at {x}")), _ => spawn(c) }
+            match at { Some(x) if c.starts_with("wbpanel ") && !c.contains("--at") => spawn(&format!("{c} --at {x} --out {out}")), _ => spawn(c) }
             if let Some(w) = g.widget() { track_open(&w, c); } }
     }); hb.add_controller(g);
     let conf3 = conf.clone(); let is_vol = base == "pulseaudio";

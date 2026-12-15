@@ -140,8 +140,7 @@ fn layout_group(outs: &Value) -> Option<adw::PreferencesGroup> {
             cr.set_source_rgba(0.1, 0.08, 0.16, 1.0); cr.set_font_size(fs); cr.move_to(bx - fs * 0.3, by + fs * 0.35); let _ = cr.show_text(&format!("{}", i + 1));
             cr.set_source_rgba(1.0, 1.0, 1.0, 1.0); cr.set_font_size(fs); cr.move_to(bx + fs * 1.3, by + fs * 0.35); let _ = cr.show_text(n);
             cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Normal); cr.set_source_rgba(1.0, 1.0, 1.0, 0.85); cr.set_font_size(fs - 2.0); cr.move_to(px + 12.0, py + ph - 12.0 - (fs - 1.0)); let _ = cr.show_text(&format!("{}×{}", rw as i64, rh as i64));
-            cr.move_to(px + 12.0, py + ph - 10.0); cr.set_source_rgba(1.0, 1.0, 1.0, 0.6); let _ = cr.show_text(&format!("{}, {}", r[n][0], r[n][1])); let _ = cr.restore();
-            if i == 0 { cr.set_source_rgba(1.0, 1.0, 1.0, 0.9); cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Bold); cr.set_font_size(10.0); cr.move_to(px + pw - 62.0, py + 18.0); let _ = cr.show_text("PRIMARY"); } } }); }
+            cr.move_to(px + 12.0, py + ph - 10.0); cr.set_source_rgba(1.0, 1.0, 1.0, 0.6); let _ = cr.show_text(&format!("{}, {}", r[n][0], r[n][1])); let _ = cr.restore(); } }); }
     let apply = { let (rects, area) = (rects.clone(), area.clone()); move |names: Vec<String>| { for n in names { let r = rects.borrow()[&n]; run(&["niri", "msg", "output", &n, "position", "set", &r[0].to_string(), &r[1].to_string()]); line_set(&[&format!("output \"{n}\"")], "position", Some(&format!("x={} y={}", r[0], r[1])), true); } area.queue_draw(); toast("Screen layout saved"); } };
     let g = gtk::GestureDrag::new(); area.add_controller(g.clone());
     { let (rects, disp, drag, raw, area, frozen) = (rects.clone(), disp.clone(), drag.clone(), raw.clone(), area.clone(), frozen.clone()); g.connect_drag_begin(move |_, px, py| { let r = rects.borrow(); let v = view(&r, area.width() as f64, area.height() as f64); let (sc, ox, oy) = v;
@@ -159,13 +158,20 @@ fn layout_group(outs: &Value) -> Option<adw::PreferencesGroup> {
     let apply_layout = { let (rects, apply, animate, area) = (rects.clone(), apply.clone(), animate.clone(), area.clone()); Rc::new(move |n: HashMap<String, [i64; 4]>| { let names: Vec<String> = n.keys().cloned().collect(); *rects.borrow_mut() = n; animate(); area.queue_draw(); apply(names); }) };
     let sizes: Vec<(String, i64, i64)> = { let r = rects.borrow(); let mut v: Vec<_> = r.iter().map(|(n, a)| (n.clone(), a[0], a[1], a[2], a[3])).collect(); v.sort_by_key(|t| (t.1, t.2)); v.into_iter().map(|t| (t.0, t.3, t.4)).collect() };
     let mut rev = sizes.clone(); rev.reverse();
-    let presets: Vec<(&str, HashMap<String, [i64; 4]>)> = vec![("Side by side", arrange(&sizes, false, 1)), ("Top aligned", arrange(&sizes, false, 0)), ("Bottom aligned", arrange(&sizes, false, 2)), ("Flip order", arrange(&rev, false, 1)),
-        ("Stacked", arrange(&sizes, true, 1)), ("Left aligned", arrange(&sizes, true, 0)), ("Right aligned", arrange(&sizes, true, 2)), ("Stacked, flipped", arrange(&rev, true, 1))];
+    // alignment presets only differ when the screens differ in size, so they only appear then (two equal screens would give identical thumbnails)
+    let (same_h, same_w) = (sizes.iter().all(|t| t.2 == sizes[0].2), sizes.iter().all(|t| t.1 == sizes[0].1));
+    let mut presets: Vec<(&str, HashMap<String, [i64; 4]>)> = vec![("Side by side", arrange(&sizes, false, 1))];
+    if !same_h { presets.push(("Top aligned", arrange(&sizes, false, 0))); presets.push(("Bottom aligned", arrange(&sizes, false, 2))); }
+    presets.push(("Flip order", arrange(&rev, false, 1))); presets.push(("Stacked", arrange(&sizes, true, 1)));
+    if !same_w { presets.push(("Left aligned", arrange(&sizes, true, 0))); presets.push(("Right aligned", arrange(&sizes, true, 2))); }
+    presets.push(("Stacked, flipped", arrange(&rev, true, 1)));
+    let nums: HashMap<String, usize> = order.iter().enumerate().map(|(i, n)| (n.clone(), i + 1)).collect();   // same numbers as the badges above
     let flow = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).max_children_per_line(8).min_children_per_line(2).row_spacing(8).column_spacing(8).homogeneous(true).margin_top(8).margin_bottom(10).margin_start(8).margin_end(8).build();
     for (name, lay) in presets {
-        let pv = gtk::DrawingArea::builder().content_width(84).content_height(50).build(); let l2 = lay.clone();
+        let pv = gtk::DrawingArea::builder().content_width(84).content_height(50).build(); let l2 = lay.clone(); let nums = nums.clone();
         pv.set_draw_func(move |a, cr, w, h| { let fg = a.color(); let x1 = l2.values().map(|r| r[0] + r[2]).max().unwrap_or(1) as f64; let y1 = l2.values().map(|r| r[1] + r[3]).max().unwrap_or(1) as f64; let sc = ((w as f64 - 8.0) / x1).min((h as f64 - 8.0) / y1);
-            let (ox, oy) = ((w as f64 - x1 * sc) / 2.0, (h as f64 - y1 * sc) / 2.0); for r in l2.values() { rrect(cr, ox + r[0] as f64 * sc, oy + r[1] as f64 * sc, r[2] as f64 * sc - 1.5, r[3] as f64 * sc - 1.5, 3.0); cr.set_source_rgba(ar, ag, ab, 0.9); let _ = cr.fill_preserve(); cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.35); cr.set_line_width(1.0); let _ = cr.stroke(); } });
+            let (ox, oy) = ((w as f64 - x1 * sc) / 2.0, (h as f64 - y1 * sc) / 2.0); for (n, r) in l2.iter() { let (rx, ry, rw, rh) = (ox + r[0] as f64 * sc, oy + r[1] as f64 * sc, r[2] as f64 * sc - 1.5, r[3] as f64 * sc - 1.5); rrect(cr, rx, ry, rw, rh, 3.0); cr.set_source_rgba(ar, ag, ab, 0.9); let _ = cr.fill_preserve(); cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.35); cr.set_line_width(1.0); let _ = cr.stroke();
+                let t = nums.get(n).copied().unwrap_or(0).to_string(); cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Bold); cr.set_font_size((rh * 0.6).clamp(8.0, 14.0)); if let Ok(e) = cr.text_extents(&t) { cr.set_source_rgba(1.0, 1.0, 1.0, 0.95); cr.move_to(rx + (rw - e.width()) / 2.0 - e.x_bearing(), ry + (rh - e.height()) / 2.0 - e.y_bearing()); let _ = cr.show_text(&t); } } });
         let lbl = gtk::Label::builder().label(name).css_classes(["caption"]).build(); let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).margin_top(6).margin_bottom(4).margin_start(4).margin_end(4).build(); col.append(&pv); col.append(&lbl);
         let b = gtk::Button::builder().child(&col).css_classes(["flat"]).build(); { let al = apply_layout.clone(); b.connect_clicked(move |_| al(lay.clone())); } flow.append(&b); }
     let prow = adw::PreferencesRow::new(); prow.set_activatable(false); prow.set_child(Some(&flow));
