@@ -1,0 +1,11 @@
+#!/bin/sh
+# Prints "↓ rx ↑ tx" per second for all non-loopback interfaces; keeps the last sample in the runtime dir.
+f="${XDG_RUNTIME_DIR:-/tmp}/netspeed.last"
+now=$(date +%s); read -r rx tx <<EOT
+$(awk -F'[: ]+' 'NR>2 && $2!="lo" {r+=$3; t+=$11} END {print r+0, t+0}' /proc/net/dev)
+EOT
+[ -f "$f" ] && read -r t0 rx0 tx0 < "$f" || { t0=$now; rx0=$rx; tx0=$tx; }
+echo "$now $rx $tx" > "$f"
+dt=$((now - t0)); [ "$dt" -lt 1 ] && dt=1
+h() { awk -v b="$1" 'BEGIN { if (b>=1048576) printf "%.1fM", b/1048576; else if (b>=1024) printf "%.0fK", b/1024; else printf "%dB", b }'; }
+printf '\xf3\xb0\x93\xa1 ↓%s ↑%s\n' "$(h $(( (rx - rx0) / dt )))" "$(h $(( (tx - tx0) / dt )))"

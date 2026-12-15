@@ -43,6 +43,12 @@
     "on-click": "wbmenu battery"
   },
   "custom/display": { "format": "󰍹", "tooltip": false, "on-click": "wbpanel displayctl" },
+  "custom/media": { "exec": "playerctl metadata --format '󰝚 {{artist}} - {{title}}' 2>/dev/null | cut -c1-48", "interval": 3, "tooltip": false, "on-click": "playerctl play-pause", "on-scroll-up": "playerctl next", "on-scroll-down": "playerctl previous" },
+  "custom/disk": { "exec": "echo \"󰋊 $(df --output=pcent / | tail -1 | tr -d ' ')\"", "interval": 60, "tooltip": false, "on-click": "alacritty -e btop" },
+  "custom/netspeed": { "exec": "netspeed", "interval": 2, "tooltip": false },
+  "custom/nightlight": { "exec": "pgrep -x wlsunset >/dev/null && echo 󰖔 || echo 󰖨", "interval": 2, "tooltip": false, "on-click": "pgrep -x wlsunset >/dev/null && pkill -x wlsunset || setsid wlsunset -t 4000 -T 4001 >/dev/null 2>&1 &" },
+  "custom/screenshot": { "format": "󰄀", "tooltip": false, "on-click": "niri msg action screenshot" },
+  "custom/colorpicker": { "format": "󰈊", "tooltip": false, "on-click": "hyprpicker -a" },
   "custom/notify": { "format": "󰂚", "tooltip": false, "on-click": "rsnotify toggle" },
   "custom/power": { "format": "󰐥", "tooltip": false, "on-click": "wbmenu power" }
 }

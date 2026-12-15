@@ -21,7 +21,7 @@ tooltip { background: @container-hi; border-radius: 0; }
 tooltip label { color: @on-surface; }
 
 /* every module is a pill */
-#custom-distro, #temperature, #idle_inhibitor, #workspaces, #window, #clock, #tray, #pulseaudio, #backlight, #network, #cpu, #memory, #custom-battery, #bluetooth, #custom-notify, #custom-display, #custom-power {
+#custom-distro, #temperature, #idle_inhibitor, #workspaces, #window, #clock, #tray, #pulseaudio, #backlight, #network, #cpu, #memory, #custom-battery, #bluetooth, #custom-notify, #custom-display, #custom-media, #custom-disk, #custom-netspeed, #custom-nightlight, #custom-screenshot, #custom-colorpicker, #custom-power {
   background: transparent; color: @on-surface; border-radius: 0; padding: 0 8px; margin: 0;
 }
 

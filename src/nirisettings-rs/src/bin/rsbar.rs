@@ -43,6 +43,62 @@ fn set_classes(w: &impl IsA<gtk::Widget>, classes: &[String], prev: &mut Vec<Str
 }
 
 
+const ADDABLE: &[(&str, &str)] = &[("custom/distro", "App launcher"), ("niri/workspaces", "Workspaces"), ("niri/window", "Window title"), ("clock", "Clock"), ("custom/display", "Display"), ("tray", "System tray"), ("bluetooth", "Bluetooth"), ("pulseaudio", "Volume"), ("backlight", "Brightness"),
+    ("network", "Wi-Fi"), ("cpu", "CPU usage"), ("memory", "Memory usage"), ("temperature", "Temperature"), ("idle_inhibitor", "Keep awake"), ("custom/battery", "Battery"), ("custom/notify", "Control center"), ("custom/power", "Power button"),
+    ("custom/media", "Now playing"), ("custom/disk", "Disk usage"), ("custom/netspeed", "Network speed"), ("custom/nightlight", "Night light"), ("custom/screenshot", "Screenshot"), ("custom/colorpicker", "Colour picker")];
+fn edit_marker() -> String { format!("{}/.cache/niri-rust/bar-edit", home()) }
+fn cfg_path() -> String { format!("{}/.config/waybar/config.jsonc", home()) }
+fn secs() -> [&'static str; 3] { ["left", "center", "right"] }
+fn array_span(t: &str, sec: &str) -> Option<(usize, usize)> { let k = t.find(&format!("\"modules-{sec}\""))?; let a = k + t[k..].find('[')?; let b = a + t[a..].find(']')?; Some((a + 1, b)) }
+fn read_layout() -> [Vec<String>; 3] { let t = std::fs::read_to_string(cfg_path()).unwrap_or_default(); let mut out: [Vec<String>; 3] = Default::default();
+    for (i, sec) in secs().iter().enumerate() { if let Some((a, b)) = array_span(&t, sec) { out[i] = t[a..b].split('"').enumerate().filter(|(n, _)| n % 2 == 1).map(|(_, x)| x.to_string()).collect(); } } out }
+/// rewrite the three module arrays in config.jsonc and restart the bar (edit mode stays on)
+fn edit_layout(f: impl FnOnce(&mut [Vec<String>; 3])) {
+    let mut lay = read_layout(); f(&mut lay); let mut t = std::fs::read_to_string(cfg_path()).unwrap_or_default();
+    for (i, sec) in secs().iter().enumerate().rev() { if let Some((a, b)) = array_span(&t, sec) { let body = lay[i].iter().map(|x| format!("\"{x}\"")).collect::<Vec<_>>().join(", "); t.replace_range(a..b, &body); } }
+    let _ = std::fs::write(cfg_path(), t); spawn("bar-run");
+}
+fn overflow_menu(anchor: &gtk::EventBox, labels: Vec<String>, cb: std::rc::Rc<dyn Fn(i32)>) {
+    let entries = labels.iter().enumerate().map(|(i, l)| traymenu::Entry { id: i as i32, label: l.clone(), enabled: true, sep: false, check: None, icon: String::new(), kids: vec![] }).collect::<Vec<_>>();
+    OVERFLOW.with(|o| *o.borrow_mut() = Some((vec![None; labels.len()], cb))); show_tray_menu(anchor, "__overflow".into(), entries);
+}
+fn edit_menu(anchor: &gtk::EventBox, id: String) {
+    let labels = ["Move left", "Move right", "Move to left section", "Move to center section", "Move to right section", "Change icon…", "Remove from bar"].map(String::from).to_vec();
+    overflow_menu(anchor, labels, std::rc::Rc::new(move |i| { let id = id.clone(); match i {
+        0 | 1 => edit_layout(|l| for sec in l.iter_mut() { if let Some(p) = sec.iter().position(|x| *x == id) { let q = if i == 0 { p.saturating_sub(1) } else { (p + 1).min(sec.len() - 1) }; sec.swap(p, q); } }),
+        2 | 3 | 4 => edit_layout(|l| { for sec in l.iter_mut() { sec.retain(|x| *x != id); } l[(i - 2) as usize].push(id); }),
+        5 => spawn(&format!("wbpanel iconpick {id}")),
+        _ => edit_layout(|l| for sec in l.iter_mut() { sec.retain(|x| *x != id); }) } }));
+}
+fn add_menu(anchor: &gtk::EventBox) {
+    let used: Vec<String> = read_layout().iter().flatten().cloned().collect(); let free: Vec<(&str, &str)> = ADDABLE.iter().filter(|(i, _)| !used.iter().any(|u| u == i)).cloned().collect();
+    if free.is_empty() { return; }
+    let ids: Vec<String> = free.iter().map(|f| f.0.to_string()).collect();
+    overflow_menu(anchor, free.iter().map(|f| f.1.to_string()).collect(), std::rc::Rc::new(move |i| { let id = ids[i as usize].clone(); edit_layout(move |l| l[2].push(id)); }));
+}
+fn edit_toolbar() -> gtk::Box {
+    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0); bar.set_widget_name("editbar");
+    let mk = |t: &str| { let eb = gtk::EventBox::new(); eb.add(&gtk::Label::new(Some(t))); eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK); eb };
+    let title = gtk::Label::new(Some("Editing")); bar.pack_start(&title, false, false, 0);
+    let (add, done) = (mk("+ Add"), mk("✓ Done")); add.connect_button_press_event(|eb, _| { add_menu(eb); glib::Propagation::Stop });
+    done.connect_button_press_event(|_, _| { let _ = std::fs::remove_file(edit_marker()); spawn("bar-run"); glib::Propagation::Stop });
+    bar.pack_start(&add, false, false, 0); bar.pack_start(&done, false, false, 0); bar
+}
+fn setting(k: &str) -> Value { serde_json::from_str::<Value>(&std::fs::read_to_string(format!("{}/.config/nirisettings/settings.json", home())).unwrap_or_default()).map(|v| v[k].clone()).unwrap_or(Value::Null) }
+/// battery drawn with the percentage inside (state: 0 normal, 1 low, 2 charging)
+fn draw_battery(w: &gtk::DrawingArea, cr: &gtk::cairo::Context, (pct, state): (i32, u8)) {
+    let c = w.style_context().color(gtk::StateFlags::NORMAL); let (bw, bh) = (28.0, 15.0); let y = (w.allocated_height() as f64 - bh) / 2.0;
+    let rr = |cr: &gtk::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64| { cr.new_sub_path(); cr.arc(x + w - r, y + r, r, -1.5708, 0.0); cr.arc(x + w - r, y + h - r, r, 0.0, 1.5708); cr.arc(x + r, y + h - r, r, 1.5708, 3.1416); cr.arc(x + r, y + r, r, 3.1416, 4.7124); cr.close_path(); };
+    let fillc = match state { 2 => (0.65, 0.89, 0.63), 1 => (0.95, 0.47, 0.47), _ => (c.red(), c.green(), c.blue()) };
+    cr.set_line_width(1.2); rr(cr, 0.8, y + 0.6, bw, bh - 1.2, 4.0); cr.set_source_rgba(c.red(), c.green(), c.blue(), 0.8); let _ = cr.stroke();
+    rr(cr, bw + 1.8, y + 4.5, 2.2, 6.0, 1.0); let _ = cr.fill();
+    let fw = ((bw - 3.0) * pct.clamp(0, 100) as f64 / 100.0).max(0.0);
+    cr.save().ok(); rr(cr, 2.2, y + 2.0, bw - 3.0, bh - 4.0, 2.6); cr.clip(); cr.set_source_rgb(fillc.0, fillc.1, fillc.2); cr.rectangle(2.2, y, fw, bh); let _ = cr.fill(); cr.restore().ok();
+    cr.select_font_face("sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Bold); cr.set_font_size(9.5);
+    let t = format!("{pct}"); let e = cr.text_extents(&t).unwrap(); let (tx, ty) = (1.0 + (bw - e.width()) / 2.0 - e.x_bearing(), y + (bh + e.height()) / 2.0);
+    cr.save().ok(); cr.rectangle(0.0, 0.0, 2.2 + fw, 100.0); cr.clip(); cr.set_source_rgb(0.08, 0.07, 0.09); cr.move_to(tx, ty); let _ = cr.show_text(&t); cr.restore().ok();
+    cr.save().ok(); cr.rectangle(2.2 + fw, 0.0, 100.0, 100.0); cr.clip(); cr.set_source_rgb(c.red(), c.green(), c.blue()); cr.move_to(tx, ty); let _ = cr.show_text(&t); cr.restore().ok();
+}
 /// Mark the module "active" while the popup it opened (wbpanel / control center) is still on screen.
 fn track_open(eb: &gtk::EventBox, cmd: &str) {
     let uid = std::fs::metadata("/proc/self").map(|m| std::os::unix::fs::MetadataExt::uid(&m)).unwrap_or(1000);
@@ -69,7 +125,7 @@ fn module_box(id: &str, conf: &Value) -> (gtk::EventBox, gtk::Label) {
     // GtkEventBox ignores CSS padding, so the "padding: 0 8px" of the pills is applied as label margins (not on spacers/separators)
     if !base.starts_with("custom/spacer") && base != "custom/sep" { lbl.set_margin_start(8); lbl.set_margin_end(8); }
     let hb = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    let img = gtk::Image::new(); img.set_no_show_all(true); img.set_margin_start(8); img.set_pixel_size(16); img.set_widget_name("baricon"); hb.pack_start(&img, false, false, 0);
+    let img = gtk::Image::new(); img.set_no_show_all(true); img.set_margin_start(8); img.set_pixel_size(if base == "custom/distro" { setting("distro_size").as_i64().unwrap_or(16) as i32 } else { 16 }); img.set_widget_name("baricon"); hb.pack_start(&img, false, false, 0);
     if icons::themed() && !base.starts_with("custom/spacer") && base != "custom/sep" { lbl.set_margin_start(4); lbl.set_margin_end(0); hb.set_margin_end(8); } else if icons::themed() { img.set_margin_start(0); }
     hb.pack_start(&lbl, false, false, 0); eb.add(&hb);
     eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::SCROLL_MASK);
@@ -225,7 +281,7 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
     match base {
         "tray" => Some(tray_widget(cfg)),
         "custom/distro" => { let (eb, l) = module_box(id, &conf); put(&l, &fmt("format", "")); Some(eb.upcast()) }
-        "custom/power" | "custom/notify" | "custom/display" => { let (eb, l) = module_box(id, &conf); put(&l, &fmt("format", "")); Some(eb.upcast()) }
+        "custom/power" | "custom/notify" | "custom/display" | "custom/screenshot" | "custom/colorpicker" => { let (eb, l) = module_box(id, &conf); put(&l, &fmt("format", "")); Some(eb.upcast()) }
         "clock" => {
             let (eb, l) = module_box(id, &conf); let f = fmt("format", "{:%H:%M}"); let f = f.trim_start_matches("{:").trim_end_matches('}').to_string();
             let tf = fmt("tooltip-format", ""); let tf = tf.trim_start_matches("{:").trim_end_matches('}').to_string(); let eb2 = eb.clone();
@@ -309,13 +365,26 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
         b if b.starts_with("custom/") => {  // waybar "custom" modules: exec + interval, optional JSON {text,class,tooltip}
             let (eb, l) = module_box(id, &conf); let exec = conf.get("exec").and_then(|v| v.as_str()).unwrap_or("").to_string(); let json = conf.get("return-type").and_then(|v| v.as_str()) == Some("json");
             let iv = conf.get("interval").and_then(|v| v.as_u64()).unwrap_or(0) as u32; let eb2 = eb.clone(); let mut prev: Vec<String> = vec![];
+            let hide_empty = b != "custom/battery";
+            let batt = if b == "custom/battery" { Some(setting("battery_label").as_str().unwrap_or("right").to_string()) } else { None };
+            let gauge: Option<(gtk::DrawingArea, std::rc::Rc<std::cell::Cell<(i32, u8)>>)> = if batt.as_deref() == Some("inside") {
+                let st = std::rc::Rc::new(std::cell::Cell::new((0, 0u8))); let da = gtk::DrawingArea::new(); da.set_size_request(32, 16); da.set_valign(gtk::Align::Center);
+                let st2 = st.clone(); da.connect_draw(move |w, cr| { draw_battery(w, cr, st2.get()); glib::Propagation::Proceed });
+                if let Some(hb) = l.parent().and_then(|p| p.downcast::<gtk::Box>().ok()) { hb.pack_start(&da, false, false, 0); da.set_margin_start(8); l.set_no_show_all(true); l.hide(); } da.show(); Some((da, st)) } else { None };
             let mut upd = move || {
-                let out = sh(&exec);
+                let out = sh(&exec); let mut shown = out.clone();
                 if json { if let Ok(j) = serde_json::from_str::<Value>(&out) {
-                    put(&l, j["text"].as_str().unwrap_or(""));
+                    let txt = j["text"].as_str().unwrap_or("").to_string(); shown = txt.clone();
                     let cls: Vec<String> = match &j["class"] { Value::String(s) => vec![s.clone()], Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(), _ => vec![] };
+                    if let Some(mode) = &batt {
+                        let mut it = txt.splitn(2, ' '); let (icon, pct) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
+                        let n: i32 = pct.trim_end_matches('%').trim().parse().unwrap_or(0);
+                        let state = if cls.iter().any(|c| c == "charging") { 2u8 } else if cls.iter().any(|c| c == "critical" || c == "low") { 1 } else { 0 };
+                        match (mode.as_str(), &gauge) { ("inside", Some((da, st))) => { st.set((n, state)); da.queue_draw(); } ("left", _) => put(&l, &format!("{pct} {icon}")), ("hide", _) => put(&l, icon), _ => put(&l, &txt) }
+                    } else { put(&l, &txt); }
                     set_classes(&eb2, &cls, &mut prev); if let Some(t) = j["tooltip"].as_str() { eb2.set_tooltip_text(Some(&t.replace("\\n", "\n"))); }
                 } } else { put(&l, &out); }
+                if hide_empty { eb2.set_visible(!shown.trim().is_empty()); }
             };
             if iv > 0 { every(iv, upd); } else { upd(); }
             Some(eb.upcast())
@@ -330,7 +399,9 @@ fn main() {
     let css = gtk::CssProvider::new();
     if css.load_from_path(&format!("{}/.config/waybar/style.css", home())).is_ok() { gtk::StyleContext::add_provider_for_screen(&gdk::Screen::default().unwrap(), &css, gtk::STYLE_PROVIDER_PRIORITY_USER); }
     { let acc = std::fs::read_to_string(format!("{}/.config/nirisettings/settings.json", home())).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["accent"].as_str().map(String::from)).unwrap_or("#6750a4".into());
-      let p = gtk::CssProvider::new(); let _ = p.load_from_data(format!("#tray {{ background: rgba(128,128,128,0.14); border-radius: 14px; padding: 2px 6px; }} #tray eventbox {{ padding: 2px 4px; border-radius: 10px; transition: background 150ms; }} #tray eventbox:hover {{ background: {acc}; }} #tray image {{ opacity: 0.95; }}
+      let dsz = setting("distro_size").as_i64().unwrap_or(16); let p = gtk::CssProvider::new(); let _ = p.load_from_data(format!("#tray {{ background: rgba(128,128,128,0.14); border-radius: 14px; padding: 2px 6px; }} #tray eventbox {{ padding: 2px 4px; border-radius: 10px; transition: background 150ms; }} #tray eventbox:hover {{ background: {acc}; }} #tray image {{ opacity: 0.95; }}
+        #custom-distro label {{ font-size: {dsz}px; }} box.editing {{ border: 1px dashed {acc}; border-radius: 8px; margin: 3px 1px; }} box.editing:hover {{ background: alpha({acc}, 0.25); }}
+        #editbar {{ background: {acc}; border-radius: 12px; padding: 0 4px; margin: 3px 6px 3px 0; }} #editbar label {{ color: #ffffff; font-weight: bold; padding: 0 6px; }}
         eventbox.active {{ background: {acc}; border-radius: 12px; }} eventbox.active label, eventbox.active image {{ color: #ffffff; }}").as_bytes());
       gtk::StyleContext::add_provider_for_screen(&gdk::Screen::default().unwrap(), &p, gtk::STYLE_PROVIDER_PRIORITY_USER + 1); }
     let win = gtk::Window::new(gtk::WindowType::Toplevel); win.set_widget_name("waybar"); win.set_decorated(false);
@@ -341,10 +412,14 @@ fn main() {
     for (e, k) in [(gtk_layer_shell::Edge::Top, "margin-top"), (gtk_layer_shell::Edge::Right, "margin-right"), (gtk_layer_shell::Edge::Bottom, "margin-bottom"), (gtk_layer_shell::Edge::Left, "margin-left")] { win.set_layer_shell_margin(e, cfg[k].as_i64().unwrap_or(0) as i32); }
     win.set_size_request(-1, cfg["height"].as_i64().unwrap_or(26) as i32);
     let sp = cfg["spacing"].as_i64().unwrap_or(8) as i32; let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    let mut parts = vec![];
+    let mut parts = vec![]; let edit = std::path::Path::new(&edit_marker()).exists();
     for sec in ["left", "center", "right"] {
         let b = gtk::Box::new(gtk::Orientation::Horizontal, sp); b.set_valign(gtk::Align::Fill);
-        for m in cfg[format!("modules-{sec}")].as_array().cloned().unwrap_or_default() { if let Some(w) = m.as_str().and_then(|id| build(id, &cfg)) { b.pack_start(&w, false, false, 0); } }
+        if edit && sec == "left" { b.pack_start(&edit_toolbar(), false, false, 0); }
+        for m in cfg[format!("modules-{sec}")].as_array().cloned().unwrap_or_default() { if let Some(w) = m.as_str().and_then(|id| build(id, &cfg).map(|w| (id, w))) { let (id, w) = w;
+            if edit { let eb = gtk::EventBox::new(); eb.add(&w); eb.set_above_child(true); eb.set_tooltip_text(Some(id)); eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
+                let id = id.to_string(); eb.connect_button_press_event(move |eb, _| { edit_menu(eb, id.clone()); glib::Propagation::Stop }); let o = gtk::Box::new(gtk::Orientation::Horizontal, 0); o.style_context().add_class("editing"); o.pack_start(&eb, false, false, 0); b.pack_start(&o, false, false, 0); }
+            else { b.pack_start(&w, false, false, 0); } } }
         parts.push(b);
     }
     root.pack_start(&parts[0], false, false, 0); root.set_center_widget(Some(&parts[1])); root.pack_end(&parts[2], false, false, 0);

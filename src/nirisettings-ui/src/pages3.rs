@@ -11,7 +11,7 @@ pub fn restart_bar() { spawn(&["bar-run"]); }
 const WIDGETS: &[(&str, &str, &str)] = &[("custom/distro", "App launcher", "Logo button that opens the app menu"), ("niri/workspaces", "Workspaces", "Dots showing your workspaces"), ("niri/window", "Window title", "Name of the focused window"),
     ("clock", "Clock", "Date and time"), ("custom/display", "Display", "Quick brightness, scale and screen modes"), ("tray", "System tray", "Icons of background apps"), ("bluetooth", "Bluetooth", ""), ("pulseaudio", "Volume", ""), ("backlight", "Brightness", "Screen brightness, scroll to change"),
     ("network", "Wi-Fi", ""), ("cpu", "CPU usage", ""), ("memory", "Memory usage", ""), ("temperature", "Temperature", "CPU temperature"), ("idle_inhibitor", "Keep awake", "Click to stop the screen from sleeping"),
-    ("custom/battery", "Battery", ""), ("custom/notify", "Control center", "Notifications and quick settings panel"), ("custom/power", "Power button", "Lock, suspend, restart, shut down")];
+    ("custom/battery", "Battery", ""), ("custom/notify", "Control center", "Notifications and quick settings panel"), ("custom/media", "Now playing", "Song title, click to play or pause, scroll to skip"), ("custom/disk", "Disk usage", "Used space of the main drive"), ("custom/netspeed", "Network speed", "Download and upload speed"), ("custom/nightlight", "Night light", "Click to turn the warm screen filter on or off"), ("custom/screenshot", "Screenshot", "Click to take a screenshot"), ("custom/colorpicker", "Colour picker", "Click a pixel to copy its colour"), ("custom/power", "Power button", "Lock, suspend, restart, shut down")];
 const SPACERS: &[(&str, &str, &str)] = &[("custom/spacer", "Spacer", "Small empty gap"), ("custom/spacerw", "Wide spacer", "Large empty gap"), ("custom/sep", "Separator", "Thin vertical line")];
 const SECS: [(&str, &str); 3] = [("left", "Left"), ("center", "Center"), ("right", "Right")];
 fn base_id(i: &str) -> &str { i.split('#').next().unwrap_or(i) }
@@ -42,28 +42,29 @@ fn save_bar_layout(lay: &[Vec<String>; 3]) {
 }
 
 // ----- workspace dots -----
-#[derive(Clone)] struct Ws { style: String, size: i64, gap: i64, anim: String, color: String }
+#[derive(Clone)] struct Ws { style: String, size: i64, sa: i64, gap: i64, anim: String, color: String, ia: String, ib: String }
 fn ws_read() -> Ws {
-    let mut d = Ws { style: "dots".into(), size: 10, gap: 6, anim: "smooth".into(), color: "#d0bcff".into() };
-    if let Some(m) = re(r"/\* ws: ([^*]*)\*/").captures(&rd(&bar_css())) { for kv in m[1].split_whitespace() { if let Some((k, v)) = kv.split_once('=') { match k { "style" => d.style = v.into(), "size" => d.size = v.parse().unwrap_or(10), "gap" => d.gap = v.parse().unwrap_or(6), "anim" => d.anim = v.into(), "color" => d.color = v.into(), _ => {} } } } }
+    let mut d = Ws { style: "dots".into(), size: 10, sa: 0, gap: 6, anim: "smooth".into(), color: "#d0bcff".into(), ia: "25cf".into(), ib: "25cb".into() };
+    if let Some(m) = re(r"/\* ws: ([^*]*)\*/").captures(&rd(&bar_css())) { for kv in m[1].split_whitespace() { if let Some((k, v)) = kv.split_once('=') { match k { "style" => d.style = v.into(), "size" => d.size = v.parse().unwrap_or(10), "gap" => d.gap = v.parse().unwrap_or(6), "anim" => d.anim = v.into(), "color" => d.color = v.into(), "sa" => d.sa = v.parse().unwrap_or(0), "ia" => d.ia = v.into(), "ib" => d.ib = v.into(), _ => {} } } } }
+    if d.sa == 0 { d.sa = d.size; }
     d
 }
 fn bar_height() -> i64 { re(r#""height": (\d+)"#).captures(&rd(&bar_cfg())).and_then(|m| m[1].parse().ok()).unwrap_or(28) }
 fn ws_css(d: &Ws) -> String {
-    let (s, g, c) = (d.size, d.gap, &d.color); let h = g as f64 / 2.0; let mm = ((bar_height() - s) / 2).max(0);
+    let (s, sa, g, c) = (d.size, d.sa.max(1), d.gap, &d.color); let h = g as f64 / 2.0; let mm = ((bar_height() - s) / 2).max(0);
     let tr = match d.anim.as_str() { "none" => "none", "bouncy" => "all .4s cubic-bezier(.34,1.56,.64,1)", _ => "all .25s ease" };
     let base = format!("#workspaces button {{ background: transparent; color: #cac4d0; border: none; border-radius: 999px; margin: 0 {h}px; padding: 0 {h}px; min-height: 0; min-width: 0; transition: {tr}; box-shadow: none; font-size: {s}px; }}\n#workspaces button:hover {{ background: transparent; color: #ffffff; }}\n");
     let extra = match d.style.as_str() {
-        "pill" => format!("#workspaces button {{ font-size: 1px; padding: 0 {}px; margin: {mm}px {h}px; background: rgba(230,224,233,.4); }}\n#workspaces button.active, #workspaces button.focused {{ padding: 0 {}px; background: {c}; }}\n", s / 2, (s as f64 * 1.5) as i64),
-        "numbers" => format!("#workspaces button {{ font-size: {}px; padding: 0 {}px; margin: 3px {h}px; }}\n#workspaces button.active, #workspaces button.focused {{ background: {c}; color: #1d1b20; font-weight: bold; }}\n", s + 2, s - 2),
-        "lines" => format!("#workspaces button {{ font-size: 1px; border-radius: 0; padding: 0 {s}px; margin: 0 {h}px; box-shadow: inset 0 -3px rgba(230,224,233,.45); }}\n#workspaces button.active, #workspaces button.focused {{ padding: 0 {}px; box-shadow: inset 0 -3px {c}; }}\n", (s as f64 * 1.8) as i64),
-        _ => format!("#workspaces button.active, #workspaces button.focused {{ color: {c}; }}\n") };
-    format!("/* ws: style={} size={s} gap={g} anim={} color={c} */\n{base}{extra}", d.style, d.anim)
+        "pill" => format!("#workspaces button {{ font-size: 1px; padding: 0 {}px; margin: {mm}px {h}px; background: rgba(230,224,233,.4); }}\n#workspaces button.active, #workspaces button.focused {{ padding: 0 {}px; background: {c}; }}\n", s / 2, (sa as f64 * 1.5) as i64),
+        "numbers" => format!("#workspaces button {{ font-size: {}px; padding: 0 {}px; margin: 3px {h}px; }}\n#workspaces button.active, #workspaces button.focused {{ background: {c}; color: #1d1b20; font-weight: bold; font-size: {}px; }}\n", s + 2, s - 2, sa + 2),
+        "lines" => format!("#workspaces button {{ font-size: 1px; border-radius: 0; padding: 0 {s}px; margin: 0 {h}px; box-shadow: inset 0 -3px rgba(230,224,233,.45); }}\n#workspaces button.active, #workspaces button.focused {{ padding: 0 {}px; box-shadow: inset 0 -3px {c}; }}\n", (sa as f64 * 1.8) as i64),
+        _ => format!("#workspaces button.active, #workspaces button.focused {{ color: {c}; font-size: {sa}px; }}\n") };
+    format!("/* ws: style={} size={s} sa={sa} gap={g} anim={} color={c} ia={} ib={} */\n{base}{extra}", d.style, d.anim, d.ia, d.ib)
 }
 fn ws_write(d: &Ws) {
     let mut css = re(r"(?s)/\* ws-begin \*/.*?/\* ws-end \*/\n?").replace(&rd(&bar_css()), "").into_owned(); css = re(r"(?m)^#workspaces button[^\n]*\n").replace_all(&css, "").into_owned();
     write_file(&bar_css(), &format!("{}\n\n/* ws-begin */\n{}/* ws-end */\n", css.trim_end_matches('\n'), ws_css(d)));
-    let fmt = match d.style.as_str() { "dots" => r#"{ "format": "{icon}", "format-icons": { "default": "○", "active": "●", "focused": "●" } }"#, "numbers" => r#"{ "format": "{index}" }"#, _ => r#"{ "format": "" }"# };
+    let fmt: String = match d.style.as_str() { "dots" => { let g = |h: &str| u32::from_str_radix(h, 16).ok().and_then(char::from_u32).map(String::from).unwrap_or_default(); format!(r#"{{ "format": "{{icon}}", "format-icons": {{ "default": "{}", "active": "{}", "focused": "{}" }} }}"#, g(&d.ib), g(&d.ia), g(&d.ia)) }, "numbers" => r#"{ "format": "{index}" }"#.to_string(), _ => r#"{ "format": "" }"#.to_string() };
     write_file(&bar_cfg(), &rep(&rd(&bar_cfg()), &re(r#"("niri/workspaces": )\{[^\n]*\}(,?)\n"#), |m| format!("{}{}{}\n", &m[1], fmt, &m[2]))); restart_bar(); toast("Changed · press Apply to keep");
 }
 
@@ -137,7 +138,7 @@ pub fn bar_theme_write() {
         "minimal" => ("transparent".to_string(), "border: none;".to_string(), 0), _ => (format!("rgba({c},{a})"), format!("border-bottom: 1px solid rgba({rgb},.10);"), 0) };
     let shadow = if light { "none".to_string() } else if style == "minimal" { "0 1px 3px rgba(0,0,0,.95)".into() } else { "0 1px 2px rgba(0,0,0,.9)".into() };
     let mut b = format!("@define-color on-surface {fg};\n@define-color on-variant {dim};\n@define-color container-hi {hi};\n@define-color primary {accl};\n* {{ text-shadow: {shadow}; }}\n\
-window#waybar {{ background: {bg}; color: {fg}; {border} border-radius: {radius}px; }}\n#window, #network, #cpu, #memory, #custom-battery, #clock, #custom-notify, #temperature, #idle_inhibitor {{ color: {fg}; }}\n#clock {{ text-shadow: {shadow}; }}\n\
+window#waybar {{ background: {bg}; color: {fg}; {border} border-radius: {radius}px; }}\n#window, #network, #cpu, #memory, #custom-battery, #clock, #custom-notify, #custom-display, #custom-media, #custom-disk, #custom-netspeed, #custom-nightlight, #custom-screenshot, #custom-colorpicker, #temperature, #idle_inhibitor {{ color: {fg}; }}\n#clock {{ text-shadow: {shadow}; }}\n\
 #workspaces button {{ color: {dim}; }}\n#workspaces button:hover {{ color: {fg}; }}\n#workspaces button.active, #workspaces button.focused {{ color: {accl}; }}\n#custom-sep {{ background: rgba({rgb},.3); }}\ntooltip label {{ color: {fg}; }}\n");
     if light { b += "#custom-battery.charging { color: #2e7d32; }\n#custom-battery.low { color: #c2185b; }\n#custom-battery.critical { color: #b3261e; }\n#custom-power { color: #b3261e; }\n#pulseaudio, #bluetooth.connected, #custom-distro { color: @primary; }\n#backlight { color: #8e4585; }\n"; }
     let css = re(r"(?s)/\* theme-begin \*/.*?/\* theme-end \*/\n?").replace(&rd(&bar_css()), "").into_owned();
@@ -208,7 +209,13 @@ fn option_groups() -> Vec<adw::PreferencesGroup> {
     let mut rows: Vec<gtk::Widget> = vec![];
     for (m, title, def) in defaults { let cur = cfg_get(m, "on-click").unwrap_or_default(); let idx = if cur == def || cur.is_empty() { 0 } else { acts.iter().position(|a| a.1 == cur).unwrap_or(0) };
         rows.push(w(&combo_row(title, Some(&format!("Click opens: {def}")), &acts.map(|a| a.0), idx as u32, move |i| cfg_set(m, "on-click", if i == 0 { def } else { acts[i as usize].1 })))); }
-    vec![icon_group(), tray_group(), group("Style", Some("Light and dark follow Appearance"), &[&w(&style)]), group("Widget options", None, &[&w(&clock), &w(&cpu), &w(&mem)]), group("Click actions", Some("What each widget opens when you click it"), &rows.iter().collect::<Vec<_>>())]
+    let blabels = ["battery_label_inside", "right", "left", "hide"]; let bcur = json_file(&app_file())["battery_label"].as_str().unwrap_or("right").to_string();
+    let bopts = ["inside", "right", "left", "hide"];
+    let batt = combo_row("Battery label", Some("Where the percentage goes"), &["Inside the icon", "Right of the icon", "Left of the icon", "Icon only"], bopts.iter().position(|b| *b == bcur).unwrap_or(1) as u32, move |i| { let _ = &blabels; json_set(&app_file(), "battery_label", serde_json::json!(bopts[i as usize])); restart_bar(); toast("Changed · press Apply to keep"); });
+    let dsz = spin_row("Logo icon size", Some("The button next to the workspaces, in pixels"), 10.0, 40.0, 1.0, 0, json_file(&app_file())["distro_size"].as_f64().unwrap_or(16.0), |v| { json_set(&app_file(), "distro_size", serde_json::json!(v as i64)); restart_bar(); toast("Changed · press Apply to keep"); });
+    let marker = format!("{}/.cache/niri-rust/bar-edit", home());
+    let edit = action_row("Edit the bar on the bar", Some("Click a widget on the bar to move, remove or re-icon it. Use + Add and Done on the bar"), "Start", move || { let _ = std::fs::create_dir_all(std::path::Path::new(&marker).parent().unwrap()); let _ = std::fs::write(&marker, "1"); restart_bar(); });
+    vec![group("Edit mode", None, &[&w(&edit)]), icon_group(), tray_group(), group("Style", Some("Light and dark follow Appearance"), &[&w(&style)]), group("Widget options", None, &[&w(&clock), &w(&cpu), &w(&mem), &w(&batt), &w(&dsz)]), group("Click actions", Some("What each widget opens when you click it"), &rows.iter().collect::<Vec<_>>())]
 }
 
 pub fn bar_page() -> gtk::Widget {
@@ -231,9 +238,13 @@ pub fn bar_page() -> gtk::Widget {
     let st = { let u = upd.clone(); combo_row("Style", Some("Dots, a stretching pill, numbers or an underline"), &["Dots", "Pill", "Numbers", "Lines"], styles.iter().position(|s| *s == d.borrow().style).unwrap_or(0) as u32, move |i| u(Box::new(move |d| d.style = styles[i as usize].into()))) };
     let an = { let u = upd.clone(); combo_row("Animation", Some("How the active workspace moves"), &["None", "Smooth", "Bouncy"], anims.iter().position(|s| *s == d.borrow().anim).unwrap_or(1) as u32, move |i| u(Box::new(move |d| d.anim = anims[i as usize].into()))) };
     let col = { let u = upd.clone(); let c = color_button(&d.borrow().color, move |c| u(Box::new(move |d| d.color = c.clone()))); let r = ar("Active colour", None); r.add_suffix(&c); r };
-    let sz = { let u = upd.clone(); adw_spin("Dot size", "In pixels", 4.0, 20.0, d.borrow().size as f64, move |v| u(Box::new(move |d| d.size = v as i64))) };
+    let sz = { let u = upd.clone(); adw_spin("Inactive size", "Dot size of the other workspaces, in pixels", 4.0, 20.0, d.borrow().size as f64, move |v| u(Box::new(move |d| d.size = v as i64))) };
+    let sa = { let u = upd.clone(); adw_spin("Active size", "Size of the current workspace, in pixels", 4.0, 30.0, d.borrow().sa as f64, move |v| u(Box::new(move |d| d.sa = v as i64))) };
+    let marks: [(&str, &str); 8] = [("●  Dot", "25cf"), ("○  Ring", "25cb"), ("◆  Diamond", "25c6"), ("◇  Hollow diamond", "25c7"), ("■  Square", "25a0"), ("□  Hollow square", "25a1"), ("★  Star", "2605"), ("☆  Hollow star", "2606")];
+    let ia = { let u = upd.clone(); combo_row("Active icon", Some("Dots style only"), &marks.map(|m| m.0), marks.iter().position(|m| m.1 == d.borrow().ia).unwrap_or(0) as u32, move |i| u(Box::new(move |d| d.ia = marks[i as usize].1.into()))) };
+    let ib = { let u = upd.clone(); combo_row("Inactive icon", Some("Dots style only"), &marks.map(|m| m.0), marks.iter().position(|m| m.1 == d.borrow().ib).unwrap_or(1) as u32, move |i| u(Box::new(move |d| d.ib = marks[i as usize].1.into()))) };
     let gp = { let u = upd.clone(); adw_spin("Spacing", "Space between dots, in pixels", 0.0, 30.0, d.borrow().gap as f64, move |v| u(Box::new(move |d| d.gap = v as i64))) };
-    let dots = group("Workspace dots", Some("Applies instantly"), &[&w(&st), &w(&sz), &w(&gp), &w(&an), &w(&col)]);
+    let dots = group("Workspace dots", Some("Applies instantly"), &[&w(&st), &w(&sz), &w(&sa), &w(&ia), &w(&ib), &w(&gp), &w(&an), &w(&col)]);
     // widgets
     let root = gtk::Box::builder().spacing(12).homogeneous(true).margin_top(4).build(); let ed = Rc::new(Editor { lay: RefCell::new(bar_layout()), root: root.clone() }); ed.rebuild();
     let wg = adw::PreferencesGroup::builder().title("Widgets").description("Drag a widget to move it or change its order. Use Add for more widgets, spacers and separators, and × to remove one.").build(); wg.add(&root);
