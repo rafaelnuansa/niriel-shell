@@ -163,7 +163,7 @@ fn frame(child: &impl IsA<gtk::Widget>) -> gtk::Widget {
 fn lock_preview() -> (gtk::Widget, gtk::Picture) {
     let st = json_file(&app_file()); let light = st["scheme"].as_str() == Some("light"); let acc = st["accent"].as_str().unwrap_or("#6750a4").to_string(); let accl = if light { acc.clone() } else { mix(&acc, "#ffffff", 0.6) };
     let bgc = if light { "#fef7ff" } else { "#141218" }; let wp = wallpaper();
-    let pic = gtk::Picture::new(); pic.set_content_fit(gtk::ContentFit::Cover); if !wp.is_empty() { pic.set_filename(Some(&wp)); } pic.set_visible(st["lock_wallpaper"].as_bool().unwrap_or(true) && !wp.is_empty());
+    let pic = gtk::Picture::new(); pic.set_content_fit(gtk::ContentFit::Cover); if !wp.is_empty() { pic.set_paintable(thumb(&wp, 960).as_ref()); } pic.set_visible(st["lock_wallpaper"].as_bool().unwrap_or(true) && !wp.is_empty());
     let area = gtk::DrawingArea::new(); area.set_content_width(10); area.set_content_height(10);
     let fgc = if light { "#1d1b20" } else { "#e6e0e9" }; let _ = accl;
     area.set_draw_func(move |_, cr, w, h| {
@@ -193,13 +193,13 @@ fn login_capture(pic: gtk::Picture, status: gtk::Label) {
         std::thread::sleep(std::time::Duration::from_secs(4));
         let ok = std::process::Command::new("grim").args(if name.is_empty() { vec!["-t", "png", &out] } else { vec!["-o", &name, "-t", "png", &out] }).status().map(|s| s.success()).unwrap_or(false);
         let _ = c.kill(); let _ = c.wait(); ok
-    }, move |ok| { if ok { pic.set_filename(Some(&out2)); pic.set_visible(true); status.set_text("Captured just now"); } else { status.set_text("Could not capture (needs sddm-greeter-qt6 and grim)"); } });
+    }, move |ok| { if ok { pic.set_paintable(thumb(&out2, 960).as_ref()); pic.set_visible(true); status.set_text("Captured just now"); } else { status.set_text("Could not capture (needs sddm-greeter-qt6 and grim)"); } });
 }
 pub fn lock_page() -> gtk::Widget {
     let mins = |title: &'static str, sub: &'static str, key: &'static str, d: f64| w(&spin_row(title, Some(sub), 0.0, 120.0, 1.0, 0, idle_get(key, d), move |v| { idle_set(key, v); restart_idle(); changed(); }));
     let (lock_pv, lock_pic) = lock_preview(); let has_wp = !wallpaper().is_empty();
     let wall = switch_row("Show the wallpaper", Some("Off = plain theme colour"), json_file(&app_file())["lock_wallpaper"].as_bool().unwrap_or(true), move |on| { json_set(&app_file(), "lock_wallpaper", serde_json::json!(on)); lock_write(); lock_pic.set_visible(on && has_wp); changed(); });
-    let login_pic = gtk::Picture::new(); login_pic.set_content_fit(gtk::ContentFit::Cover); let shot = format!("{}/.cache/niri-rust/sddm-preview.png", home()); let have = std::path::Path::new(&shot).exists(); if have { login_pic.set_filename(Some(&shot)); }
+    let login_pic = gtk::Picture::new(); login_pic.set_content_fit(gtk::ContentFit::Cover); let shot = format!("{}/.cache/niri-rust/sddm-preview.png", home()); let have = std::path::Path::new(&shot).exists(); if have { login_pic.set_paintable(thumb(&shot, 960).as_ref()); }
     let status = gtk::Label::builder().label(if have { "Last capture" } else { "No capture yet, press Capture" }).xalign(0.0).margin_start(12).margin_bottom(8).css_classes(["dim-label"]).build();
     let login_pv = frame(&login_pic); let (lp, st2) = (login_pic.clone(), status.clone());
     lock_write();

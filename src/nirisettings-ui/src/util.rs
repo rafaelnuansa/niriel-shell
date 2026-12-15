@@ -215,3 +215,6 @@ pub fn mix(hex: &str, with: &str, t: f64) -> String {
     let p = |h: &str| { let h = h.trim_start_matches('#'); [0, 2, 4].map(|i| u8::from_str_radix(h.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0) as f64) };
     let (a, b) = (p(hex), p(with)); format!("#{:02x}{:02x}{:02x}", (a[0] + (b[0] - a[0]) * t) as u8, (a[1] + (b[1] - a[1]) * t) as u8, (a[2] + (b[2] - a[2]) * t) as u8)
 }
+
+/// A picture shrunk to `w` pixels wide. Showing a wallpaper straight from its file decodes it at full size (tens of MB for a 4K image).
+pub fn thumb(path: &str, w: i32) -> Option<gtk::gdk::Texture> { gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, w, -1, true).ok().map(|p| gtk::gdk::Texture::for_pixbuf(&p)) }

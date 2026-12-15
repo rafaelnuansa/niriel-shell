@@ -111,8 +111,19 @@ fn main() {
     let prov = gtk::CssProvider::new(); gtk::StyleContext::add_provider_for_screen(&gdk::Screen::default().unwrap(), &prov, gtk::STYLE_PROVIDER_PRIORITY_USER);
     // (settings mtime, window snapshot) decides when to rebuild
     let last: Rc<RefCell<(u64, String)>> = Rc::new(RefCell::new((0, String::new())));
-    let tick = { let (win, last) = (win.clone(), last.clone()); move || {
-        let mt = mtime(); let w = windows(); let snap = format!("{:?}", w);
+    static NIRI_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    std::thread::spawn(|| loop {
+        if let Ok(mut c) = std::process::Command::new("niri").args(["msg", "--json", "event-stream"]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn() {
+            if let Some(o) = c.stdout.take() { for _ in std::io::BufRead::lines(std::io::BufReader::new(o)) { NIRI_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed); } }
+            let _ = c.wait();
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    });
+    let seen = Rc::new(std::cell::Cell::new(u64::MAX));
+    let tick = { let (win, last, seen) = (win.clone(), last.clone(), seen.clone()); move || {
+        let mt = mtime(); let g = NIRI_GEN.load(std::sync::atomic::Ordering::Relaxed); // niri is asked only when it reported a change (or the settings file changed)
+        if seen.get() == g && last.borrow().0 == mt { return glib::ControlFlow::Continue; } seen.set(g);
+        let w = windows(); let snap = format!("{:?}", w);
         if last.borrow().0 == mt && last.borrow().1 == snap { return glib::ControlFlow::Continue; } let cfg_changed = last.borrow().0 != mt; *last.borrow_mut() = (mt, snap);
         let c = Rc::new(load()); if !c.enabled { gtk::main_quit(); return glib::ControlFlow::Break; }
         if cfg_changed { let _ = prov.load_from_data(css(&c).as_bytes());
@@ -120,5 +131,5 @@ fn main() {
             let edge = match c.pos.as_str() { "left" => Edge::Left, "right" => Edge::Right, _ => Edge::Bottom }; win.set_anchor(edge, true); win.set_layer_shell_margin(edge, 8);
             if c.reserve { win.auto_exclusive_zone_enable(); } else { win.set_exclusive_zone(0); } }
         build(&win, &c, &w); glib::ControlFlow::Continue } };
-    tick(); glib::timeout_add_local(std::time::Duration::from_millis(1000), tick); gtk::main();
+    tick(); glib::timeout_add_local(std::time::Duration::from_millis(300), tick); gtk::main();
 }

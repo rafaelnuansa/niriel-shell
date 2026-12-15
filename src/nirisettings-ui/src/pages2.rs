@@ -26,7 +26,7 @@ impl Wall {
         gtk::glib::idle_add_local(move || {
             if token != me.token.get() { return gtk::glib::ControlFlow::Break; }
             let Some((p, pic)) = q.borrow_mut().pop_front() else { return gtk::glib::ControlFlow::Break };
-            if let Ok(pb) = gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(&p, 400, 225, true) { pic.set_paintable(Some(&gtk::gdk::Texture::for_pixbuf(&pb))); }
+            if let Ok(pb) = gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(&p, 260, 146, true) { pic.set_paintable(Some(&gtk::gdk::Texture::for_pixbuf(&pb))); }
             gtk::glib::ControlFlow::Continue
         });
     }

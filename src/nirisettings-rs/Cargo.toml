@@ -4,10 +4,6 @@ version = "1.0.0"
 edition = "2021"
 
 [[bin]]
-name = "rsbar"
-path = "src/bin/rsbar.rs"
-
-[[bin]]
 name = "rslauncher"
 path = "src/bin/rslauncher.rs"
 

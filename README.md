@@ -8,7 +8,7 @@ A pure-niri desktop on CachyOS/Arch, with the shell written in Rust:
 
 | Program | What it is |
 |---|---|
-| **rsbar** | Top bar (GTK3 + layer-shell, system tray). Styles: glass, solid, floating, minimal. Dark/light, accent, Nerd Font or Material Symbols icons |
+| **rsbar** | Top bar (GTK4 + gtk4-layer-shell, system tray). Styles: glass, solid, floating, minimal. Dark/light, accent, Nerd Font or Material Symbols icons |
 | **rslauncher** | Command-palette launcher |
 | **rsnotify** | Notification daemon (replaces mako) and control center: `rsnotify toggle` or `Super+N`. Popups can sit in any corner |
 | **rsdock** | Dock: pinned apps, running windows, magnify on hover, bottom/left/right |
@@ -52,6 +52,6 @@ Install: `./install.sh` (copies configs, builds the Rust tools). `nirisettings -
 
 ## Light on resources
 
-The bar listens to one `niri msg event-stream` instead of polling niri every second, reads brightness from sysfs, and the clock only ticks per second when its format shows seconds. Notification polling, volume, Wi-Fi and Bluetooth checks are throttled, and the Overview refreshes only while it is on screen. Release builds use `lto`, one codegen unit and `panic = "abort"`.
+The bar listens to one `niri msg event-stream` instead of polling niri every second, reads brightness from sysfs, and the clock only ticks per second when its format shows seconds. Notification polling, volume, Wi-Fi and Bluetooth checks are throttled, and the Overview refreshes only while it is on screen. The bar and the settings app run on GTK4 (gtk4-rs 0.11, libadwaita 0.9); wallpapers are shown as shrunk thumbnails instead of full-size decodes (Overview went from 94 MB to 60 MB). Release builds use `lto`, one codegen unit and `panic = "abort"`.
 
 By Rafael Nuansa Ramadhon, Indonesia.

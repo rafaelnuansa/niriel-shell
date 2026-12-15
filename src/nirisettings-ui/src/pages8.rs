@@ -70,7 +70,7 @@ pub fn overview_page() -> gtk::Widget {
     // hero: wallpaper (or an accent gradient) with a greeting
     let hero = gtk::Overlay::builder().height_request(190).overflow(gtk::Overflow::Hidden).build(); hero.add_css_class("ov-hero");
     let base = gtk::Box::new(gtk::Orientation::Vertical, 0); base.add_css_class("ov-hero-base"); hero.set_child(Some(&base));
-    let wp = crate::pages5::wallpaper(); if !wp.is_empty() { let pic = gtk::Picture::for_filename(&wp); pic.set_content_fit(gtk::ContentFit::Cover); hero.add_overlay(&pic); }
+    let wp = crate::pages5::wallpaper(); if !wp.is_empty() { let pic = gtk::Picture::new(); pic.set_paintable(thumb(&wp, 1100).as_ref()); pic.set_content_fit(gtk::ContentFit::Cover); hero.add_overlay(&pic); }
     let scrim = gtk::Box::new(gtk::Orientation::Vertical, 0); scrim.add_css_class("ov-scrim"); hero.add_overlay(&scrim);
     let row = gtk::Box::builder().spacing(18).margin_start(28).margin_end(28).valign(gtk::Align::Center).build();
     let face = format!("{}/.face", home());
