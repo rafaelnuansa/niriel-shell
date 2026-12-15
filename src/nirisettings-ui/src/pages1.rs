@@ -11,7 +11,16 @@ use crate::pages3;
 const ACCENTS: [(&str, &str, &str); 8] = [("Purple", "#6750a4", "purple"), ("Blue", "#1a73e8", "blue"), ("Teal", "#00796b", "teal"), ("Green", "#2e7d32", "green"),
     ("Amber", "#b26a00", "yellow"), ("Orange", "#d9622b", "orange"), ("Rose", "#c2185b", "pink"), ("Graphite", "#5f6368", "slate")];
 /// Push the chosen scheme + accent to every surface: this app, niri's focus ring, the bar, GTK apps and the terminals.
+/// Material You accent of the current wallpaper (matugen, tonal-spot unless another palette is chosen)
+pub fn wallpaper_accent() -> Option<String> {
+    let img = re(r#"spawn-at-startup "swaybg" "-i" "([^"]*)""#).captures(&read()).map(|m| m[1].to_string())?;
+    let cfg = format!("{}/.cache/niri-rust/matugen.toml", home()); write_file(&cfg, "[config]\n[templates]\n");
+    let var = json_file(&app_file())["theme_variant"].as_str().unwrap_or("scheme-tonal-spot").to_string();
+    let out = std::process::Command::new("matugen").args(["-c", &cfg, "image", &img, "--dry-run", "-j", "hex", "--source-color-index", "0", "-t", &var]).output().ok()?;
+    let j: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?; j["colors"]["primary"]["light"]["color"].as_str().map(String::from)
+}
 pub fn apply_theme() {
+    if json_file(&app_file())["theme_wall"].as_bool().unwrap_or(false) { if let Some(a) = wallpaper_accent() { json_set(&app_file(), "accent", serde_json::json!(a)); } }
     let (light, acc) = (is_light(), accent()); let accl = if light { acc.clone() } else { mix(&acc, "#ffffff", 0.6) };
     crate::apply_scheme(light);
     run(&["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", if light { "prefer-light" } else { "prefer-dark" }]);
@@ -40,6 +49,21 @@ fn terminal_theme(light: bool, acc: &str, accl: &str) {
         if !t.contains("niri-rust.toml") { if let Some(i) = t.find("import = [") { let j = t[i..].find(']').map(|x| i + x).unwrap_or(t.len()); write_file(&ac, &format!("{}  \"~/.config/alacritty/themes/niri-rust.toml\",\n{}", &t[..j], &t[j..])); } }
     }
 }
+const THEMES: [(&str, &str); 12] = [("Baseline", "#6750a4"), ("Ocean", "#1a73e8"), ("Lagoon", "#00796b"), ("Forest", "#2e7d32"), ("Meadow", "#5b7f00"), ("Sand", "#8d6e00"), ("Sunset", "#d9622b"), ("Cherry", "#b3261e"),
+    ("Rose", "#c2185b"), ("Orchid", "#9c27b0"), ("Midnight", "#3949ab"), ("Graphite", "#5f6368")];
+const VARIANTS: [(&str, &str); 5] = [("scheme-tonal-spot", "Tonal spot"), ("scheme-vibrant", "Vibrant"), ("scheme-expressive", "Expressive"), ("scheme-fidelity", "Fidelity"), ("scheme-monochrome", "Monochrome")];
+/// Material-style themes: ready palettes, or colours taken from the wallpaper (follows it each time the wallpaper changes)
+fn theme_groups() -> Vec<adw::PreferencesGroup> {
+    let st = json_file(&app_file()); let (light, cur) = (is_light(), accent()); let follow = st["theme_wall"].as_bool().unwrap_or(false);
+    let labels: Vec<&str> = THEMES.iter().map(|t| t.0).collect();
+    let sel = if follow { usize::MAX } else { THEMES.iter().position(|t| t.1 == cur).unwrap_or(usize::MAX) };
+    let pick = crate::previews::style_picker_with("Palette", &labels, sel, move |i| crate::previews::theme_card(THEMES[i].1, light), |i| { json_set(&app_file(), "theme_wall", serde_json::json!(false)); json_set(&app_file(), "accent", serde_json::json!(THEMES[i].1)); apply_theme(); toast("Saved"); });
+    let vi = VARIANTS.iter().position(|v| Some(v.0) == st["theme_variant"].as_str()).unwrap_or(0) as u32;
+    let var = combo_row("Palette style", Some("How the wallpaper colour is turned into a palette"), &VARIANTS.map(|v| v.1), vi, |i| { json_set(&app_file(), "theme_variant", serde_json::json!(VARIANTS[i as usize].0)); if json_file(&app_file())["theme_wall"].as_bool().unwrap_or(false) { apply_theme(); } toast("Saved"); });
+    let wall = switch_row("Follow the wallpaper", Some("Takes the accent from the current wallpaper (Material You, needs matugen) and updates it when you change the wallpaper"), follow, |on| {
+        json_set(&app_file(), "theme_wall", serde_json::json!(on)); if on { if wallpaper_accent().is_none() { toast("Could not read the wallpaper (is matugen installed?)"); } } apply_theme(); toast("Saved"); });
+    vec![group("Material theme", Some("Ready palettes: light or dark follows the choice above"), &[&pick]), group("Wallpaper colours", None, &[&w(&wall), &w(&var)])]
+}
 fn accent_group() -> adw::PreferencesGroup {
     let flow = gtk::FlowBox::builder().max_children_per_line(8).min_children_per_line(4).selection_mode(gtk::SelectionMode::None).column_spacing(10).row_spacing(10).margin_top(10).margin_bottom(10).margin_start(10).margin_end(10).homogeneous(true).build();
     let cur = accent(); let first: Rc<RefCell<Option<gtk::ToggleButton>>> = Rc::new(RefCell::new(None)); let all: Rc<RefCell<Vec<(String, gtk::ToggleButton)>>> = Rc::new(RefCell::new(vec![]));
@@ -62,15 +86,15 @@ pub fn appearance() -> gtk::Widget {
     let gaps = spin_row("Gaps", Some("Space between windows, in pixels"), 0.0, 40.0, 1.0, 0, num_re(r"(?m)^[ \t]*gaps (\d+)", 12), |v| set_num(r"(?m)^([ \t]*gaps )\d+", v));
     let rad = spin_row("Rounded corners", Some("Corner radius of every window"), 0.0, 30.0, 1.0, 0, num_re(r"geometry-corner-radius (\d+)", 12), |v| set_num(r"(geometry-corner-radius )\d+", v));
     let flag = |name: &'static str, f: &'static str| flag_state(name, f);
-    page(&[
-        group("Theme", Some("Applies to this app, the bar, launcher, control center, GTK apps and terminals"), &[&scheme_picker()]),
-        accent_group(),
+    let mut gs = vec![group("Theme", Some("Applies to this app, the bar, launcher, control center, GTK apps and terminals"), &[&scheme_picker()])];
+    gs.extend(theme_groups()); gs.push(accent_group()); gs.extend([
         group("Windows", Some("How windows are laid out and drawn"), &[&w(&gaps), &w(&rad)]),
         group("Highlights", Some("How the focused window is marked"), &[
             &w(&switch_row("Focus ring", Some("Coloured outline around the active window"), !flag("focus-ring", "off"), |on| set_flag("focus-ring", "off", !on))), &w(&ring_row),
             &w(&switch_row("Window border", Some("Always-visible border on every window"), !flag("border", "off"), |on| set_flag("border", "off", !on))),
             &w(&switch_row("Shadows", Some("Soft drop shadow behind windows"), flag("shadow", "on"), |on| set_flag("shadow", "on", on)))]),
-        group("Motion", None, &[&w(&switch_row("Animations", Some("Smooth window and workspace transitions"), !flag("animations", "off"), |on| set_flag("animations", "off", !on)))])])
+        group("Motion", None, &[&w(&switch_row("Animations", Some("Smooth window and workspace transitions"), !flag("animations", "off"), |on| set_flag("animations", "off", !on)))])]);
+    page(&gs)
 }
 fn flag_state(name: &str, flag: &str) -> bool { let t = read(); block(&t, name).map(|(s, e)| re(&format!(r"(?m)^[ \t]*{}[ \t]*$", esc(flag))).is_match(&t[s..e])).unwrap_or(false) }
 fn set_flag(name: &str, flag: &str, on: bool) {

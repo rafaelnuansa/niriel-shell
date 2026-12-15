@@ -484,6 +484,9 @@ def wallpaper(close):
         shutil.copy(kdl, kdl + ".prev"); open(kdl, "w").write(n)
         if subprocess.run(["niri", "validate", "-c", kdl], capture_output=True).returncode != 0: shutil.copy(kdl + ".prev", kdl); return
         subprocess.run(["pkill", "-x", "swaybg"]); spawn("swaybg", "-i", path, "-m", mode)
+        try:
+            if json.load(open(f"{HOME}/.config/nirisettings/settings.json")).get("theme_wall"): spawn("nirisettings", "--apply-theme")
+        except (OSError, ValueError): pass
         for p, b in btns.items(): ctx = b.get_style_context(); ctx.add_class("on") if p == path else ctx.remove_class("on")
     row_ = Gtk.Box(spacing=12)
     for p in files:

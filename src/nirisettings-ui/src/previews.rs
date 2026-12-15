@@ -213,3 +213,20 @@ pub fn resources_look(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RG
         if i != 2 { rr(cr, x, h / 2.0 - 4.0, 8.0, 8.0, 4.0); fill(cr, ac, 0.9); }
         let off = if i == 2 { 0.0 } else { 12.0 }; rr(cr, x + off, h / 2.0 - 2.0, if i == 1 { 22.0 } else { 14.0 }, 4.0, 2.0); fill(cr, fg, 0.7); }
 }
+
+/// A Material-style theme card: surface, container and primary tones of one palette in the current light/dark scheme
+pub fn theme_card(hex: &str, light: bool) -> gtk::Widget {
+    let hex = hex.to_string(); let a = gtk::DrawingArea::builder().content_width(132).content_height(76).build();
+    a.set_draw_func(move |_, cr, w, h| {
+        let (w, h) = (w as f64, h as f64); let c = |s: &str| RGBA::parse(s).unwrap_or(RGBA::BLACK);
+        let (bg, fg) = if light { ("#fef7ff", "#1d1b20") } else { ("#141218", "#e6e0e9") };
+        let prim = if light { hex.clone() } else { mix(&hex, "#ffffff", 0.6) };
+        let surf = mix(bg, &hex, if light { 0.08 } else { 0.14 }); let cont = mix(bg, &hex, if light { 0.2 } else { 0.3 });
+        rr(cr, 0.0, 0.0, w, h, 9.0); fill(cr, &c(&surf), 1.0);
+        rr(cr, 0.0, 0.0, w, 10.0, 0.0); fill(cr, &c(&cont), 1.0);
+        rr(cr, 8.0, 18.0, w * 0.5, 22.0, 6.0); fill(cr, &c(&cont), 1.0); rr(cr, 14.0, 26.0, w * 0.3, 4.0, 2.0); fill(cr, &c(fg), 0.75);
+        rr(cr, 8.0, h - 22.0, 46.0, 14.0, 7.0); fill(cr, &c(&prim), 1.0);
+        rr(cr, w - 40.0, 18.0, 30.0, 30.0, 15.0); fill(cr, &c(&prim), 0.85);
+        rr(cr, w - 40.0, h - 22.0, 30.0, 14.0, 7.0); fill(cr, &c(&mix(&prim, &surf, 0.5)), 1.0);
+    }); a.upcast()
+}

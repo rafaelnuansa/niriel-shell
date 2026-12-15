@@ -40,6 +40,7 @@ impl Wall {
         let ok = edit(|t| { let t = rep(t, &re(r#"(spawn-at-startup "swaybg" "-i" ")[^"]*"#), |m| format!("{}{}", &m[1], p)); rep(&t, &re(r#"(spawn-at-startup "swaybg"[^\n]*"-m" ")[^"]*"#), |m| format!("{}{}", &m[1], mode)) });
         if !ok { return; }
         run(&["pkill", "-x", "swaybg"]); spawn(&["swaybg", "-i", path, "-m", mode]);
+        if json_file(&app_file())["theme_wall"].as_bool().unwrap_or(false) { spawn(&["nirisettings", "--apply-theme"]); } // follow the wallpaper
         if let Some((b, _)) = self.buttons.borrow().get(&*self.cur.borrow()) { b.remove_css_class("current"); } if let Some((b, _)) = self.buttons.borrow().get(path) { b.add_css_class("current"); } *self.cur.borrow_mut() = path.to_string();
     }
 }
