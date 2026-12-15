@@ -47,7 +47,7 @@ fn set_classes(w: &impl IsA<gtk::Widget>, classes: &[String], prev: &mut Vec<Str
 // ---------- bar layout (edit mode) ----------
 const ADDABLE: &[(&str, &str)] = &[("custom/distro", "App launcher"), ("niri/workspaces", "Workspaces"), ("niri/window", "Window title"), ("clock", "Clock"), ("custom/display", "Display"), ("tray", "System tray"), ("bluetooth", "Bluetooth"),
     ("network", "Wi-Fi"), ("cpu", "CPU usage"), ("memory", "Memory usage"), ("temperature", "Temperature"), ("custom/battery", "Battery"), ("custom/notify", "Control center"), ("custom/power", "Power"), ("pulseaudio", "Volume"), ("backlight", "Brightness"),
-    ("custom/resources", "Resources (CPU, memory, temperature, disk)"), ("custom/media", "Now playing"), ("custom/disk", "Disk usage"), ("custom/netspeed", "Network speed"), ("custom/nightlight", "Night light"), ("custom/screenshot", "Screenshot"), ("custom/colorpicker", "Colour picker")];
+    ("custom/resources", "Resources (CPU, memory, temperature, disk)"), ("custom/ai", "AI usage"), ("custom/media", "Now playing"), ("custom/disk", "Disk usage"), ("custom/netspeed", "Network speed"), ("custom/nightlight", "Night light"), ("custom/screenshot", "Screenshot"), ("custom/colorpicker", "Colour picker")];
 fn bar_bottom() -> bool { std::fs::read_to_string(cfg_path()).map(|t| t.contains("\"position\": \"bottom\"")).unwrap_or(false) }
 fn set_bar_position(pos: &str) {
     let t = std::fs::read_to_string(cfg_path()).unwrap_or_default(); let (a, b) = (if pos == "bottom" { "top" } else { "bottom" }, pos);
@@ -212,7 +212,7 @@ fn menu_fill(card: &gtk::Box, items: Rc<Vec<traymenu::Entry>>, parent: Option<Rc
 }
 fn show_tray_menu(anchor: &gtk::Widget, key: String, entries: Vec<traymenu::Entry>) {
     let st = setting("scheme"); let light = st.as_str() == Some("light"); let acc = setting("accent").as_str().unwrap_or("#6750a4").to_string();
-    let (bg, fg, dim, line) = if light { ("rgba(254,247,255,0.93)", "#1d1b20", "rgba(29,27,32,0.55)", "rgba(0,0,0,0.10)") } else { ("rgba(32,30,36,0.90)", "#e6e0e9", "rgba(230,224,233,0.55)", "rgba(255,255,255,0.10)") };
+    let sr = |l: bool| setting("surf")[if l { "light" } else { "dark" }].as_str().map(String::from); let (bg, fg, dim, line) = if light { (format!("rgba({},0.93)", sr(true).unwrap_or("254,247,255".into())), "#1d1b20", "rgba(29,27,32,0.55)", "rgba(0,0,0,0.10)") } else { (format!("rgba({},0.92)", sr(false).unwrap_or("32,30,36".into())), "#e6e0e9", "rgba(230,224,233,0.55)", "rgba(255,255,255,0.10)") };
     let css = gtk::CssProvider::new(); css.load_from_data(&format!("window.tmenu {{ background: transparent; }} #tmenu {{ background: {bg}; border-radius: 24px; border: 1px solid {line}; padding: 8px; }} #tmenu * {{ color: {fg}; font-size: 13px; text-shadow: none; }}
         #tmenu button {{ background: transparent; border: none; box-shadow: none; border-radius: 12px; padding: 7px 12px; min-height: 0; }} #tmenu button:hover {{ background: {acc}; }} #tmenu button:hover * {{ color: #ffffff; }} #tmenu button:disabled label {{ color: {dim}; }}
         #tmenu separator {{ background: {line}; min-height: 1px; margin: 5px 8px; }} #tmenu .check {{ color: {acc}; font-weight: bold; }} #tmenu button:hover .check {{ color: #ffffff; }} #tmenu .arrow {{ color: {dim}; }}"));
@@ -318,6 +318,11 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
             every(if f.contains("%S") { 1 } else { 5 }, move || { if let Ok(n) = glib::DateTime::now_local() { if let Ok(s) = n.format(&f) { put(&l, &s); } if !tf.is_empty() { if let Ok(t) = n.format(&tf) { eb2.set_tooltip_text(Some(&t)); } } } });
             Some(eb.upcast())
         }
+        "custom/ai" => { // AI usage from local logs (claude / codex / custom commands), see bin/wbai
+            let mut conf = conf.clone(); if !conf.is_object() { conf = serde_json::json!({}); } if conf.get("on-click").is_none() { conf["on-click"] = serde_json::json!("wbpanel ai"); }
+            let (eb, l) = module_box(id, &conf); eb.set_tooltip_text(Some("AI usage: click for details"));
+            let (tx, rx) = std::sync::mpsc::channel::<String>(); std::thread::spawn(move || loop { let _ = tx.send(sh("wbai bar")); std::thread::sleep(std::time::Duration::from_secs(60)); });
+            glib::timeout_add_local(std::time::Duration::from_millis(500), move || { while let Ok(s) = rx.try_recv() { put(&l, &s); } glib::ControlFlow::Continue }); Some(eb.upcast()) }
         "custom/resources" => { // CPU, memory, temperature and disk in one widget; which ones, and how, is chosen in Niriel > Top bar
             let mut conf = conf.clone(); if !conf.is_object() { conf = serde_json::json!({}); } if conf.get("on-click").is_none() { conf["on-click"] = serde_json::json!("wbpanel resources"); }
             let (eb, l) = module_box(id, &conf); let items: Vec<String> = setting("resources_items").as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_else(|| vec!["cpu".into(), "memory".into()]);

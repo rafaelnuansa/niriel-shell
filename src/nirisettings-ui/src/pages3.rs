@@ -147,7 +147,7 @@ pub fn bar_alpha() -> f64 { json_file(&app_file())["bar_alpha"].as_f64().or_else
 pub fn bar_theme_write() {
     let st = json_file(&app_file()); let light = st["scheme"].as_str() == Some("light"); let style = st["bar_style"].as_str().unwrap_or("glass").to_string(); let a = bar_alpha();
     let acc = accent(); let accl = if light { acc.clone() } else { mix(&acc, "#ffffff", 0.6) };
-    let (c, fg, dim, rgb, hi) = if light { ("254,247,255", "#1d1b20", "#49454f", "0,0,0", "#ece6f0") } else { ("20,18,24", "#e6e0e9", "#cac4d0", "255,255,255", "#2b2930") };
+    let (c, fg, dim, rgb, hi) = if light { (surf_rgb(&acc, true), "#1d1b20", "#49454f", "0,0,0", "#ece6f0") } else { (surf_rgb(&acc, false), "#e6e0e9", "#cac4d0", "255,255,255", "#2b2930") }; let c = c.as_str();
     let (bg, border, radius) = match style.as_str() { "solid" => (format!("rgba({c},0.96)"), format!("border-bottom: 1px solid rgba({rgb},.10);"), 0), "floating" => (format!("rgba({c},{a})"), format!("border: 1px solid rgba({rgb},.12);"), 18),
         "minimal" => ("transparent".to_string(), "border: none;".to_string(), 0), _ => (format!("rgba({c},{a})"), format!("border-bottom: 1px solid rgba({rgb},.10);"), 0) };
     let shadow = if light { "none".to_string() } else if style == "minimal" { "0 1px 3px rgba(0,0,0,.95)".into() } else { "0 1px 2px rgba(0,0,0,.9)".into() };
@@ -320,6 +320,28 @@ fn widget_look_pickers() -> (gtk::Widget, gtk::Widget) {
 }
 fn wrad() -> adw::SpinRow { spin_row("Widget corner roundness", Some("In pixels, for Chips and Outlined"), 0.0, 20.0, 1.0, 0, json_file(&app_file())["widget_radius"].as_f64().unwrap_or(10.0), |v| { json_set(&app_file(), "widget_radius", serde_json::json!(v as i64)); wl_write(); }) }
 // ----- dropdown (popup) style, read by wbpanel every time a popup opens -----
+/// AI usage widget: which providers it reads, an optional 5-hour limit and any number of custom commands
+fn ai_group() -> adw::PreferencesGroup {
+    let ai = json_file(&app_file())["ai"].clone();
+    let provs = || -> Vec<serde_json::Value> { json_file(&app_file())["ai"]["providers"].as_array().cloned().unwrap_or_else(|| vec![serde_json::json!({"id": "claude"})]) };
+    let put = |p: Vec<serde_json::Value>| { let mut j = json_file(&app_file()); if !j["ai"].is_object() { j["ai"] = serde_json::json!({}); } j["ai"]["providers"] = serde_json::json!(p); let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&j).unwrap_or_default()); let _ = std::fs::remove_file(format!("/run/user/{}/wbai.json", std::fs::metadata("/proc/self").map(|m| std::os::unix::fs::MetadataExt::uid(&m)).unwrap_or(1000))); toast("Saved"); };
+    let mut rows: Vec<gtk::Widget> = vec![];
+    for (id, name) in [("claude", "Claude Code"), ("codex", "Codex")] {
+        let on = ai["providers"].as_array().map(|a| a.iter().any(|p| p["id"] == id)).unwrap_or(id == "claude");
+        rows.push(w(&switch_row(name, Some("Read from the local session logs"), on, move |v| { let mut l = provs(); l.retain(|p| p["id"] != id); if v { l.insert(0, serde_json::json!({"id": id})); } put(l); })));
+    }
+    for (n, p) in provs().into_iter().enumerate().filter(|(_, p)| p["id"] == "custom") {
+        let r = adw::ActionRow::builder().title(p["name"].as_str().unwrap_or("Custom")).subtitle(p["cmd"].as_str().unwrap_or("")).build(); let b = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).build(); b.add_css_class("flat");
+        b.connect_clicked(move |_| { let mut l = provs(); if n < l.len() { l.remove(n); } put(l); }); r.add_suffix(&b); rows.push(w(&r));
+    }
+    let (name, cmd) = (adw::EntryRow::builder().title("New command: name").build(), adw::EntryRow::builder().title("New command: shell command (first output line is shown)").build());
+    let add = gtk::Button::with_label("Add"); add.add_css_class("suggested-action"); add.set_valign(gtk::Align::Center); cmd.add_suffix(&add);
+    { let (n2, c2) = (name.clone(), cmd.clone()); add.connect_clicked(move |_| { let (n, c) = (n2.text().to_string(), c2.text().to_string()); if c.trim().is_empty() { return; } let mut l = provs(); l.push(serde_json::json!({"id": "custom", "name": n, "cmd": c})); put(l); n2.set_text(""); c2.set_text(""); }); }
+    rows.push(w(&name)); rows.push(w(&cmd));
+    let lim = spin_row("5-hour limit (thousand tokens)", Some("0 = no meter"), 0.0, 100000.0, 100.0, 0, ai["limit"].as_f64().unwrap_or(0.0) / 1000.0, |v| { let mut j = json_file(&app_file()); if !j["ai"].is_object() { j["ai"] = serde_json::json!({}); } j["ai"]["limit"] = serde_json::json!((v * 1000.0) as i64); let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&j).unwrap_or_default()); toast("Saved"); });
+    rows.push(w(&lim));
+    group("AI usage widget", Some("Add \"AI usage\" in Bar layout. Providers can also be added or removed in its popup"), &rows.iter().collect::<Vec<_>>())
+}
 fn popup_group() -> Vec<adw::PreferencesGroup> {
     let st = json_file(&app_file()); let pk = ["soft", "sharp", "round", "glass", "outline"];
     let pick = crate::previews::style_picker("Dropdown style", &["Soft", "Sharp", "Rounded", "Glass", "Outline"], pk.iter().position(|x| Some(*x) == st["popup_style"].as_str()).unwrap_or(0), crate::previews::popup, move |i| { json_set(&app_file(), "popup_style", serde_json::json!(pk[i])); toast("Saved, applies the next time a dropdown opens"); });
@@ -343,5 +365,5 @@ fn popup_group() -> Vec<adw::PreferencesGroup> {
     let gm = group("Popup mode", Some("Where the clock, volume, Wi-Fi, battery and resources popups open"), &[&mode]);
     let ga = group("Active effect", Some("How a bar widget looks while its popup is open"), &[&act]);
     let main = group("Dropdown style", Some("The popups of the clock, volume, Wi-Fi, battery and power buttons"), &[&pick, &w(&rad), &w(&op)]);
-    vec![main, gm, ga, res]
+    vec![main, gm, ga, res, ai_group()]
 }

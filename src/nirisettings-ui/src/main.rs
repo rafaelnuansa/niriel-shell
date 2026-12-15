@@ -66,8 +66,7 @@ thread_local! { static PROV: std::cell::RefCell<Option<gtk::CssProvider>> = std:
 pub fn apply_scheme(light: bool) {
     adw::StyleManager::default().set_color_scheme(if light { adw::ColorScheme::ForceLight } else { adw::ColorScheme::ForceDark });
     PROV.with(|p| { let mut p = p.borrow_mut(); let prov = p.get_or_insert_with(|| { let n = gtk::CssProvider::new(); gtk::style_context_add_provider_for_display(&gtk::gdk::Display::default().unwrap(), &n, gtk::STYLE_PROVIDER_PRIORITY_USER); n });
-        let acc = accent(); let pal = if light { PALETTE_LIGHT.replace("#6750a4", &acc).replace("#e8def8", &mix(&acc, "#ffffff", 0.82)) }
-            else { PALETTE_DARK.replace("#6750a4", &acc).replace("#d0bcff", &mix(&acc, "#ffffff", 0.6)).replace("#4a4458", &mix(&acc, "#141218", 0.7)).replace("#eaddff", &mix(&acc, "#ffffff", 0.88)) };
+        let pal = gtk_palette(&accent(), light);
         prov.load_from_data(&format!("{pal}{CSS}{}", pages8::ui_css())); });
 }
 

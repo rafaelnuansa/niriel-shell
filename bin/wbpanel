@@ -36,7 +36,7 @@ button.kill label { color: #ff6b5e; font-weight: bold; }
 .bigclock { font-size: 46px; font-weight: 800; }
 .caltitle { font-size: 17px; font-weight: bold; }
 button.calday { background: transparent; border-radius: 999px; padding: 0; font-size: 14px; }
-button.calday.cal-s { font-size: 12px; } button.calday.cal-l { font-size: 17px; }
+button.calday.cal-s { font-size: 12px; } button.calday.cal-l { font-size: 17px; } button.calday.cal-xl { font-size: 21px; } button.calday.cal-xxl { font-size: 26px; }
 button.calday:hover { background: @@TINTH@@; }
 button.calday.other label { color: @@FG2@@; opacity: 0.45; }
 button.calday.today { background: @@ONBG@@; }
@@ -75,6 +75,10 @@ def mix(a, b, t):  # blend hex colours a->b by t
     pa, pb = [[int(h[i:i + 2], 16) for i in (1, 3, 5)] for h in (a, b)]
     return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(pa, pb))
 
+def surf(light):
+    try: return json.load(open(f"{HOME}/.config/nirisettings/settings.json"))["surf"]["light" if light else "dark"]
+    except (OSError, ValueError, KeyError): return "254,247,255" if light else "20,18,24"
+
 SPECIAL = ("display", "power", "wallpaper", "iconpick")  # panels that keep their own placement whatever the popup mode is
 def popup_mode():
     try: return json.load(open(f"{HOME}/.config/nirisettings/settings.json")).get("popup_mode", "dropdown")
@@ -96,8 +100,8 @@ def make_css(which_panel=""):
     gtk = open(f"{HOME}/.config/gtk-3.0/settings.ini").read() if os.path.exists(f"{HOME}/.config/gtk-3.0/settings.ini") else ""
     font = (re.search(r"gtk-font-name=(.+?)(?: \d+)?$", gtk, re.M) or [None, "Maple Mono"])[1]
     a = cfg.get("opacity", 0.88)
-    pal = ({"FG": "#1d1b20", "FG2": "#49454f", "SURF": f"rgba(254,247,255,{a})", "LINE": "rgba(0,0,0,.10)", "TINT": "rgba(0,0,0,.06)", "TINTH": "rgba(0,0,0,.10)", "TROUGH": "rgba(0,0,0,.14)", "ONBG": base, "ONBG2": mix(base, "#ffffff", 0.7), "ONACC": "#ffffff"} if light else
-           {"FG": "#e6e0e9", "FG2": "#cac4d0", "SURF": f"rgba(20,18,24,{a})", "LINE": "rgba(255,255,255,.08)", "TINT": "rgba(255,255,255,.08)", "TINTH": "rgba(255,255,255,.13)", "TROUGH": "rgba(255,255,255,.14)", "ONBG": mix(base, "#1c1b20", 0.2), "ONBG2": mix(base, "#2b2930", 0.5), "ONACC": "#1d1b20"})
+    pal = ({"FG": "#1d1b20", "FG2": "#49454f", "SURF": f"rgba({surf(True)},{a})", "LINE": "rgba(0,0,0,.10)", "TINT": "rgba(0,0,0,.06)", "TINTH": "rgba(0,0,0,.10)", "TROUGH": "rgba(0,0,0,.14)", "ONBG": base, "ONBG2": mix(base, "#ffffff", 0.7), "ONACC": "#ffffff"} if light else
+           {"FG": "#e6e0e9", "FG2": "#cac4d0", "SURF": f"rgba({surf(False)},{a})", "LINE": "rgba(255,255,255,.08)", "TINT": "rgba(255,255,255,.08)", "TINTH": "rgba(255,255,255,.13)", "TROUGH": "rgba(255,255,255,.14)", "ONBG": mix(base, "#1c1b20", 0.2), "ONBG2": mix(base, "#2b2930", 0.5), "ONACC": "#1d1b20"})
     # the Win+P card copies the launcher's corner radius so the two feel like one family
     fz = open(f"{HOME}/.config/fuzzel/fuzzel.ini").read() if os.path.exists(f"{HOME}/.config/fuzzel/fuzzel.ini") else ""
     lr = int((re.search(r"^radius=(\d+)", fz, re.M) or [None, 18])[1])
@@ -173,7 +177,7 @@ def clock():
     try: cc = json.load(open(f"{HOME}/.config/nirisettings/settings.json")).get("calendar", {})
     except (OSError, ValueError): cc = {}
     size = cc.get("size", "large"); wk0 = 6 if cc.get("week_start") == "sun" else 0; wnum = bool(cc.get("week_numbers", False))
-    cell = {"small": 34, "medium": 44, "large": 54}.get(size, 54); cls = {"small": "cal-s", "medium": "cal-m", "large": "cal-l"}.get(size, "cal-l")
+    cell = {"small": 34, "medium": 44, "large": 54, "xl": 68, "xxl": 84}.get(size, 54); cls = {"small": "cal-s", "medium": "cal-m", "large": "cal-l", "xl": "cal-xl", "xxl": "cal-xxl"}.get(size, "cal-l")
     now = datetime.datetime.now(); today = now.date(); state = {"y": today.year, "m": today.month}
     cal = calendar.Calendar(wk0)
     grid = Gtk.Grid(row_spacing=4, column_spacing=4, column_homogeneous=True); title = label("", "caltitle")
@@ -201,6 +205,36 @@ def clock():
     draw()
     clock_l = label(now.strftime("%H:%M"), "bigclock"); date_l = label(now.strftime("%A, %d %B %Y"), "sub")
     return box(clock_l, date_l, Gtk.Separator(), nav, grid, spacing=12)
+
+def ai(close):
+    """AI usage: one card per provider (Claude Code, Codex, any command). Add or remove providers right here; a limit turns the 5-hour figure into a meter."""
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__))); sys.path.insert(0, f"{HOME}/.local/bin")
+    import importlib.machinery, importlib.util
+    ld = importlib.machinery.SourceFileLoader("wbai", next(p for p in (f"{HOME}/.local/bin/wbai", os.path.join(os.path.dirname(os.path.realpath(__file__)), "wbai")) if os.path.exists(p)))
+    wb = importlib.util.module_from_spec(importlib.util.spec_from_loader("wbai", ld)); ld.exec_module(wb)
+    d = wb.data(); lim = int(d.get("limit") or 0)
+    def save(provs, limit=None):
+        try: j = json.load(open(wb.SET))
+        except (OSError, ValueError): j = {}
+        a = j.setdefault("ai", {}); a["providers"] = provs
+        if limit is not None: a["limit"] = limit
+        json.dump(j, open(wb.SET, "w"), indent=2)
+        try: os.remove(wb.CACHE)
+        except OSError: pass
+        close(); subprocess.Popen(["sh", "-c", "sleep 0.25; wbpanel ai"], start_new_session=True)
+    provs = [{k: v for k, v in p.items() if k in ("id", "name", "cmd")} for p in wb.conf().get("providers", [{"id": "claude"}])]
+    kids = [label("󰧑  AI usage", "title")]
+    for i, p in enumerate(d["providers"]):
+        nm = label(p["name"], "rtitle"); nm.set_hexpand(True); rm = chip("Remove", (lambda i=i: save([x for j, x in enumerate(provs) if j != i]))); rm.set_halign(Gtk.Align.END); head = hbox(nm, rm, homog=False)
+        if "text" in p: kids += [head, label(p["text"] or "no output", "sub")]; continue
+        bar = Gtk.LevelBar(); bar.set_min_value(0); bar.set_max_value(max(lim, 1)); bar.set_value(min(p["h5"], lim) if lim else 0); bar.set_visible(bool(lim))
+        kids += [head, label(f"Today  {wb.short(p['today'])} tokens · {p['msgs']} replies", "sub"), label(f"Last 5 h  {wb.short(p['h5'])}" + (f" of {wb.short(lim)}" if lim else ""), "sub"), bar, label(f"7 days  {wb.short(p['week'])}", "sub")]
+    have = {p.get("id") for p in provs}
+    adds = [chip(f"+ {n}", (lambda k=k: save(provs + [{"id": k}]))) for k, n in (("claude", "Claude Code"), ("codex", "Codex")) if k not in have]
+    adds.append(chip("+ Command…", lambda: (close(), spawn("nirisettings", "bar"))))
+    kids += [Gtk.Separator(), hbox(*adds, homog=False)]
+    kids.append(hbox(chip("Limit −", lambda: save(provs, max(0, lim - 500000))), label(f"5 h limit: {wb.short(lim) if lim else 'off'}", "sub", 0.5), chip("Limit +", lambda: save(provs, lim + 500000)), homog=False))
+    return box(*kids, spacing=8)
 
 def volume(close):
     vol = int(sh("pamixer", "--get-volume") or 0); muted = sh("pamixer", "--get-mute") == "true"
@@ -549,7 +583,7 @@ def open_anim(win, which, gaps, mode="dropdown"):
 
 def main():
     which = sys.argv[1] if len(sys.argv) > 1 else "power"
-    if which not in ("clock", "volume", "network", "bluetooth", "battery", "resources", "wallpaper", "power", "display", "displayctl", "iconpick"): sys.exit(__doc__)
+    if which not in ("clock", "volume", "network", "bluetooth", "battery", "resources", "wallpaper", "power", "display", "displayctl", "iconpick", "ai"): sys.exit(__doc__)
     # calling again closes the open panel; asking for a different one swaps them (the pid file holds "pid name")
     pidf = f"/run/user/{os.getuid()}/wbpanel.pid"
     try:
@@ -587,8 +621,8 @@ def main():
         w.set_visual(w.get_screen().get_rgba_visual()); w.set_app_paintable(True)
     win.connect("key-press-event", lambda w, e: Gtk.main_quit() if e.keyval == Gdk.KEY_Escape else None)
     inner = {"clock": lambda: clock(), "volume": lambda: volume(Gtk.main_quit), "network": lambda: network(Gtk.main_quit),
-             "battery": lambda: battery(Gtk.main_quit), "resources": lambda: resources(Gtk.main_quit), "wallpaper": lambda: wallpaper(Gtk.main_quit), "iconpick": lambda: iconpick(Gtk.main_quit, sys.argv[2] if len(sys.argv) > 2 else "custom/distro"), "bluetooth": lambda: bluetooth(Gtk.main_quit), "displayctl": lambda: displayctl(Gtk.main_quit), "display": lambda: display(Gtk.main_quit), "power": lambda: power(Gtk.main_quit)}[which]()
-    card = Gtk.Box(); card.set_name("card"); card.set_size_request(-1 if which == "wallpaper" else 400 if which == "resources" else 780 if which == "power" else 580 if which == "display" else 340 if which in ("network", "bluetooth", "iconpick") else 300, -1); card.pack_start(inner, True, True, 0)
+             "battery": lambda: battery(Gtk.main_quit), "resources": lambda: resources(Gtk.main_quit), "ai": lambda: ai(Gtk.main_quit), "wallpaper": lambda: wallpaper(Gtk.main_quit), "iconpick": lambda: iconpick(Gtk.main_quit, sys.argv[2] if len(sys.argv) > 2 else "custom/distro"), "bluetooth": lambda: bluetooth(Gtk.main_quit), "displayctl": lambda: displayctl(Gtk.main_quit), "display": lambda: display(Gtk.main_quit), "power": lambda: power(Gtk.main_quit)}[which]()
+    card = Gtk.Box(); card.set_name("card"); card.set_size_request(-1 if which == "wallpaper" else 400 if which in ("resources", "ai") else 780 if which == "power" else 580 if which == "display" else 340 if which in ("network", "bluetooth", "iconpick") else 300, -1); card.pack_start(inner, True, True, 0)
     win.add(card); win.show_all()
     open_anim(win, which, gaps, mode)
     try: Gtk.main()

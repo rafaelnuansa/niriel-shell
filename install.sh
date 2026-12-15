@@ -147,7 +147,7 @@ install_all() {
     [ -n "$src" ] || die "built program $b not found"
     put_file "$src" "$BIN/$b"; [ "$DRY" = 1 ] || chmod 755 "$BIN/$b"
   done
-  local scripts="bar-run wbpanel wbmenu launcher osd powermenu system-menu projection displaymode fetch netspeed"
+  local scripts="bar-run wbpanel wbmenu launcher osd powermenu system-menu projection displaymode fetch netspeed wbai"
   [ "$PROFILE" = full ] && scripts="$scripts niri-idle battery-limit clipmenu"
   for s in $scripts; do put_file "$here/bin/$s" "$BIN/$s"; [ "$DRY" = 1 ] || chmod 755 "$BIN/$s"; done
   put_file "$here/assets/niriel.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/niriel.svg"

@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""AI usage from local logs. `wbai bar` prints a short line for the top bar; `wbai json` prints everything for the popup.
+Providers (settings.json > ai.providers): claude (~/.claude/projects), codex (~/.codex/sessions), or {"id": "custom", "name": "...", "cmd": "..."} whose first output line is shown."""
+import glob, json, os, subprocess, sys, time, datetime
+HOME = os.path.expanduser("~"); SET = f"{HOME}/.config/nirisettings/settings.json"; CACHE = f"/run/user/{os.getuid()}/wbai.json"
+
+def conf():
+    try: return json.load(open(SET)).get("ai", {})
+    except (OSError, ValueError): return {}
+
+def ts(s):
+    try: return datetime.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+    except (ValueError, AttributeError): return 0
+
+def claude(now):
+    seen, ev = set(), []
+    for f in glob.glob(f"{HOME}/.claude/projects/*/*.jsonl"):
+        if now - os.path.getmtime(f) > 8 * 86400: continue
+        for line in open(f, errors="ignore"):
+            if '"usage"' not in line: continue
+            try: d = json.loads(line)
+            except ValueError: continue
+            m = d.get("message") or {}; u = m.get("usage")
+            if d.get("type") != "assistant" or not u: continue
+            k = (m.get("id"), d.get("requestId"))
+            if k in seen and k[0]: continue
+            seen.add(k); ev.append((ts(d.get("timestamp")), u.get("input_tokens", 0) + u.get("output_tokens", 0) + u.get("cache_creation_input_tokens", 0), u.get("output_tokens", 0)))
+    return ev
+
+def codex(now):
+    ev = []
+    for f in glob.glob(f"{HOME}/.codex/sessions/**/*.jsonl", recursive=True):
+        if now - os.path.getmtime(f) > 8 * 86400: continue
+        last = 0
+        for line in open(f, errors="ignore"):
+            if "token_count" not in line: continue
+            try: d = json.loads(line); u = d["payload"]["info"]["total_token_usage"]
+            except (ValueError, KeyError, TypeError): continue
+            tot = u.get("total_tokens", 0)
+            if tot > last: ev.append((ts(d.get("timestamp")), tot - last, u.get("output_tokens", 0))); last = tot
+    return ev
+
+NAMES = {"claude": "Claude Code", "codex": "Codex"}
+def collect():
+    now = time.time(); day = datetime.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp(); out = []
+    for p in conf().get("providers", [{"id": "claude"}]):
+        pid = p.get("id")
+        if pid in ("claude", "codex"):
+            ev = (claude if pid == "claude" else codex)(now)
+            out.append({"id": pid, "name": NAMES[pid], "today": sum(e[1] for e in ev if e[0] >= day), "h5": sum(e[1] for e in ev if e[0] >= now - 5 * 3600), "week": sum(e[1] for e in ev if e[0] >= now - 7 * 86400), "msgs": sum(1 for e in ev if e[0] >= day)})
+        elif pid == "custom" and p.get("cmd"):
+            try: txt = subprocess.run(p["cmd"], shell=True, capture_output=True, text=True, timeout=8).stdout.strip().split("\n")[0]
+            except (OSError, subprocess.SubprocessError): txt = "error"
+            out.append({"id": "custom", "name": p.get("name") or "Custom", "text": txt})
+    return {"t": now, "providers": out, "limit": conf().get("limit", 0)}
+
+def data():
+    try:
+        c = json.load(open(CACHE))
+        if time.time() - c["t"] < 45: return c
+    except (OSError, ValueError, KeyError): pass
+    d = collect()
+    try: json.dump(d, open(CACHE, "w"))
+    except OSError: pass
+    return d
+
+def short(n): return f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.0f}k" if n >= 1e3 else str(n)
+
+if __name__ == "__main__":
+    d = data()
+    if sys.argv[1:] == ["json"]: print(json.dumps(d))
+    else:
+        parts = [(p["text"] if "text" in p else short(p["today"])) for p in d["providers"]]
+        print("󰧑 " + "  ".join(parts) if parts else "󰧑")

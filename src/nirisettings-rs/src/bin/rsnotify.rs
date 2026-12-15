@@ -90,6 +90,7 @@ fn mix(hex: &str, with: &str, t: f64) -> String {
     let p = |h: &str| { let h = h.trim_start_matches('#'); [0, 2, 4].map(|i| u8::from_str_radix(h.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0) as f64) };
     let (a, b) = (p(hex), p(with)); format!("#{:02x}{:02x}{:02x}", (a[0] + (b[0] - a[0]) * t) as u8, (a[1] + (b[1] - a[1]) * t) as u8, (a[2] + (b[2] - a[2]) * t) as u8)
 }
+fn surf(light: bool) -> String { settings()["surf"][if light { "light" } else { "dark" }].as_str().map(String::from).unwrap_or_else(|| if light { "254,247,255".into() } else { "20,18,24".into() }) }
 fn opacity() -> f64 { wbpanel()["notif_opacity"].as_f64().unwrap_or(0.9) }
 
 // ---------- UI ----------
@@ -228,7 +229,7 @@ fn build_cc(ui: &Rc<Ui>) {
     let sc = ui.root.style_context(); for c in ["d-compact", "d-large"] { sc.remove_class(c); } match cfg["density"].as_str() { Some("compact") => sc.add_class("d-compact"), Some("large") => sc.add_class("d-large"), _ => {} }
     ui.stats.set_visible(cfg["stats"].as_bool().unwrap_or(true)); let notes = cfg["notifications"].as_bool().unwrap_or(true); ui.nh.set_visible(notes); ui.sw.set_visible(notes);
     for c in ui.cc.children() { ui.cc.remove(&c); } ui.updaters.borrow_mut().clear();
-    let cols = cfg["cols"].as_i64().unwrap_or(3).clamp(2, 5) as i32; let items = cc_items();
+    let cols = match cfg["cols"].as_i64() { Some(c) if c > 0 => c.clamp(2, 6) as i32, _ => ((width - 40) / 115).clamp(2, 6) }; let items = cc_items(); // 0 or unset: columns follow the panel width
     let mut grid: Option<(gtk::Grid, i32, i32)> = None; // consecutive tiles share one grid
     for (id, size) in items.iter().cloned() {
         let span = match size.as_str() { "m" => 2, "l" => 3, "xl" => cols, _ => 1 }.min(cols);
@@ -295,8 +296,8 @@ fn debounced(s: &gtk::Scale, syncing_get: impl Fn() -> bool + 'static, f: impl F
 fn css() -> String {
     let a = opacity(); let st = settings(); let light = st["scheme"].as_str() == Some("light"); let acc = st["accent"].as_str().unwrap_or("#6750a4").to_string();
     // same family as the top bar: translucent surface + hairline border
-    let (bg, fg, dim, sub, tint, hover, accl) = if light { (format!("rgba(254,247,255,{a:.2})"), "#1d1b20", "#625b71", "#49454f", "rgba(0,0,0,.05)", "rgba(0,0,0,.07)", acc.clone()) }
-        else { (format!("rgba(20,18,24,{a:.2})"), "#e6e0e9", "#938f99", "#cac4d0", "rgba(255,255,255,.07)", "rgba(255,255,255,.09)", mix(&acc, "#ffffff", 0.6)) };
+    let (bg, fg, dim, sub, tint, hover, accl) = if light { (format!("rgba({},{a:.2})", surf(true)), "#1d1b20", "#625b71", "#49454f", "rgba(0,0,0,.05)", "rgba(0,0,0,.07)", acc.clone()) }
+        else { (format!("rgba({},{a:.2})", surf(false)), "#e6e0e9", "#938f99", "#cac4d0", "rgba(255,255,255,.07)", "rgba(255,255,255,.09)", mix(&acc, "#ffffff", 0.6)) };
     let line = if light { "rgba(0,0,0,.10)" } else { "rgba(255,255,255,.08)" }; let trough = if light { "rgba(0,0,0,.14)" } else { "rgba(255,255,255,.14)" };
     format!("* {{ font-family: \"{}\", \"JetBrainsMono Nerd Font\"; font-size: 13px; color: {fg}; text-shadow: none; box-shadow: none; -gtk-icon-shadow: none; }} window {{ background: transparent; }} \
       #panel {{ background: {bg}; border-radius: 24px; border: 1px solid {line}; padding: 16px; }} \

@@ -56,8 +56,8 @@ fn main() {
     let st: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{}/.config/nirisettings/settings.json", home())).unwrap_or_default()).unwrap_or_default();
     let light = st["scheme"].as_str() == Some("light"); let acc = st["accent"].as_str().unwrap_or("#6750a4").to_string();
     let mixc = |a: &str, b: &str, t: f64| { let p = |h: &str| [1, 3, 5].map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0) as f64); let (x, y) = (p(a), p(b)); format!("#{:02x}{:02x}{:02x}", (x[0] + (y[0] - x[0]) * t) as u8, (x[1] + (y[1] - x[1]) * t) as u8, (x[2] + (y[2] - x[2]) * t) as u8) };
-    let css = if light { css.replace("row:selected { background: #27272a; }", &format!("row:selected {{ background: {}; }}", mixc(&acc, "#ffffff", 0.82))).replace("#fafafa", "#1d1b20").replace("rgba(9,9,11,", "rgba(254,247,255,").replace("#27272a", "rgba(0,0,0,.10)").replace("#71717a", "#625b71").replace("#a1a1aa", "#49454f") }
-        else { css.replace("row:selected { background: #27272a; }", &format!("row:selected {{ background: {}; }}", mixc(&acc, "#141218", 0.65))) };
+    let css = if light { css.replace("row:selected { background: #27272a; }", &format!("row:selected {{ background: {}; }}", mixc(&acc, "#ffffff", 0.82))).replace("#fafafa", "#1d1b20").replace("rgba(9,9,11,", &format!("rgba({},", st["surf"]["light"].as_str().unwrap_or("254,247,255"))).replace("#27272a", "rgba(0,0,0,.10)").replace("#71717a", "#625b71").replace("#a1a1aa", "#49454f") }
+        else { css.replace("row:selected { background: #27272a; }", &format!("row:selected {{ background: {}; }}", mixc(&acc, "#141218", 0.65))).replace("rgba(9,9,11,", &format!("rgba({},", st["surf"]["dark"].as_str().unwrap_or("9,9,11"))) };
     let grid = !dmenu && st["launcher_layout"].as_str() == Some("grid");
     let geti = |k: &str, d: i64| st[k].as_i64().unwrap_or(d); let getb = |k: &str| st[k].as_bool().unwrap_or(true);
     let (cols, grid_icon, grid_rows) = (geti("launcher_cols", 6).clamp(3, 10) as i32, geti("launcher_icon", 48).clamp(24, 96) as i32, geti("launcher_rows", 4).clamp(2, 8) as i32);

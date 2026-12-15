@@ -218,3 +218,15 @@ pub fn mix(hex: &str, with: &str, t: f64) -> String {
 
 /// A picture shrunk to `w` pixels wide. Showing a wallpaper straight from its file decodes it at full size (tens of MB for a 4K image).
 pub fn thumb(path: &str, w: i32) -> Option<gtk::gdk::Texture> { gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, w, -1, true).ok().map(|p| gtk::gdk::Texture::for_pixbuf(&p)) }
+
+/// "r,g,b" of the Material surface for an accent: the neutral base tinted by the palette (what bar, popups, dock and control center are drawn on)
+pub fn surf_rgb(acc: &str, light: bool) -> String { let h = mix(if light { "#fef7ff" } else { "#141218" }, acc, if light { 0.04 } else { 0.05 }); let h = h.trim_start_matches('#'); [0, 2, 4].map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0).to_string()).join(",") }
+/// libadwaita named colours for one scheme, tinted by the accent: used by this app and written to the GTK 3/4 user css so every GTK app follows the theme
+pub fn gtk_palette(acc: &str, light: bool) -> String {
+    let (win, view, card, side, pop, fg, accl, sel, selfg) = if light { (mix("#f7f2fa", acc, 0.05), mix("#ffffff", acc, 0.025), mix("#ffffff", acc, 0.04), mix("#ece6f0", acc, 0.10), mix("#ffffff", acc, 0.04), "#1d1b20".to_string(), acc.to_string(), mix(acc, "#ffffff", 0.82), "#1d192b".to_string()) }
+        else { (mix("#141218", acc, 0.05), mix("#141218", acc, 0.05), mix("#1d1b20", acc, 0.10), mix("#141218", acc, 0.09), mix("#1d1b20", acc, 0.12), "#e6e0e9".to_string(), mix(acc, "#ffffff", 0.6), mix(acc, "#141218", 0.7), "#eaddff".to_string()) };
+    format!("@define-color accent_bg_color {acc}; @define-color accent_fg_color #ffffff; @define-color accent_color {accl};
+@define-color window_bg_color {win}; @define-color window_fg_color {fg}; @define-color view_bg_color {view}; @define-color view_fg_color {fg}; @define-color card_bg_color {card}; @define-color card_fg_color {fg};
+@define-color headerbar_bg_color {win}; @define-color headerbar_fg_color {fg}; @define-color headerbar_border_color transparent; @define-color sidebar_bg_color {side}; @define-color popover_bg_color {pop}; @define-color popover_fg_color {fg}; @define-color dialog_bg_color {win}; @define-color dialog_fg_color {fg};
+@define-color ns_sel {sel}; @define-color ns_sel_fg {selfg}; @define-color ns_chip {side}; @define-color ns_col {card}; @define-color ns_ring {accl}; @define-color ns_hover {}; ", mix(&card, &fg, 0.06))
+}

@@ -114,7 +114,7 @@ fn cc_groups() -> Vec<adw::PreferencesGroup> {
     let dn = ["compact", "regular", "large"]; let dcur = cc["density"].as_str().unwrap_or("regular");
     let dens = crate::previews::style_picker("Tile size", &["Compact", "Regular", "Large"], dn.iter().position(|x| *x == dcur).unwrap_or(1), crate::previews::cc_density, move |i| set("density", serde_json::json!(dn[i])));
     let wid = spin_row("Panel width", Some("In pixels"), 300.0, 640.0, 10.0, 0, cc["width"].as_f64().unwrap_or(380.0), move |v| set("width", serde_json::json!(v as i64)));
-    let cols = spin_row("Columns", Some("Tiles per row"), 2.0, 5.0, 1.0, 0, cc["cols"].as_f64().unwrap_or(3.0), move |v| set("cols", serde_json::json!(v as i64)));
+    let cols = spin_row("Columns", Some("0 = automatic: more columns as the panel gets wider"), 0.0, 6.0, 1.0, 0, cc["cols"].as_f64().unwrap_or(0.0), move |v| set("cols", serde_json::json!(v as i64)));
     let st = switch_row("System stats", Some("Battery, CPU and memory line"), cc["stats"].as_bool().unwrap_or(true), move |v| set("stats", serde_json::json!(v)));
     let nt = switch_row("Notification list", None, cc["notifications"].as_bool().unwrap_or(true), move |v| set("notifications", serde_json::json!(v)));
     let rr: Vec<&gtk::Widget> = rows.iter().collect();

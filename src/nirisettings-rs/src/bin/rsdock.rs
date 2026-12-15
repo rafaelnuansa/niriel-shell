@@ -63,7 +63,7 @@ fn set_pinned(pins: Vec<String>) {
 
 fn rgba_of(hex: &str, a: f64) -> String { let h = hex.trim_start_matches('#'); let v = |i: usize| u8::from_str_radix(h.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0); format!("rgba({},{},{},{a})", v(0), v(2), v(4)) }
 fn css(c: &Cfg) -> String {
-    let (bg, fg, line, hover) = if c.light { ("254,247,255", "#1d1b20", "rgba(0,0,0,.10)", "rgba(0,0,0,.08)") } else { ("20,18,24", "#e6e0e9", "rgba(255,255,255,.10)", "rgba(255,255,255,.12)") };
+    let sf = |l: bool| settings()["surf"][if l { "light" } else { "dark" }].as_str().map(String::from); let (bg, fg, line, hover) = if c.light { (sf(true).unwrap_or("254,247,255".into()), "#1d1b20", "rgba(0,0,0,.10)", "rgba(0,0,0,.08)") } else { (sf(false).unwrap_or("20,18,24".into()), "#e6e0e9", "rgba(255,255,255,.10)", "rgba(255,255,255,.12)") };
     let accl = if c.light { c.accent.clone() } else { mix(&c.accent, "#ffffff", 0.6) };
     let panel = match c.pos.as_str() { "left" => "border-width: 0 1px 0 0;", "right" => "border-width: 0 0 0 1px;", _ => "border-width: 1px 0 0 0;" };
     let look = match c.style.as_str() {

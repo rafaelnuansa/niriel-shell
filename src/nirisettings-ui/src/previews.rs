@@ -230,3 +230,23 @@ pub fn theme_card(hex: &str, light: bool) -> gtk::Widget {
         rr(cr, w - 40.0, h - 22.0, 30.0, 14.0, 7.0); fill(cr, &c(&mix(&prim, &surf, 0.5)), 1.0);
     }); a.upcast()
 }
+
+/// Response curve of an animation preset (spring or easing): the faster it climbs to the top line, the snappier it feels
+pub fn anim(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
+    let (_, _, z, k, _, _) = crate::pages1::ANIMS[i]; rr(cr, 0.0, 0.0, w, h, 8.0); fill(cr, fg, 0.07);
+    let (x0, x1, y0, y1) = (10.0, w - 10.0, h - 12.0, 12.0); cr.set_line_width(1.0); cr.move_to(x0, y1 + (y0 - y1) * 0.0); cr.line_to(x1, y1); cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.25); let _ = cr.stroke();
+    let w0 = k.sqrt(); let tmax = 0.5; cr.set_line_width(2.2); cr.set_source_rgba(ac.red() as f64, ac.green() as f64, ac.blue() as f64, 1.0);
+    let ymax = 1.0 + if z < 1.0 { (-std::f64::consts::PI * z / (1.0 - z * z).sqrt()).exp() } else { 0.0 }; let sc = 1.0 / ymax.max(1.0);
+    for n in 0..=60 { let t = tmax * n as f64 / 60.0;
+        let v = if z < 1.0 { let wd = w0 * (1.0 - z * z).sqrt(); 1.0 - (-z * w0 * t).exp() * ((wd * t).cos() + z * w0 / wd * (wd * t).sin()) } else { 1.0 - (-w0 * t).exp() * (1.0 + w0 * t) };
+        let (x, y) = (x0 + (x1 - x0) * n as f64 / 60.0, y0 - (y0 - y1) * (v * sc * 0.92)); if n == 0 { cr.move_to(x, y) } else { cr.line_to(x, y) } }
+    let _ = cr.stroke();
+}
+
+/// Calendar size: a month grid drawn at the relative cell size of each choice
+pub fn cal_size(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
+    rr(cr, 0.0, 0.0, w, h, 8.0); fill(cr, fg, 0.07); let cell = [7.0, 9.0, 11.5, 14.0, 17.0][i]; let (cols, rows) = (7.0, 5.0);
+    let gw = cell * cols; let (x0, y0) = ((w - gw) / 2.0, (h - cell * rows) / 2.0 + 1.0); let r = (cell * 0.38).max(1.2);
+    for rr_ in 0..5 { for c in 0..7 { let (x, y) = (x0 + c as f64 * cell + cell / 2.0, y0 + rr_ as f64 * cell + cell / 2.0);
+        if rr_ == 2 && c == 3 { cr.arc(x, y, cell * 0.46, 0.0, TAU); fill(cr, ac, 1.0); } else { cr.arc(x, y, r * 0.55, 0.0, TAU); fill(cr, fg, 0.5); } } }
+}

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.0
+- The Material theme now reaches everything: surfaces are tinted by the accent in this app, the bar, popups, dock, launcher, control center and terminals, and a managed block in `~/.config/gtk-4.0/gtk.css` and `gtk-3.0/gtk.css` themes every other GTK app.
+- Animation styles (Default, Snappy, Smooth, Bouncy, Gentle, Minimal) with response-curve previews, written to niri's `animations` block.
+- Calendar size has previews and two larger sizes (Extra large, Huge).
+- New **AI usage** bar widget and popup (Claude Code, Codex, custom commands) with add/remove in the popup and in Settings, plus an optional 5-hour limit meter.
+- Control center columns follow the panel width (0 = automatic).
+
 ## 2.2.0
 - Material themes: 12 ready palettes with previews (light/dark aware) and "Follow the wallpaper" (Material You via matugen, five palette styles); the accent updates when the wallpaper changes.
 - Control center: right-click any widget to resize (XS, S, M, L, XL), move or remove it; "+ Add widget" button in the panel; sizes also in Settings.

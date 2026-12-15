@@ -22,7 +22,8 @@ pub fn wallpaper_accent() -> Option<String> {
 pub fn apply_theme() {
     if json_file(&app_file())["theme_wall"].as_bool().unwrap_or(false) { if let Some(a) = wallpaper_accent() { json_set(&app_file(), "accent", serde_json::json!(a)); } }
     let (light, acc) = (is_light(), accent()); let accl = if light { acc.clone() } else { mix(&acc, "#ffffff", 0.6) };
-    crate::apply_scheme(light);
+    json_set(&app_file(), "surf", serde_json::json!({"light": surf_rgb(&acc, true), "dark": surf_rgb(&acc, false)})); // read by the bar, popups, dock, launcher and control center
+    gtk_css(&acc, light); crate::apply_scheme(light);
     run(&["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", if light { "prefer-light" } else { "prefer-dark" }]);
     if let Some((_, _, g)) = ACCENTS.iter().find(|a| a.1 == acc) { run(&["gsettings", "set", "org.gnome.desktop.interface", "accent-color", g]); }
     set_block_str("focus-ring", "active-color", &accl); set_block_str("highlight", "active-color", &accl);
@@ -33,8 +34,14 @@ pub fn apply_theme() {
     pages3::bar_theme_write(); glass_refresh(); crate::pages5::lock_write();
     if json_file(&app_file())["term_sync"].as_bool().unwrap_or(true) { terminal_theme(light, &acc, &accl); }
 }
+/// Material palette for every GTK app: a managed block in the user gtk.css of GTK 3 and 4
+fn gtk_css(acc: &str, light: bool) {
+    let block = format!("/* niriel-begin */\n{}\n/* niriel-end */", gtk_palette(acc, light));
+    for v in ["gtk-4.0", "gtk-3.0"] { let d = format!("{}/.config/{v}", home()); let _ = std::fs::create_dir_all(&d); let f = format!("{d}/gtk.css"); let t = rd(&f);
+        let t = match (t.find("/* niriel-begin */"), t.find("/* niriel-end */")) { (Some(a), Some(b)) if b > a => format!("{}{}{}", &t[..a], block, &t[b + "/* niriel-end */".len()..]), _ => format!("{t}\n{block}\n") }; write_file(&f, &t); }
+}
 fn terminal_theme(light: bool, acc: &str, accl: &str) {
-    let (bg, fg, sel) = if light { ("#fef7ff", "#1d1b20", mix(acc, "#ffffff", 0.75)) } else { ("#141218", "#e6e0e9", mix(acc, "#141218", 0.55)) };
+    let (bg, fg, sel) = if light { (mix("#fef7ff", acc, 0.04), "#1d1b20", mix(acc, "#ffffff", 0.75)) } else { (mix("#141218", acc, 0.05), "#e6e0e9", mix(acc, "#141218", 0.55)) };
     let ansi: [&str; 16] = if light { ["#1d1b20", "#b3261e", "#2e7d32", "#8a5100", "#1a56c4", "#8e24aa", "#00796b", "#49454f", "#79747e", "#dc362e", "#388e3c", "#b26a00", "#1a73e8", "#ab47bc", "#00897b", "#1d1b20"] }
         else { ["#2b2930", "#f2b8b5", "#a8d5a2", "#f5d58a", "#a8c7fa", "#d0bcff", "#8fd5c9", "#cac4d0", "#49454f", "#f2b8b5", "#a8d5a2", "#f5d58a", "#a8c7fa", "#efb8c8", "#8fd5c9", "#e6e0e9"] };
     let h = home(); let names = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
@@ -63,6 +70,25 @@ fn theme_groups() -> Vec<adw::PreferencesGroup> {
     let wall = switch_row("Follow the wallpaper", Some("Takes the accent from the current wallpaper (Material You, needs matugen) and updates it when you change the wallpaper"), follow, |on| {
         json_set(&app_file(), "theme_wall", serde_json::json!(on)); if on { if wallpaper_accent().is_none() { toast("Could not read the wallpaper (is matugen installed?)"); } } apply_theme(); toast("Saved"); });
     vec![group("Material theme", Some("Ready palettes: light or dark follows the choice above"), &[&pick]), group("Wallpaper colours", None, &[&w(&wall), &w(&var)])]
+}
+/// Animation presets: (id, label, spring damping, stiffness, open/close ms, easing curve). "default" leaves niri's own.
+pub const ANIMS: [(&str, &str, f64, f64, u32, &str); 6] = [("default", "Default", 1.0, 800.0, 150, "ease-out-expo"), ("snappy", "Snappy", 1.0, 1400.0, 110, "ease-out-cubic"), ("smooth", "Smooth", 1.0, 600.0, 220, "ease-out-cubic"),
+    ("bouncy", "Bouncy", 0.55, 700.0, 240, "ease-out-expo"), ("gentle", "Gentle", 1.0, 260.0, 380, "ease-out-expo"), ("minimal", "Minimal", 1.0, 3000.0, 80, "ease-out-quad")];
+const AB: &str = "    // >>> niriel animations";
+const AE: &str = "    // <<< niriel animations";
+fn anim_write(i: usize) {
+    let (_, _, d, k, ms, curve) = ANIMS[i];
+    let sp = |n: &str| format!("        {n} {{ spring damping-ratio={d} stiffness={k} epsilon=0.0001; }}\n");
+    let ea = |n: &str, m: u32| format!("        {n} {{ duration-ms {m}; curve \"{curve}\"; }}\n");
+    let body = if i == 0 { String::new() } else { format!("{AB}\n{}{}{}{}{}{}{AE}\n", sp("horizontal-view-movement"), sp("window-movement"), sp("workspace-switch"), sp("window-resize"), ea("window-open", ms), ea("window-close", ms * 3 / 4)).replace("        ", "    ") };
+    edit(|t| { let t = re(&format!(r"(?s)\n?{}.*?{}\n", esc(AB), esc(AE))).replace(t, "\n").into_owned();
+        if body.is_empty() { t } else { rep(&t, &re(r"(?m)^animations \{\n"), |m| format!("{}{}", &m[0], body)) } });
+}
+fn anim_cur() -> usize { let t = read(); if !t.contains(AB) { return 0; } let m = re(r"horizontal-view-movement \{ spring damping-ratio=([\d.]+) stiffness=([\d.]+)").captures(&t);
+    ANIMS.iter().position(|a| m.as_ref().map(|m| m[1].parse::<f64>().ok() == Some(a.2) && m[2].parse::<f64>().ok() == Some(a.3)).unwrap_or(false)).unwrap_or(0) }
+pub fn anim_group() -> adw::PreferencesGroup {
+    let l: Vec<&str> = ANIMS.iter().map(|a| a.1).collect();
+    group("Animation style", Some("The curve shows how fast a window or workspace settles: steep means snappy, a wobble means bounce"), &[&crate::previews::style_picker("Style", &l, anim_cur(), crate::previews::anim, |i| anim_write(i))])
 }
 fn accent_group() -> adw::PreferencesGroup {
     let flow = gtk::FlowBox::builder().max_children_per_line(8).min_children_per_line(4).selection_mode(gtk::SelectionMode::None).column_spacing(10).row_spacing(10).margin_top(10).margin_bottom(10).margin_start(10).margin_end(10).homogeneous(true).build();
@@ -206,6 +232,7 @@ pub fn behavior_page() -> gtk::Widget {
     let se = adw::EntryRow::builder().title("Screenshot folder").build(); se.set_text(&sdir);
     se.connect_changed(|e| { if !ready() { return; } let t = e.text().to_string(); later("shot", 800, move || { edit(|c| rep(c, &re(r#"(?m)^(screenshot-path ")[^"]*?(/[^/"]*")"#), |m| format!("{}{}{}", &m[1], t.trim_end_matches('/'), &m[2]))); }); });
     page(&[
+        anim_group(),
         group("Animations", Some("Window, workspace and overview motion in niri, plus the panels and menus of Niriel"), &[&inverse_switch("Animations", Some("Turn off for instant changes"), &["animations"], "off"),
             &line_spin("Animation speed", Some("1 = normal, higher is slower, lower is faster"), &["animations"], "slowdown", 0.2, 4.0, 0.1, 1.0, 1)]),
         group("Windows and apps", None, &[&w(&switch_row("Ask apps to skip their own title bars", Some("Apps draw cleaner, niri-style borders (restart apps to apply)"), top_get("prefer-no-csd").0, |on| { top_set("prefer-no-csd", None, on); })),
