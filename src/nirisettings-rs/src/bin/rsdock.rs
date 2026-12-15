@@ -166,9 +166,10 @@ fn build(win: &gtk::Window, c: &Rc<Cfg>, wins: &[(u64, String, bool, String)]) {
         ZONE.with(|z| z.set(if vertical { rw } else { rh } + if c.style == "panel" { 0 } else { 6 } + 4));
         let fit: Rc<dyn Fn()> = { let (bg, dk, w2) = (bar.clone(), dock.clone(), win.clone()); Rc::new(move || { let (_, n) = dk.preferred_size(); if vertical { bg.set_size_request(rw, n.height); } else { bg.set_size_request(n.width, rh); } set_region(&w2, &[bg.upcast_ref(), dk.upcast_ref()]); }) };
         st.borrow_mut().fit = Some(fit.clone()); glib::idle_add_local_once(move || fit());
-        let (st1, ev1, size) = (st.clone(), ev.clone(), c.size as f64); let (slot, vert) = (slot as f64, vertical);
-        ev.connect_motion_notify_event(move |_, e| {
-            let (x, y) = e.position(); let p = if vert { y } else { x }; { let mut m = st1.borrow_mut();
+        let (st1, ev1, size, w1) = (st.clone(), ev.clone(), c.size as f64, win.clone()); let (slot, vert) = (slot as f64, vertical);
+        // the event position is relative to the icon under the pointer, so ask for the pointer in dock coordinates
+        ev.connect_motion_notify_event(move |_, _| {
+            let (x, y) = w1.window().zip(gdk::Display::default().and_then(|d| d.default_seat()).and_then(|s| s.pointer())).map(|(gw, d)| { let (_, x, y, _) = gw.device_position(&d); (x, y) }).unwrap_or((0, 0)); let p = if vert { y } else { x } as f64; { let mut m = st1.borrow_mut();
                 if m.centers.is_empty() { let cs: Vec<f64> = m.items.iter().map(|i| i.2.translate_coordinates(&ev1, i.2.allocated_width() / 2, i.2.allocated_height() / 2).map(|(cx, cy)| if vert { cy } else { cx } as f64).unwrap_or(0.0)).collect(); m.centers = cs; }
                 for i in 0..m.items.len() { let d = (p - m.centers[i]).abs() / slot; m.tgt[i] = 1.0 + (MAXS - 1.0) * (-d * d / (2.0 * 1.3 * 1.3)).exp(); } }
             kick(&st1, size); glib::Propagation::Proceed });
