@@ -55,7 +55,7 @@ pub fn icons_page() -> gtk::Widget {
     let cu = { let l: Vec<&str> = curs.iter().map(|s| s.as_str()).collect(); let c2 = curs.clone();
         combo_row("Cursor theme", Some("Takes effect in apps you open afterwards"), &l, curs.iter().position(|x| *x == cc).unwrap_or(0) as u32, move |i| { let n = &c2[i as usize]; gset("org.gnome.desktop.interface", "cursor-theme", &format!("'{n}'")); line_set(&["cursor"], "xcursor-theme", Some(&format!("\"{n}\"")), true); changed(); }) };
     let sz = spin_row("Cursor size", None, 16.0, 64.0, 2.0, 0, gget("cursor-size").parse().unwrap_or(24.0), |v| { gset("org.gnome.desktop.interface", "cursor-size", &(v as i64).to_string()); line_set(&["cursor"], "xcursor-size", Some(&(v as i64).to_string()), true); changed(); });
-    let tip = ar("More icons", Some("Install a theme (for example papirus-icon-theme or a Material 3 pack) and it shows up here"));
+    let tip = action_row("More icon themes", Some("Downloads MacTahoe (latest macOS), WhiteSur, Tela, Colloid and Fluent into your home folder (a few hundred MB). A notification tells you when it is done; reopen this page to see them"), "Install", || { toast("Installing in the background…"); spawn(&["niriel-icons", "all"]); });
     let styles = ["nerd", "material", "material-outlined", "material-sharp", "material-filled", "material-bold", "theme"]; let cur_style = json_file(&app_file())["bar_icons"].as_str().unwrap_or("nerd").to_string();
     let style = {
         let glyph = |i: usize| -> gtk::Widget { let b = gtk::Box::builder().spacing(14).halign(gtk::Align::Center).valign(gtk::Align::Center).height_request(76).build();

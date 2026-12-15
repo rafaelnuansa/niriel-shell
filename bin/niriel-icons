@@ -1,0 +1,15 @@
+#!/bin/sh
+# Install popular icon themes into ~/.local/share/icons from their upstream repos (about 100-300 MB each, so they are not shipped in this repo).
+# usage: niriel-icons [mactahoe|whitesur|tela|colloid|fluent|all ...]   (no argument = all)
+set -e
+dest="$HOME/.local/share/icons"; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; mkdir -p "$dest"
+[ $# -eq 0 ] && set -- all; [ "$1" = all ] && set -- mactahoe whitesur tela colloid fluent
+for t in "$@"; do
+  case "$t" in
+    mactahoe) repo=MacTahoe-icon-theme ;; whitesur) repo=WhiteSur-icon-theme ;; tela) repo=Tela-icon-theme ;;
+    colloid) repo=Colloid-icon-theme ;; fluent) repo=Fluent-icon-theme ;; *) echo "unknown theme: $t" >&2; continue ;;
+  esac
+  echo "== $repo"; git clone --depth 1 -q "https://github.com/vinceliuice/$repo" "$tmp/$repo" && (cd "$tmp/$repo" && ./install.sh -d "$dest" >/dev/null) || { echo "failed: $repo" >&2; continue; }
+done
+for d in "$dest"/*/; do [ -f "$d/index.theme" ] && gtk-update-icon-cache -q -f "$d" 2>/dev/null || true; done
+command -v notify-send >/dev/null && notify-send "Niriel" "Icon themes installed. Pick one in Settings → Icons & cursor." || true
