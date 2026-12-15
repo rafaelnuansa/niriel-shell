@@ -1,0 +1,10 @@
+#!/bin/sh
+# Cycles: both -> external only -> both. Niri has no mirror mode.
+I=eDP-1; E=HDMI-A-1
+on() { niri msg -j outputs | jq -e --arg o "$1" '.[$o].current_mode != null' >/dev/null; }
+niri msg -j outputs | jq -e --arg o "$E" 'has($o)' >/dev/null || { notify-send Projection "No external display"; exit 0; }
+if on $I; then
+  niri msg output $E on; niri msg output $I off; notify-send Projection "External only"
+else
+  niri msg output $I on; notify-send Projection "Internal + external"
+fi

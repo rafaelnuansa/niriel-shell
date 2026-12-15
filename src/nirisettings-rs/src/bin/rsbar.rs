@@ -1,0 +1,225 @@
+//! Native Rust top bar (GTK3 + layer-shell). Same layout/style as the waybar config:
+//! reads ~/.config/waybar/config.jsonc and style.css, so niri settings drives it too.
+use gtk::prelude::*;
+use gtk_layer_shell::LayerShell;
+use serde_json::Value;
+use std::process::{Command, Stdio};
+#[path = "../tray.rs"]
+mod tray;
+
+fn home() -> String { std::env::var("HOME").unwrap_or_default() }
+
+fn sh(cmd: &str) -> String {
+    Command::new("sh").arg("-c").arg(cmd).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+}
+fn spawn(cmd: &str) {
+    let _ = Command::new("sh").arg("-c").arg(cmd).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+}
+fn niri_json(args: &str) -> Value { serde_json::from_str(&sh(&format!("niri msg --json {args}"))).unwrap_or(Value::Null) }
+
+fn load_cfg() -> Value {
+    let txt = std::fs::read_to_string(format!("{}/.config/waybar/config.jsonc", home())).unwrap_or_default();
+    let clean: String = txt.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+    serde_json::from_str(&clean).unwrap_or(Value::Null)
+}
+
+fn set_classes(w: &impl IsA<gtk::Widget>, classes: &[String], prev: &mut Vec<String>) {
+    let ctx = w.style_context();
+    for c in prev.iter() { ctx.remove_class(c); }
+    for c in classes { ctx.add_class(c); }
+    *prev = classes.to_vec();
+}
+
+/// EventBox named like waybar's CSS id (custom/battery -> #custom-battery) holding one label; actions come from the config.
+fn module_box(id: &str, conf: &Value) -> (gtk::EventBox, gtk::Label) {
+    let base = id.split('#').next().unwrap_or(id);
+    let eb = gtk::EventBox::new();
+    eb.set_widget_name(&base.replace('/', "-").replace("niri-", ""));
+    let lbl = gtk::Label::new(None);
+    eb.add(&lbl);
+    eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::SCROLL_MASK);
+    let conf2 = conf.clone();
+    eb.connect_button_press_event(move |_, e| {
+        let key = match e.button() { 1 => "on-click", 2 => "on-click-middle", 3 => "on-click-right", _ => "" };
+        if let Some(c) = conf2.get(key).and_then(|v| v.as_str()) { spawn(c); }
+        glib::Propagation::Stop
+    });
+    let conf3 = conf.clone();
+    let is_vol = base == "pulseaudio";
+    eb.connect_scroll_event(move |_, e| {
+        let up = e.direction() == gdk::ScrollDirection::Up || (e.direction() == gdk::ScrollDirection::Smooth && e.delta().1 < 0.0);
+        let key = if up { "on-scroll-up" } else { "on-scroll-down" };
+        if let Some(c) = conf3.get(key).and_then(|v| v.as_str()) { spawn(c); }
+        else if is_vol { spawn(&format!("pamixer {} {}", if up { "-i" } else { "-d" }, conf3.get("scroll-step").and_then(|v| v.as_i64()).unwrap_or(3))); }
+        glib::Propagation::Stop
+    });
+    (eb, lbl)
+}
+
+fn every(sec: u32, mut f: impl FnMut() + 'static) { f(); glib::timeout_add_seconds_local(sec, move || { f(); glib::ControlFlow::Continue }); }
+
+fn cpu_pct(prev: &mut (u64, u64)) -> f64 {
+    let s = std::fs::read_to_string("/proc/stat").unwrap_or_default();
+    let v: Vec<u64> = s.lines().next().unwrap_or("").split_whitespace().skip(1).filter_map(|x| x.parse().ok()).collect();
+    if v.len() < 5 { return 0.0; }
+    let total: u64 = v.iter().sum(); let idle = v[3] + v[4];
+    let (dt, di) = (total.saturating_sub(prev.0), idle.saturating_sub(prev.1)); *prev = (total, idle);
+    if dt == 0 { 0.0 } else { 100.0 * (dt - di) as f64 / dt as f64 }
+}
+fn mem_pct() -> (f64, f64, f64) {
+    let s = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let get = |k: &str| s.lines().find(|l| l.starts_with(k)).and_then(|l| l.split_whitespace().nth(1)).and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0);
+    let (t, a) = (get("MemTotal:"), get("MemAvailable:")); (100.0 * (t - a) / t.max(1.0), (t - a) / 1048576.0, t / 1048576.0)
+}
+
+
+fn tray_widget(cfg: &Value) -> gtk::Widget {
+    let conf = cfg.get("tray").cloned().unwrap_or(Value::Null);
+    let ignore: Vec<String> = conf["ignore-list"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+    let bx = gtk::Box::new(gtk::Orientation::Horizontal, conf["spacing"].as_i64().unwrap_or(8) as i32); bx.set_widget_name("tray");
+    let Some((rx, tx)) = tray::start(ignore) else { return bx.upcast() };
+    let mut items: Vec<(String, gtk::EventBox)> = vec![]; let bx2 = bx.clone();
+    glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
+        while let Ok(ev) = rx.try_recv() { match ev {
+            tray::Ev::Add(it) => {
+                let img = gtk::Image::new(); let theme = gtk::IconTheme::default().unwrap(); if !it.theme_path.is_empty() { theme.append_search_path(&it.theme_path); }
+                let pb = if it.icon.is_empty() { None } else { theme.load_icon(&it.icon, 18, gtk::IconLookupFlags::FORCE_SIZE).ok().flatten() }.or_else(|| it.pixmap.as_ref().and_then(|(w, h, d)| {
+                    let mut rgba = Vec::with_capacity(d.len()); for c in d.chunks_exact(4) { rgba.extend_from_slice(&[c[1], c[2], c[3], c[0]]); } // ARGB -> RGBA
+                    gdk_pixbuf::Pixbuf::from_bytes(&glib::Bytes::from_owned(rgba), gdk_pixbuf::Colorspace::Rgb, true, 8, *w, *h, w * 4).scale_simple(18, 18, gdk_pixbuf::InterpType::Bilinear) }));
+                img.set_from_pixbuf(pb.as_ref()); let eb = gtk::EventBox::new(); eb.add(&img); eb.set_tooltip_text(Some(&it.title)); eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
+                let (tx2, key) = (tx.clone(), it.key.clone()); eb.connect_button_press_event(move |_, e| { let (x, y) = e.root(); let _ = tx2.send(tray::Cmd::Click(key.clone(), e.button(), x as i32, y as i32)); glib::Propagation::Stop });
+                bx2.pack_start(&eb, false, false, 0); eb.show_all(); items.push((it.key, eb)); }
+            tray::Ev::Remove(k) => { if let Some(i) = items.iter().position(|x| x.0 == k) { bx2.remove(&items[i].1); items.remove(i); } } } }
+        glib::ControlFlow::Continue });
+    bx.upcast()
+}
+
+fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
+    let base = id.split('#').next().unwrap_or(id);
+    let conf = cfg.get(id).or_else(|| cfg.get(base)).cloned().unwrap_or(Value::Null);
+    let fmt = |k: &str, d: &str| conf.get(k).and_then(|v| v.as_str()).unwrap_or(d).to_string();
+    match base {
+        "tray" => Some(tray_widget(cfg)),
+        "custom/distro" => { let (eb, l) = module_box(id, &conf); l.set_text(&fmt("format", "")); Some(eb.upcast()) }
+        "custom/power" => { let (eb, l) = module_box(id, &conf); l.set_text(&fmt("format", "")); Some(eb.upcast()) }
+        "clock" => {
+            let (eb, l) = module_box(id, &conf); let f = fmt("format", "{:%H:%M}"); let f = f.trim_start_matches("{:").trim_end_matches('}').to_string();
+            let tf = fmt("tooltip-format", ""); let tf = tf.trim_start_matches("{:").trim_end_matches('}').to_string(); let eb2 = eb.clone();
+            every(1, move || { if let Ok(n) = glib::DateTime::now_local() { if let Ok(s) = n.format(&f) { l.set_text(&s); } if !tf.is_empty() { if let Ok(t) = n.format(&tf) { eb2.set_tooltip_text(Some(&t)); } } } });
+            Some(eb.upcast())
+        }
+        "cpu" => {
+            let (eb, l) = module_box(id, &conf); let f = fmt("format", "{usage}%"); let mut prev = (0u64, 0u64);
+            every(conf.get("interval").and_then(|v| v.as_u64()).unwrap_or(5) as u32, move || { l.set_text(&f.replace("{usage}", &format!("{:.0}", cpu_pct(&mut prev)))); });
+            Some(eb.upcast())
+        }
+        "memory" => {
+            let (eb, l) = module_box(id, &conf); let f = fmt("format", "{percentage}%"); let eb2 = eb.clone();
+            every(10, move || { let (p, u, t) = mem_pct(); l.set_text(&f.replace("{percentage}", &format!("{:.0}", p))); eb2.set_tooltip_text(Some(&format!("{:.1} / {:.1} GiB", u, t))); });
+            Some(eb.upcast())
+        }
+        "temperature" => {
+            let (eb, l) = module_box(id, &conf); let f = fmt("format", "{temperatureC}°C");
+            every(5, move || { let t = std::fs::read_to_string("/sys/class/thermal/thermal_zone0/temp").ok().and_then(|s| s.trim().parse::<f64>().ok()).map(|v| v / 1000.0); if let Some(t) = t { l.set_text(&f.replace("{temperatureC}", &format!("{:.0}", t))); } });
+            Some(eb.upcast())
+        }
+        "pulseaudio" => {
+            let (eb, l) = module_box(id, &conf);
+            let icons: Vec<String> = conf.pointer("/format-icons/default").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+            let muted_fmt = fmt("format-muted", ""); let eb2 = eb.clone(); let mut prev = vec![];
+            every(2, move || {
+                let v: usize = sh("pamixer --get-volume").parse().unwrap_or(0); let mute = sh("pamixer --get-mute") == "true";
+                let txt = if mute { muted_fmt.clone() } else if icons.is_empty() { format!("{v}%") } else { icons[(v * icons.len() / 101).min(icons.len() - 1)].clone() };
+                l.set_text(&txt); set_classes(&eb2, &if mute { vec!["muted".to_string()] } else { vec![] }, &mut prev); eb2.set_tooltip_text(Some(&format!("{v}%")));
+            });
+            Some(eb.upcast())
+        }
+        "network" => {
+            let (eb, l) = module_box(id, &conf); let eb2 = eb.clone(); let (wf, ef, df) = (fmt("format-wifi", "").split(' ').next().unwrap_or("").to_string(), fmt("format-ethernet", "").split(' ').next().unwrap_or("").to_string(), fmt("format-disconnected", ""));
+            every(5, move || {
+                let dev = sh("nmcli -t -f TYPE,STATE device");
+                if dev.contains("wifi:connected") { l.set_text(&wf); eb2.set_tooltip_text(Some(&sh("nmcli -t -f ACTIVE,SSID dev wifi | grep '^yes' | head -1 | cut -d: -f2"))); }
+                else if dev.contains("ethernet:connected") { l.set_text(&ef); } else { l.set_text(&df); }
+            });
+            Some(eb.upcast())
+        }
+        "bluetooth" => {
+            let (eb, l) = module_box(id, &conf); let (on_f, off_f, con_f) = (fmt("format", ""), fmt("format-off", ""), fmt("format-connected", ""));
+            every(5, move || {
+                let on = sh("bluetoothctl show").contains("Powered: yes"); let n = sh("bluetoothctl devices Connected").lines().filter(|l| !l.trim().is_empty()).count();
+                l.set_text(&if on && n > 0 { con_f.replace("{num_connections}", &n.to_string()) } else if on { on_f.clone() } else { off_f.clone() });
+            });
+            Some(eb.upcast())
+        }
+        "backlight" => {
+            let (eb, l) = module_box(id, &conf); let f = fmt("format", "{percent}%");
+            every(2, move || { let (a, m): (f64, f64) = (sh("brightnessctl -c backlight get").parse().unwrap_or(0.0), sh("brightnessctl -c backlight max").parse().unwrap_or(1.0)); l.set_text(&f.replace("{percent}", &format!("{:.0}", a * 100.0 / m))); });
+            Some(eb.upcast())
+        }
+        "niri/workspaces" => {
+            let bx = gtk::Box::new(gtk::Orientation::Horizontal, 0); bx.set_widget_name("workspaces");
+            let f = conf.get("format").and_then(|v| v.as_str()).unwrap_or("{index}").to_string();
+            let icon = |k: &str| conf.pointer(&format!("/format-icons/{k}")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let (ia, id_) = (icon("active"), icon("default")); let bx2 = bx.clone();
+            every(1, move || {
+                let wss = niri_json("workspaces"); let Some(arr) = wss.as_array() else { return };
+                let out = arr.iter().filter_map(|w| w["output"].as_str()).min().unwrap_or("").to_string();
+                let mut list: Vec<&Value> = arr.iter().filter(|w| w["output"].as_str().unwrap_or("") == out).collect(); list.sort_by_key(|w| w["idx"].as_i64().unwrap_or(0));
+                for c in bx2.children() { bx2.remove(&c); }
+                for w in list {
+                    let idx = w["idx"].as_i64().unwrap_or(0); let active = w["is_active"].as_bool().unwrap_or(false) || w["is_focused"].as_bool().unwrap_or(false);
+                    let txt = if f.is_empty() { String::new() } else { f.replace("{index}", &idx.to_string()).replace("{icon}", if active { &ia } else { &id_ }) };
+                    let b = gtk::Button::with_label(&txt); b.set_relief(gtk::ReliefStyle::None); b.set_can_focus(false);
+                    if active { b.style_context().add_class("active"); b.style_context().add_class("focused"); }
+                    b.connect_clicked(move |_| spawn(&format!("niri msg action focus-workspace {idx}"))); bx2.pack_start(&b, false, false, 0);
+                }
+                bx2.show_all();
+            });
+            Some(bx.upcast())
+        }
+        "niri/window" => {
+            let (eb, l) = module_box(id, &conf); let mx = conf.get("max-length").and_then(|v| v.as_u64()).unwrap_or(60) as usize;
+            every(1, move || { let t = niri_json("focused-window")["title"].as_str().unwrap_or("").to_string(); l.set_text(&if t.chars().count() > mx { format!("{}…", t.chars().take(mx).collect::<String>()) } else { t }); });
+            Some(eb.upcast())
+        }
+        b if b.starts_with("custom/") => {  // waybar "custom" modules: exec + interval, optional JSON {text,class,tooltip}
+            let (eb, l) = module_box(id, &conf); let exec = conf.get("exec").and_then(|v| v.as_str()).unwrap_or("").to_string(); let json = conf.get("return-type").and_then(|v| v.as_str()) == Some("json");
+            let iv = conf.get("interval").and_then(|v| v.as_u64()).unwrap_or(0) as u32; let eb2 = eb.clone(); let mut prev: Vec<String> = vec![];
+            let mut upd = move || {
+                let out = sh(&exec);
+                if json { if let Ok(j) = serde_json::from_str::<Value>(&out) {
+                    l.set_text(j["text"].as_str().unwrap_or(""));
+                    let cls: Vec<String> = match &j["class"] { Value::String(s) => vec![s.clone()], Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(), _ => vec![] };
+                    set_classes(&eb2, &cls, &mut prev); if let Some(t) = j["tooltip"].as_str() { eb2.set_tooltip_text(Some(&t.replace("\\n", "\n"))); }
+                } } else { l.set_text(&out); }
+            };
+            if iv > 0 { every(iv, upd); } else { upd(); }
+            Some(eb.upcast())
+        }
+        _ => None,
+    }
+}
+
+fn main() {
+    gtk::init().expect("gtk");
+    let cfg = load_cfg();
+    let css = gtk::CssProvider::new();
+    if css.load_from_path(&format!("{}/.config/waybar/style.css", home())).is_ok() { gtk::StyleContext::add_provider_for_screen(&gdk::Screen::default().unwrap(), &css, gtk::STYLE_PROVIDER_PRIORITY_USER); }
+    let win = gtk::Window::new(gtk::WindowType::Toplevel); win.set_widget_name("waybar"); win.set_decorated(false);
+    win.init_layer_shell(); win.set_namespace("waybar"); win.set_layer(gtk_layer_shell::Layer::Top);
+    for e in [gtk_layer_shell::Edge::Top, gtk_layer_shell::Edge::Left, gtk_layer_shell::Edge::Right] { win.set_anchor(e, true); }
+    win.auto_exclusive_zone_enable();
+    if let Some(v) = gtk::prelude::WidgetExt::screen(&win).and_then(|s| s.rgba_visual()) { win.set_visual(Some(&v)); } win.set_app_paintable(true);
+    for (e, k) in [(gtk_layer_shell::Edge::Top, "margin-top"), (gtk_layer_shell::Edge::Right, "margin-right"), (gtk_layer_shell::Edge::Bottom, "margin-bottom"), (gtk_layer_shell::Edge::Left, "margin-left")] { win.set_layer_shell_margin(e, cfg[k].as_i64().unwrap_or(0) as i32); }
+    win.set_size_request(-1, cfg["height"].as_i64().unwrap_or(26) as i32);
+    let sp = cfg["spacing"].as_i64().unwrap_or(8) as i32; let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    let mut parts = vec![];
+    for sec in ["left", "center", "right"] {
+        let b = gtk::Box::new(gtk::Orientation::Horizontal, sp); b.set_valign(gtk::Align::Fill);
+        for m in cfg[format!("modules-{sec}")].as_array().cloned().unwrap_or_default() { if let Some(w) = m.as_str().and_then(|id| build(id, &cfg)) { b.pack_start(&w, false, false, 0); } }
+        parts.push(b);
+    }
+    root.pack_start(&parts[0], false, false, 0); root.set_center_widget(Some(&parts[1])); root.pack_end(&parts[2], false, false, 0);
+    win.add(&root); win.show_all();
+    gtk::main();
+}

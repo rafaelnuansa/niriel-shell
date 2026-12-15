@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Material-3 popup panels for waybar. usage: wbpanel clock|volume|network|battery|power  (calling it again closes it)"""
+import json, os, subprocess, sys, signal
+import gi
+gi.require_version("Gtk", "3.0"); gi.require_version("GtkLayerShell", "0.1")
+from gi.repository import Gtk, Gdk, GLib, GtkLayerShell as LS
+
+BAT = "/sys/class/power_supply/BAT0"
+CSS_T = """
+* { font-family: "@@FONT@@", "JetBrainsMono Nerd Font"; font-size: 13px; color: #e6e0e9; text-shadow: none; box-shadow: none; -gtk-icon-shadow: none; }
+window { background: transparent; }
+#card { background: rgba(43,41,48,@@ALPHA@@); border-radius: @@R@@px; padding: 18px; }
+.title { font-size: 15px; font-weight: bold; color: #ffffff; }
+.sub { color: #cac4d0; font-size: 12px; }
+.big { font-size: 34px; font-weight: bold; color: #ffffff; }
+button { background: #36343b; border: none; border-radius: @@RB@@px; padding: 8px 14px; min-height: 0; min-width: 0; }
+button:hover { background: #413e47; }
+button.on { background: @@ONBG@@; color: #ffffff; }
+button.on label { color: #ffffff; }
+button.flat { background: transparent; border-radius: @@RF@@px; padding: 8px 10px; }
+button.flat:hover { background: #36343b; }
+button.flat.on { background: @@ONBG2@@; }
+button.danger label { color: #f2b8b5; }
+scale trough { background: #4a4458; border-radius: 8px; min-height: 10px; border: none; }
+scale highlight { background: @@ACC@@; border-radius: 8px; border: none; }
+scale slider { background: #ffffff; border-radius: 12px; min-width: 20px; min-height: 20px; margin: -6px; border: none; }
+calendar { background: transparent; color: #ffffff; border: none; padding: 4px; }
+calendar:selected { background: @@ACC@@; color: #1d1b20; border-radius: @@RB@@px; }
+calendar:indeterminate { color: #7d7a85; }
+calendar.header, calendar.button { color: #ffffff; background: transparent; border: none; }
+calendar.highlight { color: @@ACC@@; font-weight: bold; }
+separator { background: #36343b; min-height: 1px; }
+button.tile { padding: 22px 18px; border-radius: @@RT@@px; }
+button.tile.on { background: @@ONBG@@; }
+.glyph { font-size: 34px; color: #ffffff; }
+"""
+
+HOME = os.path.expanduser("~")
+def mix(a, b, t):  # blend hex colours a->b by t
+    pa, pb = [[int(h[i:i + 2], 16) for i in (1, 3, 5)] for h in (a, b)]
+    return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(pa, pb))
+
+def make_css():
+    """Popups follow the niri compositor: corner radius, gaps and accent come from config.kdl; glass opacity and font from their own settings."""
+    import re
+    kdl = open(f"{HOME}/.config/niri/config.kdl").read() if os.path.exists(f"{HOME}/.config/niri/config.kdl") else ""
+    g = lambda pat, d: (re.search(pat, kdl, re.M) or [None, d])[1]
+    radius, gaps = int(g(r"geometry-corner-radius (\d+)", 12)), int(g(r"^[ \t]*gaps (\d+)", 12))
+    ring = re.search(r"focus-ring \{.*?active-color \"(#[0-9a-fA-F]{6})", kdl, re.S); acc = ring[1] if ring else "#d0bcff"
+    cfg = {}
+    try: cfg = json.load(open(f"{HOME}/.config/wbpanel/config.json"))
+    except (OSError, ValueError): pass
+    if not cfg.get("follow_niri", True): radius, gaps = cfg.get("radius", 14), 12
+    gtk = open(f"{HOME}/.config/gtk-3.0/settings.ini").read() if os.path.exists(f"{HOME}/.config/gtk-3.0/settings.ini") else ""
+    font = (re.search(r"gtk-font-name=(.+?)(?: \d+)?$", gtk, re.M) or [None, "Maple Mono"])[1]
+    t = {"FONT": font, "ALPHA": str(cfg.get("opacity", 0.88)), "R": radius * 2, "RB": round(radius * 1.5), "RF": round(radius * 1.2), "RT": round(radius * 1.8),
+         "ACC": acc, "ONBG": mix(acc, "#1c1b20", 0.6), "ONBG2": mix(acc, "#2b2930", 0.65)}
+    css = CSS_T
+    for k, v in t.items(): css = css.replace(f"@@{k}@@", str(v))
+    return css.encode(), gaps
+
+def sh(*a): return subprocess.run(a, capture_output=True, text=True).stdout.strip()
+def spawn(*a): subprocess.Popen(a, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def label(t, cls=None, xalign=0.0):
+    l = Gtk.Label(label=t, xalign=xalign)
+    if cls: l.get_style_context().add_class(cls)
+    return l
+def chip(text, cb, on=False, cls=None):
+    b = Gtk.Button(label=text)
+    c = b.get_style_context()
+    if on: c.add_class("on")
+    if cls: c.add_class(cls)
+    b.connect("clicked", lambda _b: cb())
+    return b
+def row(text, cb, on=False, trail=""):
+    b = Gtk.Button(); b.get_style_context().add_class("flat")
+    if on: b.get_style_context().add_class("on")
+    h = Gtk.Box(spacing=10); h.pack_start(label(text), True, True, 0)
+    if trail: h.pack_end(label(trail, "sub"), False, False, 0)
+    b.add(h); b.connect("clicked", lambda _b: cb()); return b
+def box(*kids, spacing=10):
+    v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
+    for k in kids: v.pack_start(k, False, False, 0)
+    return v
+def hbox(*kids, spacing=8, homog=False):
+    h = Gtk.Box(spacing=spacing, homogeneous=homog)
+    for k in kids: h.pack_start(k, True, True, 0)
+    return h
+
+def clock():
+    import datetime; n = datetime.datetime.now()
+    return box(label(n.strftime("%H:%M"), "big"), label(n.strftime("%A, %d %B %Y"), "sub"), Gtk.Calendar())
+
+def volume(close):
+    vol = int(sh("pamixer", "--get-volume") or 0); muted = sh("pamixer", "--get-mute") == "true"
+    sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1); sc.set_draw_value(False); sc.set_value(vol); sc.set_size_request(280, 24)
+    lab = label(f"{vol}%", "sub", 1.0)
+    def changed(s):
+        v = int(s.get_value()); lab.set_text(f"{v}%"); spawn("pamixer", "--set-volume", str(v))
+    sc.connect("value-changed", changed)
+    default = sh("pactl", "get-default-sink")
+    sinks = json.loads(sh("pactl", "-f", "json", "list", "sinks") or "[]")
+    kids = [hbox(label("󰕾  Volume", "title"), lab), sc,
+            hbox(chip("󰝟  Muted" if muted else "󰕾  Mute", lambda: (spawn("pamixer", "-t"), close()), on=muted), chip("󰒓  Mixer", lambda: (spawn("pavucontrol"), close())), homog=True)]
+    if sinks: kids += [Gtk.Separator(), label("Output", "sub")] + [row(s["description"], lambda n=s["name"]: (spawn("pactl", "set-default-sink", n), close()), on=s["name"] == default) for s in sinks]
+    return box(*kids)
+
+def network(close):
+    on = sh("nmcli", "radio", "wifi") == "enabled"
+    kids = [hbox(label("󰖩  Wi-Fi", "title"), chip("On" if on else "Off", lambda: (spawn("nmcli", "radio", "wifi", "off" if on else "on"), close()), on=on))]
+    if on:
+        best = {}
+        for line in sh("nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "no").splitlines():
+            p = line.replace("\\:", "\0").split(":")
+            if len(p) < 4 or not p[1]: continue
+            ssid = p[1].replace("\0", ":")
+            if ssid not in best or (p[0] == "*") or (best[ssid][0] != "*" and int(p[2]) > int(best[ssid][1])): best[ssid] = (p[0], p[2], p[3])
+        kids.append(Gtk.Separator())
+        for ssid, (use, sig, sec) in sorted(best.items(), key=lambda x: (x[1][0] != "*", -int(x[1][1])))[:8]:
+            icon = "󰤨󰤥󰤢󰤟"[min(3, (100 - int(sig)) // 25)]
+            cmd = f'nmcli device wifi connect "$1" || {{ notify-send "Wi-Fi" "Could not connect to $1"; nm-connection-editor; }}'
+            kids.append(row(f"{icon}  {ssid}", lambda s=ssid: (spawn("sh", "-c", cmd, "_", s), close()), on=use == "*", trail="󰌾" if sec else ""))
+    kids += [Gtk.Separator(), row("󰒓  Advanced settings", lambda: (spawn("nm-connection-editor"), close()))]
+    return box(*kids)
+
+def battery(close):
+    rd = lambda f, d="": open(f"{BAT}/{f}").read().strip() if os.path.exists(f"{BAT}/{f}") else d
+    cap, st, lim = rd("capacity", "?"), rd("status"), rd("charge_control_end_threshold", "100")
+    cur = sh("powerprofilesctl", "get")
+    def setlim(v): open(f"{BAT}/charge_control_end_threshold", "w").write(str(v)); close()
+    profs = [("power-saver", "󰌪  Saver"), ("balanced", "󰗑  Balanced"), ("performance", "󱐋  Performance")]
+    return box(label(f"{cap}%", "big"), label(st, "sub"), Gtk.Separator(), label("Charge limit", "sub"),
+               hbox(*[chip(f"{v}%", lambda v=v: setlim(v), on=lim == str(v)) for v in (60, 80, 100)], homog=True),
+               label("Power mode", "sub"),
+               *[row(t, lambda p=p: (spawn("powerprofilesctl", "set", p), close()), on=cur == p) for p, t in profs])
+
+def power(close):
+    acts = [("󰌾  Lock", ["swaylock"]), ("󰤄  Suspend", ["systemctl", "suspend"]), ("󰍃  Log out", ["niri", "msg", "action", "quit", "--skip-confirmation"]),
+            ("󰜉  Reboot", ["systemctl", "reboot"]), ("󰐥  Shut down", ["systemctl", "poweroff"])]
+    return box(label("Power", "title"), *[row(t, lambda c=c: (spawn(*c), close())) for t, c in acts])
+
+def display(close):
+    try: cur = open(os.path.expanduser("~/.local/state/displaymode")).read().strip()
+    except OSError: cur = "extend"
+    tiles = [("laptop", "\U000F0322", "Only laptop"), ("mirror", "\U000F037A", "Duplicate"), ("extend", "\U000F0E51", "Extend"), ("external", "\U000F0379", "Only external")]
+    def tile(mode, glyph, title):
+        b = Gtk.Button(); c = b.get_style_context(); c.add_class("tile")
+        if mode == cur: c.add_class("on")
+        v = box(label(glyph, "glyph", 0.5), label(title, None, 0.5), spacing=8); b.add(v)
+        b.connect("clicked", lambda _b: (spawn("displaymode", "apply", mode), close())); return b
+    return box(label("Display mode", "title"), label("Choose how to use your screens", "sub"), hbox(*[tile(*t) for t in tiles], spacing=10, homog=True), spacing=14)
+
+def main():
+    which = sys.argv[1] if len(sys.argv) > 1 else "power"
+    if which not in ("clock", "volume", "network", "battery", "power", "display"): sys.exit(__doc__)
+    # calling again while a panel is open closes it (toggle)
+    pidf = f"/run/user/{os.getuid()}/wbpanel.pid"
+    try:
+        old = int(open(pidf).read() or 0)
+        if old and "wbpanel" in open(f"/proc/{old}/cmdline").read(): os.kill(old, signal.SIGTERM); open(pidf, "w").close(); return  # cmdline check: never signal a recycled pid
+    except (OSError, ValueError): pass
+    open(pidf, "w").write(str(os.getpid()))
+    css, gaps = make_css()
+    prov = Gtk.CssProvider(); prov.load_from_data(css)
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+    # transparent full-screen layer under the card: a click anywhere outside closes the panel
+    catcher = Gtk.Window(); LS.init_for_window(catcher); LS.set_namespace(catcher, "wbpanel-catcher"); LS.set_layer(catcher, LS.Layer.OVERLAY)
+    for e in (LS.Edge.TOP, LS.Edge.BOTTOM, LS.Edge.LEFT, LS.Edge.RIGHT): LS.set_anchor(catcher, e, True)
+    LS.set_exclusive_zone(catcher, -1)
+    catcher.add_events(Gdk.EventMask.BUTTON_PRESS_MASK); catcher.connect("button-press-event", lambda *_: Gtk.main_quit())
+    catcher.connect("realize", lambda w: None); catcher.show_all()
+    win = Gtk.Window(); LS.init_for_window(win); LS.set_namespace(win, "wbpanel"); LS.set_layer(win, LS.Layer.OVERLAY); LS.set_keyboard_mode(win, LS.KeyboardMode.ON_DEMAND)
+    if which != "display": LS.set_anchor(win, LS.Edge.TOP, True); LS.set_margin(win, LS.Edge.TOP, max(2, gaps // 2))
+    if which not in ("clock", "display"): LS.set_anchor(win, LS.Edge.RIGHT, True); LS.set_margin(win, LS.Edge.RIGHT, gaps)
+    for w in (catcher, win):
+        w.set_visual(w.get_screen().get_rgba_visual()); w.set_app_paintable(True)
+    win.connect("key-press-event", lambda w, e: Gtk.main_quit() if e.keyval == Gdk.KEY_Escape else None)
+    inner = {"clock": lambda: clock(), "volume": lambda: volume(Gtk.main_quit), "network": lambda: network(Gtk.main_quit),
+             "battery": lambda: battery(Gtk.main_quit), "display": lambda: display(Gtk.main_quit), "power": lambda: power(Gtk.main_quit)}[which]()
+    card = Gtk.Box(); card.set_name("card"); card.set_size_request(580 if which == "display" else 300, -1); card.add(inner)
+    win.add(card); win.show_all()
+    try: Gtk.main()
+    finally: open(pidf, "w").close()
+
+main()

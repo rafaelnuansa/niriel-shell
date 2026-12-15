@@ -1,0 +1,15 @@
+font=SF Pro Display 11
+background-color=#211f26
+text-color=#e6e0e9
+border-color=#d0bcff
+border-size=2
+border-radius=14
+padding=12
+margin=10
+width=360
+default-timeout=6000
+anchor=top-right
+layer=overlay
+
+[mode=do-not-disturb]
+invisible=1

@@ -1,0 +1,9 @@
+#!/bin/sh
+c=$(printf 'Lock\nLogout\nSuspend\nReboot\nShutdown\n' | launcher dmenu ) || exit 0
+case "$c" in
+  Lock) swaylock -f ;;
+  Logout) niri msg action quit --skip-confirmation ;;
+  Suspend) systemctl suspend ;;
+  Reboot) systemctl reboot ;;
+  Shutdown) systemctl poweroff ;;
+esac

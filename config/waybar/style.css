@@ -1,0 +1,63 @@
+/* Material 3 dark (baseline purple) */
+@define-color surface #141218;
+@define-color container #211f26;
+@define-color container-hi #2b2930;
+@define-color on-surface #e6e0e9;
+@define-color on-variant #cac4d0;
+@define-color primary #d0bcff;
+@define-color on-primary #381e72;
+@define-color primary-container #4f378b;
+@define-color on-primary-container #eaddff;
+@define-color secondary-container #4a4458;
+@define-color tertiary #efb8c8;
+@define-color error #f2b8b5;
+@define-color error-container #8c1d18;
+@define-color on-error-container #f9dedc;
+@define-color ok #a8d5a2;
+
+* { font-family: "SF Pro Display", "JetBrainsMono Nerd Font"; font-size: 13px; border: none; border-radius: 0; min-height: 0; box-shadow: none; text-shadow: 0 1px 2px rgba(0,0,0,.9); }
+window#waybar { background: rgba(20,18,24,0.43); color: #fff; border-bottom: 1px solid rgba(255,255,255,.08); }
+tooltip { background: @container-hi; border-radius: 0; }
+tooltip label { color: @on-surface; }
+
+/* every module is a pill */
+#custom-distro, #temperature, #idle_inhibitor, #workspaces, #window, #clock, #tray, #pulseaudio, #backlight, #network, #cpu, #memory, #custom-battery, #bluetooth, #custom-power {
+  background: transparent; color: @on-surface; border-radius: 0; padding: 0 8px; margin: 0;
+}
+
+#workspaces { padding: 0; }
+
+#window { color: #e6e0e9; }
+#clock { color: #ffffff; font-weight: bold; text-shadow: none; }
+
+#pulseaudio { color: @primary; }
+#backlight { color: @tertiary; }
+#network { color: #e6e0e9; }
+#network.disconnected, #pulseaudio.muted { color: #e6e0e9; background: @container; opacity: .6; }
+#cpu, #memory { color: #e6e0e9; }
+
+/* battery: landscape glyph + percent, colour by state */
+#custom-battery { font-weight: bold; color: #e6e0e9; }
+#custom-battery.charging { color: #a8d5a2; }
+#custom-battery.low { color: #efb8c8; }
+#custom-battery.critical { color: #f2b8b5; animation: blink 1s ease-in-out infinite alternate; }
+@keyframes blink { to { color: #f9dedc; } }
+
+#custom-power { color: @error; }
+#bluetooth.off, #bluetooth.disabled { opacity: .5; }
+#bluetooth.connected { color: @primary; }
+#custom-distro { color: @primary; font-size: 15px; padding: 0 10px; }
+#custom-distro:hover { color: @on-surface; }
+
+
+/* spacers */
+#custom-spacer { min-width: 8px; padding: 0; margin: 0; font-size: 1px; }
+#custom-spacerw { min-width: 28px; padding: 0; margin: 0; font-size: 1px; }
+#custom-sep { min-width: 1px; padding: 0; margin: 7px 2px; font-size: 1px; background: rgba(255,255,255,.3); }
+
+/* ws-begin */
+/* ws: style=dots size=10 gap=4 anim=smooth color=#d0bcff */
+#workspaces button { background: transparent; color: #cac4d0; border: none; border-radius: 999px; margin: 0 2.0px; padding: 0 2.0px; min-height: 0; min-width: 0; transition: all .25s ease; box-shadow: none; font-size: 10px; }
+#workspaces button:hover { background: transparent; color: #ffffff; }
+#workspaces button.active, #workspaces button.focused { color: #d0bcff; }
+/* ws-end */

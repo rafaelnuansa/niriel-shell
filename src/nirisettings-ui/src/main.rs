@@ -1,0 +1,102 @@
+//! niri settings: a GTK4/libadwaita app that edits ~/.config/niri/config.kdl (niri live-reloads it).
+//! Every change is validated with `niri validate` and rolled back if invalid. usage: nirisettings [page]
+mod util; mod pages1; mod pages2; mod pages3;
+use gtk4 as gtk; use gtk::prelude::*; use libadwaita as adw; use adw::prelude::*;
+use util::*;
+
+const PALETTE_DARK: &str = "
+@define-color accent_bg_color #6750a4; @define-color accent_fg_color #ffffff; @define-color accent_color #d0bcff;
+@define-color window_bg_color #141218; @define-color window_fg_color #e6e0e9;
+@define-color view_bg_color #1c1b20; @define-color card_bg_color #2b2930; @define-color card_fg_color #e6e0e9;
+@define-color headerbar_bg_color #141218; @define-color headerbar_fg_color #e6e0e9; @define-color headerbar_border_color transparent;
+@define-color sidebar_bg_color #1c1b20; @define-color popover_bg_color #2b2930;
+@define-color ns_sel #4a4458; @define-color ns_sel_fg #eaddff; @define-color ns_chip #36343b; @define-color ns_col #2b2930; @define-color ns_ring #d0bcff; @define-color ns_hover #36343b;
+";
+const PALETTE_LIGHT: &str = "
+@define-color accent_bg_color #6750a4; @define-color accent_fg_color #ffffff; @define-color accent_color #6750a4;
+@define-color window_bg_color #fef7ff; @define-color window_fg_color #1d1b20;
+@define-color view_bg_color #f7f2fa; @define-color card_bg_color #ece6f0; @define-color card_fg_color #1d1b20;
+@define-color headerbar_bg_color #fef7ff; @define-color headerbar_fg_color #1d1b20; @define-color headerbar_border_color transparent;
+@define-color sidebar_bg_color #f3edf7; @define-color popover_bg_color #ece6f0;
+@define-color ns_sel #e8def8; @define-color ns_sel_fg #1d192b; @define-color ns_chip #e6e0e9; @define-color ns_col #ece6f0; @define-color ns_ring #6750a4; @define-color ns_hover #e6e0e9;
+";
+const CSS: &str = "
+.sidebar-list { background: transparent; padding: 8px; }
+.sidebar-list row { border-radius: 16px; padding: 4px 6px; margin: 2px 0; }
+.sidebar-list row:selected { background: @ns_sel; color: @ns_sel_fg; }
+.sidebar-list row:selected image { color: @ns_sel_fg; }
+.thumb { border-radius: 16px; padding: 0; background: @card_bg_color; }
+.thumb.current { outline: 3px solid @ns_ring; outline-offset: -3px; }
+.thumb:hover { background: @ns_hover; }
+.keycap { background: @ns_chip; border-radius: 10px; padding: 4px 10px; font-weight: bold; color: @ns_sel_fg; }
+.hero { font-size: 22px; font-weight: bold; }
+.col { background: @ns_col; border-radius: 18px; padding: 10px; min-height: 140px; }
+.chip { background: @ns_chip; border-radius: 12px; padding: 6px 8px; }
+.chip.drop { outline: 2px solid @ns_ring; }
+";
+thread_local! { static PROV: std::cell::RefCell<Option<gtk::CssProvider>> = std::cell::RefCell::new(None); }
+/// Switch the app between the dark and light Material palette (and tell GTK apps via gsettings).
+pub fn apply_scheme(light: bool) {
+    adw::StyleManager::default().set_color_scheme(if light { adw::ColorScheme::ForceLight } else { adw::ColorScheme::ForceDark });
+    PROV.with(|p| { let mut p = p.borrow_mut(); let prov = p.get_or_insert_with(|| { let n = gtk::CssProvider::new(); gtk::style_context_add_provider_for_display(&gtk::gdk::Display::default().unwrap(), &n, gtk::STYLE_PROVIDER_PRIORITY_USER); n });
+        prov.load_from_data(&format!("{}{}", if light { PALETTE_LIGHT } else { PALETTE_DARK }, CSS)); });
+}
+
+type Build = fn() -> gtk::Widget;
+const PAGES: &[(&str, &str, &str, Build)] = &[
+    ("appearance", "Appearance", "preferences-desktop-appearance-symbolic", pages1::appearance), ("layout", "Layout", "view-grid-symbolic", pages1::layout_page),
+    ("glass", "Glass & blur", "weather-fog-symbolic", pages1::glass_page), ("wallpaper", "Wallpaper", "preferences-desktop-wallpaper-symbolic", pages2::wallpaper_page),
+    ("input", "Mouse & keyboard", "input-mouse-symbolic", pages1::input_page), ("display", "Displays", "video-display-symbolic", pages2::display_page),
+    ("bar", "Top bar", "view-list-symbolic", pages3::bar_page), ("launcher", "App launcher", "system-search-symbolic", pages1::launcher_page),
+    ("fonts", "Fonts", "font-x-generic-symbolic", pages1::fonts_page), ("behavior", "Behavior", "preferences-system-symbolic", pages1::behavior_page),
+    ("startup", "Startup apps", "system-run-symbolic", pages1::startup_page), ("shortcuts", "Shortcuts", "input-keyboard-symbolic", pages1::shortcuts_page),
+    ("system", "System", "emblem-system-symbolic", pages1::system_page), ("about", "About", "help-about-symbolic", pages1::about_page)];
+
+fn collect_rows(w: &gtk::Widget, page: &str, idx: usize, out: &mut Vec<(String, String, usize)>) {
+    if let Some(r) = w.downcast_ref::<adw::PreferencesRow>() { let t = r.title().to_string(); if !t.is_empty() { let sub = w.downcast_ref::<adw::ActionRow>().and_then(|a| a.subtitle()).map(|s| s.to_string()).unwrap_or_default(); out.push((t, sub, idx)); } }
+    let _ = page; let mut c = w.first_child(); while let Some(x) = c { collect_rows(&x, page, idx, out); c = x.next_sibling(); }
+}
+
+fn main() {
+    if std::env::var_os("GSK_RENDERER").is_none() { std::env::set_var("GSK_RENDERER", "cairo"); } // software renderer: ~3x less memory for a settings window
+    let start = std::env::args().nth(1).unwrap_or("appearance".into());
+    let app = adw::Application::builder().application_id("local.nirisettings").flags(gtk::gio::ApplicationFlags::NON_UNIQUE).build();
+    app.connect_activate(move |app| {
+        apply_scheme(json_file(&app_file())["scheme"].as_str() == Some("light"));
+        let win = adw::ApplicationWindow::builder().application(app).title("niri settings").default_width(1000).default_height(700).build();
+        let overlay = adw::ToastOverlay::new(); set_toast(overlay.clone());
+        let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).hexpand(true).build();
+        let side = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build(); side.add_css_class("sidebar-list");
+        let search = gtk::SearchEntry::builder().placeholder_text("Search settings").margin_start(14).margin_end(14).margin_top(6).margin_bottom(4).build();
+        let title = gtk::Label::builder().label("Settings").xalign(0.0).margin_start(22).margin_top(10).margin_bottom(2).build(); title.add_css_class("hero");
+        // pages are built when first opened, so start-up stays light
+        let built = std::rc::Rc::new(std::cell::RefCell::new(std::collections::HashSet::<&str>::new()));
+        for (key, name, icon, _) in PAGES {
+            let h = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).margin_start(6).margin_end(12).build(); h.append(&gtk::Image::from_icon_name(icon)); h.append(&gtk::Label::builder().label(*name).xalign(0.0).build());
+            let row = gtk::ListBoxRow::builder().child(&h).build(); row.set_widget_name(key); side.append(&row);
+        }
+        { let (stack, built) = (stack.clone(), built.clone()); side.connect_row_selected(move |_, r| { let Some(r) = r else { return }; let k = r.widget_name();
+            if let Some(p) = PAGES.iter().find(|p| p.0 == k.as_str()) { if built.borrow_mut().insert(p.0) { stack.add_named(&(p.3)(), Some(p.0)); } stack.set_visible_child_name(p.0); } }); }
+        // search: build the pages once, collect every row title, list matches; picking one opens its page
+        let results = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).margin_start(16).margin_end(16).margin_top(12).margin_bottom(16).build(); results.add_css_class("boxed-list");
+        stack.add_named(&gtk::ScrolledWindow::builder().child(&results).build(), Some("search"));
+        let index: std::rc::Rc<std::cell::RefCell<Vec<(String, String, usize)>>> = Default::default();
+        { let (stack, built, side, results, index) = (stack.clone(), built.clone(), side.clone(), results.clone(), index.clone());
+          search.connect_search_changed(move |e| { let q = e.text().to_lowercase(); let q = q.trim().to_string();
+            if q.is_empty() { if let Some(r) = side.selected_row() { stack.set_visible_child_name(&r.widget_name()); } return; }
+            if index.borrow().is_empty() { let mut idx = index.borrow_mut();
+                for (i, p) in PAGES.iter().enumerate() { idx.push((p.1.to_string(), String::new(), i)); if matches!(p.0, "wallpaper") { continue; }
+                    if built.borrow_mut().insert(p.0) { stack.add_named(&(p.3)(), Some(p.0)); } if let Some(pg) = stack.child_by_name(p.0) { collect_rows(&pg, p.1, i, &mut idx); } } }
+            while let Some(c) = results.first_child() { results.remove(&c); }
+            for (t, sub, i) in index.borrow().iter().filter(|(t, s, i)| format!("{t} {s} {}", PAGES[*i].1).to_lowercase().contains(&q)).take(40) {
+                let r = adw::ActionRow::builder().title(gtk::glib::markup_escape_text(t)).subtitle(gtk::glib::markup_escape_text(&format!("{}{}", PAGES[*i].1, if sub.is_empty() { String::new() } else { format!("  ·  {sub}") }))).activatable(true).build(); r.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+                let (side, search, i) = (side.clone(), e.clone(), *i); r.connect_activated(move |_| { search.set_text(""); side.select_row(side.row_at_index(i as i32).as_ref()); }); results.append(&r); }
+            stack.set_visible_child_name("search"); }); }
+        side.select_row(side.row_at_index(PAGES.iter().position(|p| p.0 == start).unwrap_or(0) as i32).as_ref());
+        let left = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(240).build(); left.append(&title); left.append(&search); left.append(&gtk::ScrolledWindow::builder().child(&side).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build());
+        let body = gtk::Box::new(gtk::Orientation::Horizontal, 0); body.append(&left); body.append(&gtk::Separator::new(gtk::Orientation::Vertical)); body.append(&stack); overlay.set_child(Some(&body));
+        let tv = adw::ToolbarView::new(); tv.add_top_bar(&adw::HeaderBar::builder().title_widget(&gtk::Label::new(Some("niri settings"))).build()); tv.set_content(Some(&overlay)); win.set_content(Some(&tv)); win.present();
+        gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(1200), || READY.with(|r| r.set(true)));
+    });
+    app.run_with_args::<&str>(&[]);
+}

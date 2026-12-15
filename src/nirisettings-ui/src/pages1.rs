@@ -1,0 +1,275 @@
+use crate::util::*;
+use gtk4 as gtk;
+use gtk::prelude::*;
+use libadwaita as adw;
+use adw::prelude::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+// ---------- Appearance ----------
+pub fn appearance() -> gtk::Widget {
+    let ring = color_button(&block_value("focus-ring", "active-color").unwrap_or("#d0bcff".into()), |c| { later("ringcolor", 300, move || set_block_str("focus-ring", "active-color", &c)); });
+    let ring_row = ar("Focus ring colour", Some("Outline colour of the active window")); ring_row.add_suffix(&ring);
+    let num_re = |p: &'static str, d: i64| -> f64 { re(p).captures(&read()).and_then(|c| c[1].parse::<f64>().ok()).unwrap_or(d as f64) };
+    let gaps = spin_row("Gaps", Some("Space between windows, in pixels"), 0.0, 40.0, 1.0, 0, num_re(r"(?m)^[ \t]*gaps (\d+)", 12), |v| set_num(r"(?m)^([ \t]*gaps )\d+", v));
+    let rad = spin_row("Rounded corners", Some("Corner radius of every window"), 0.0, 30.0, 1.0, 0, num_re(r"geometry-corner-radius (\d+)", 12), |v| set_num(r"(geometry-corner-radius )\d+", v));
+    let flag = |name: &'static str, f: &'static str| flag_state(name, f);
+    let scheme = combo_row("Colour scheme", Some("Dark or light, for this app and GTK apps"), &["Dark", "Light"], (json_file(&app_file())["scheme"].as_str() == Some("light")) as u32, |i| {
+        let light = i == 1; json_set(&app_file(), "scheme", serde_json::json!(if light { "light" } else { "dark" })); crate::apply_scheme(light);
+        run(&["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", if light { "prefer-light" } else { "prefer-dark" }]); toast("Colour scheme changed"); });
+    page(&[
+        group("Theme", None, &[&w(&scheme)]),
+        group("Windows", Some("How windows are laid out and drawn"), &[&w(&gaps), &w(&rad)]),
+        group("Highlights", Some("How the focused window is marked"), &[
+            &w(&switch_row("Focus ring", Some("Coloured outline around the active window"), !flag("focus-ring", "off"), |on| set_flag("focus-ring", "off", !on))), &w(&ring_row),
+            &w(&switch_row("Window border", Some("Always-visible border on every window"), !flag("border", "off"), |on| set_flag("border", "off", !on))),
+            &w(&switch_row("Shadows", Some("Soft drop shadow behind windows"), flag("shadow", "on"), |on| set_flag("shadow", "on", on)))]),
+        group("Motion", None, &[&w(&switch_row("Animations", Some("Smooth window and workspace transitions"), !flag("animations", "off"), |on| set_flag("animations", "off", !on)))])])
+}
+fn flag_state(name: &str, flag: &str) -> bool { let t = read(); block(&t, name).map(|(s, e)| re(&format!(r"(?m)^[ \t]*{}[ \t]*$", esc(flag))).is_match(&t[s..e])).unwrap_or(false) }
+fn set_flag(name: &str, flag: &str, on: bool) {
+    let (name, flag) = (name.to_string(), flag.to_string());
+    edit(move |t| { let Some((s, e)) = block(t, &name) else { return t.to_string() }; let r = re(&format!(r"(?m)^([ \t]*)(//[ \t]*)?{}[ \t]*$", esc(&flag)));
+        format!("{}{}{}", &t[..s], rep(&t[s..e], &r, |m| format!("{}{}{}", &m[1], if on { "" } else { "// " }, flag)), &t[e..]) });
+}
+fn set_num(pattern: &str, v: f64) { let r = re(pattern); edit(move |t| rep(t, &r, |m| format!("{}{}", &m[1], v as i64))); }
+fn block_value(name: &str, key: &str) -> Option<String> { let t = read(); let (s, e) = block(&t, name)?; re(&format!(r#"(?m)^[ \t]*{} "([^"]*)""#, esc(key))).captures(&t[s..e]).map(|m| m[1].to_string()) }
+fn set_block_str(name: &str, key: &str, val: &str) {
+    let (name, key, val) = (name.to_string(), key.to_string(), val.to_string());
+    edit(move |t| { let Some((s, e)) = block(t, &name) else { return t.to_string() }; let r = re(&format!(r#"(?m)(^[ \t]*{} ")[^"]*"#, esc(&key))); format!("{}{}{}", &t[..s], rep(&t[s..e], &r, |m| format!("{}{}", &m[1], val)), &t[e..]) });
+}
+
+// ---------- Layout ----------
+pub fn layout_page() -> gtk::Widget {
+    const L: &[&str] = &["layout"];
+    let widths = [("One third", "0.33333"), ("Half", "0.5"), ("Two thirds", "0.66667"), ("Full width", "1.0")];
+    let cur = re(r"default-column-width \{[ \t]*proportion ([\d.]+)").captures(&read()).and_then(|c| c[1].parse::<f64>().ok());
+    let idx = widths.iter().position(|w| cur.map(|c| (w.1.parse::<f64>().unwrap() - c).abs() < 0.01).unwrap_or(false)).unwrap_or(1) as u32;
+    let dw = combo_row("New window width", Some("How wide a window opens"), &widths.iter().map(|w| w.0).collect::<Vec<_>>(), idx, move |i| { let p = widths[i as usize].1; edit(|t| rep(t, &re(r"default-column-width \{[^}]*\}"), |_| format!("default-column-width {{ proportion {p}; }}"))); });
+    let m0 = line_get(&["layout", "struts"], "left").1.parse::<f64>().unwrap_or(0.0);
+    let margin = spin_row("Outer margin", Some("Extra space around all windows, in pixels"), 0.0, 100.0, 1.0, 0, m0, |v| { for k in ["left", "right", "top", "bottom"] { line_set(&["layout", "struts"], k, Some(&(v as i64).to_string()), true); } });
+    page(&[
+        group("Windows", None, &[&w(&dw), &line_combo("Center the focused window", Some("Keep the active column in the middle"), L, "center-focused-column", &["never", "always", "on-overflow"], &["Never", "Always", "When it doesn't fit"]),
+            &line_switch("Center a single window", Some("A lone window sits in the middle of the screen"), L, "always-center-single-column", None),
+            &line_switch("Empty workspace above the first", None, L, "empty-workspace-above-first", None)]),
+        group("Spacing", None, &[&w(&margin), &line_spin("Focus ring width", Some("In pixels"), &["layout", "focus-ring"], "width", 0.0, 12.0, 1.0, 2.0, 0), &line_spin("Border width", Some("In pixels"), &["layout", "border"], "width", 0.0, 12.0, 1.0, 4.0, 0)]),
+        group("Shadows", Some("Visible when shadows are on (Appearance)"), &[&line_spin("Softness", Some("How blurred the shadow is"), &["layout", "shadow"], "softness", 0.0, 100.0, 1.0, 30.0, 0), &line_spin("Spread", Some("How far the shadow reaches"), &["layout", "shadow"], "spread", 0.0, 40.0, 1.0, 5.0, 0)])])
+}
+
+// ---------- Glass ----------
+const GB: &str = "// >>> nirisettings glass (managed block, edit in the app)";
+const GE: &str = "// <<< nirisettings glass";
+const GKEYS: [&str; 8] = ["bar", "launcher", "popups", "notif", "windows", "strength", "noise", "sat"];
+fn glass_read() -> Vec<i64> {
+    let mut d = vec![1, 1, 1, 0, 0, 5, 2, 120];
+    if let Some(m) = re(r"// glass: ([^\n]*)").captures(&read()) { for kv in m[1].split_whitespace() { if let Some((k, v)) = kv.split_once('=') { if let (Some(i), Ok(n)) = (GKEYS.iter().position(|x| *x == k), v.parse()) { d[i] = n; } } } }
+    d
+}
+fn glass_write(d: &[i64]) {
+    let (passes, offset) = (1 + (d[5] + 1) / 3, ((1.0 + d[5] as f64 * 0.6) * 10.0).round() / 10.0);
+    let mut body = format!("{GB}\n// glass: {}\nblur {{\n    passes {passes}\n    offset {offset}\n    noise {:.2}\n    saturation {:.2}\n}}\n", GKEYS.iter().zip(d).map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" "), d[6] as f64 / 100.0, d[7] as f64 / 100.0);
+    let ns: Vec<&str> = [(0, "waybar"), (1, "launcher"), (2, "wbpanel"), (3, "notifications")].iter().filter(|(i, _)| d[*i] != 0).map(|(_, n)| *n).collect();
+    if !ns.is_empty() { body += &format!("layer-rule {{\n    match namespace=\"^({})$\"\n    background-effect {{\n        blur true\n    }}\n}}\n", ns.join("|")); }
+    if d[4] != 0 { body += "window-rule {\n    background-effect {\n        blur true\n    }\n}\n"; }
+    body += &format!("{GE}\n");
+    edit(move |t| { let r = re(&format!(r"(?s){}.*?{}\n?", esc(GB), esc(GE))); format!("{}\n\n{}", r.replace(t, "").trim_end_matches('\n'), body) });
+}
+pub fn glass_page() -> gtk::Widget {
+    let d = Rc::new(RefCell::new(glass_read())); if !read().contains(GB) { glass_write(&d.borrow()); }
+    let upd = { let d = d.clone(); move |i: usize, v: i64| { if !ready() { return; } d.borrow_mut()[i] = v; let d = d.clone(); later("glass", 500, move || glass_write(&d.borrow())); } };
+    let sw = |title: &str, sub: Option<&str>, i: usize| { let u = upd.clone(); w(&switch_row(title, sub, d.borrow()[i] != 0, move |on| u(i, on as i64))) };
+    let sp = |title: &str, sub: &str, lo: f64, hi: f64, st: f64, i: usize| { let u = upd.clone(); let r = adw::SpinRow::with_range(lo, hi, st); r.set_title(title); r.set_subtitle(sub); r.set_value(d.borrow()[i] as f64); r.connect_value_notify(move |x| u(i, x.value() as i64)); w(&r) };
+    let bar_re = r"(window#waybar \{ background: rgba\(20,18,24,)([\d.]+)";
+    let bar_a = re(bar_re).captures(&rd(&bar_css())).and_then(|m| m[2].parse::<f64>().ok()).map(|a| (a * 100.0).round()).unwrap_or(55.0);
+    let fz = format!("{}/.config/fuzzel/fuzzel_theme.ini", home()); let mako = format!("{}/.config/mako/config", home()); let wbp = format!("{}/.config/wbpanel/config.json", home());
+    let fz_bg = ini_get(&fz, "colors", "background", "1e1e1ed9"); let fz_a = (i64::from_str_radix(fz_bg.get(6..8).unwrap_or("ff"), 16).unwrap_or(255) as f64 / 2.55).round();
+    let mk_a = re(r"(?m)^background-color=#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?").captures(&rd(&mako)).and_then(|m| m.get(1).map(|x| (i64::from_str_radix(x.as_str(), 16).unwrap_or(255) as f64 / 2.55).round())).unwrap_or(100.0);
+    let pop_a = (json_file(&wbp)["opacity"].as_f64().unwrap_or(0.88) * 100.0).round();
+    let (fz2, mako2, wbp2) = (fz.clone(), mako.clone(), wbp.clone());
+    page(&[
+        group("Frosted glass", Some("Blur the wallpaper and windows behind see-through surfaces. Only visible when opacity is below 100."), &[&sp("Blur strength", "Higher = frostier, a bit heavier on the GPU", 1.0, 10.0, 1.0, 5), &sp("Grain", "Fine noise that makes the glass look real, in %", 0.0, 10.0, 1.0, 6), &sp("Colour boost", "Saturation of what shows through, in %", 100.0, 200.0, 10.0, 7)]),
+        group("Where to use it", None, &[&sw("Top bar", None, 0), &sw("App launcher", None, 1), &sw("Popups", Some("Wi-Fi, volume, calendar and other panels"), 2), &sw("Notifications", None, 3), &sw("Windows", Some("Blur behind transparent windows such as the terminal"), 4)]),
+        group("Opacity", Some("100 = solid, lower = more see-through"), &[
+            &w(&scale_row("Top bar", None, 20.0, 100.0, 5.0, bar_a, move |v| { let r = re(bar_re); write_file(&bar_css(), &rep(&rd(&bar_css()), &r, |m| format!("{}{}", &m[1], v / 100.0))); toast("Saved"); })),
+            &w(&scale_row("App launcher", None, 20.0, 100.0, 5.0, fz_a, move |v| { let b = ini_get(&fz2, "colors", "background", "1e1e1ed9"); ini_set(&fz2, "colors", "background", &format!("{}{:02x}", &b[..6], (v * 2.55).round() as u8)); toast("Saved"); })),
+            &w(&scale_row("Popups", None, 20.0, 100.0, 5.0, pop_a, move |v| { json_set(&wbp2, "opacity", serde_json::json!(v / 100.0)); toast("Saved"); })),
+            &w(&scale_row("Notifications", None, 20.0, 100.0, 5.0, mk_a, move |v| { let r = re(r"(?m)^(background-color=#[0-9a-fA-F]{6})[0-9a-fA-F]{0,2}"); write_file(&mako2, &rep(&rd(&mako2), &r, |m| format!("{}{:02x}", &m[1], (v * 2.55).round() as u8))); run(&["makoctl", "reload"]); toast("Saved"); }))])])
+}
+
+// ---------- Mouse & keyboard ----------
+pub fn input_page() -> gtk::Widget {
+    const TP: &[&str] = &["input", "touchpad"]; const MS: &[&str] = &["input", "mouse"]; const KB: &[&str] = &["input", "keyboard"]; const XK: &[&str] = &["input", "keyboard", "xkb"]; const IN: &[&str] = &["input"]; const CU: &[&str] = &["cursor"];
+    let acc = &["Adaptive", "Flat"];
+    page(&[
+        group("Touchpad", None, &[&line_switch("Tap to click", Some("Tap the touchpad instead of pressing it"), TP, "tap", None), &line_switch("Natural scrolling", Some("Content follows your fingers"), TP, "natural-scroll", None),
+            &line_switch("Disable while typing", Some("Ignore the touchpad while keys are pressed"), TP, "dwt", None), &line_switch("Disable while typing and moving the trackpoint", None, TP, "dwtp", None),
+            &line_switch("Tap and drag", Some("Tap, then drag to move things"), TP, "drag", Some("true")), &line_switch("Drag lock", Some("Keep dragging after lifting your finger briefly"), TP, "drag-lock", None),
+            &line_switch("Middle-click emulation", Some("Press left and right together"), TP, "middle-emulation", None), &line_switch("Left-handed", Some("Swap the left and right buttons"), TP, "left-handed", None),
+            &line_switch("Turn off with an external mouse", None, TP, "disabled-on-external-mouse", None),
+            &line_spin("Pointer speed", Some("-1 slowest, +1 fastest"), TP, "accel-speed", -1.0, 1.0, 0.1, 0.0, 1),
+            &line_combo("Acceleration", Some("Adaptive speeds up with movement; flat does not"), TP, "accel-profile", &["adaptive", "flat"], acc),
+            &line_combo("Scrolling method", None, TP, "scroll-method", &["two-finger", "edge", "on-button-down", "no-scroll"], &["Two fingers", "Edge", "Button", "Off"]),
+            &line_combo("Click method", Some("Where a press counts as left or right click"), TP, "click-method", &["button-areas", "clickfinger"], &["Corner areas", "Number of fingers"])]),
+        group("Mouse", None, &[&line_switch("Natural scrolling", Some("Reverse the wheel direction"), MS, "natural-scroll", None), &line_switch("Left-handed", None, MS, "left-handed", None), &line_switch("Middle-click emulation", None, MS, "middle-emulation", None),
+            &line_spin("Pointer speed", Some("-1 slowest, +1 fastest"), MS, "accel-speed", -1.0, 1.0, 0.1, 0.0, 1), &line_combo("Acceleration", None, MS, "accel-profile", &["adaptive", "flat"], acc)]),
+        group("Keyboard", None, &[&entry_row("Layout (e.g. us, de, fr, or us,ru)", XK, "layout", "us"), &entry_row("Variant (e.g. dvorak, intl)", XK, "variant", ""), &entry_row("Extra options (e.g. caps:escape, ctrl:nocaps)", XK, "options", ""),
+            &line_spin("Key repeat delay", Some("Milliseconds before a held key repeats"), KB, "repeat-delay", 100.0, 1000.0, 25.0, 600.0, 0), &line_spin("Key repeat speed", Some("Repeats per second"), KB, "repeat-rate", 5.0, 100.0, 1.0, 25.0, 0),
+            &line_switch("Num Lock on startup", None, KB, "numlock", None)]),
+        group("Pointer and focus", None, &[&line_switch("Focus follows mouse", Some("Hover a window to focus it"), IN, "focus-follows-mouse", Some("max-scroll-amount=\"0%\"")), &line_switch("Cursor jumps to focused window", None, IN, "warp-mouse-to-focus", None),
+            &line_switch("Workspace back-and-forth", Some("Pressing the current workspace's key goes back to the previous one"), IN, "workspace-auto-back-and-forth", None), &line_switch("Hide cursor while typing", None, CU, "hide-when-typing", None),
+            &line_spin("Cursor size", Some("In pixels"), CU, "xcursor-size", 16.0, 64.0, 2.0, 24.0, 0)])])
+}
+
+// ---------- Behavior ----------
+pub fn behavior_page() -> gtk::Widget {
+    let (lock, off) = re(r"swayidle -w timeout (\d+) swaylock timeout (\d+)").captures(&read()).map(|m| (m[1].parse::<i64>().unwrap() / 60, m[2].parse::<i64>().unwrap() / 60)).unwrap_or((5, 10));
+    let st = Rc::new(RefCell::new((lock, off)));
+    let upd = move |a: Option<i64>, b: Option<i64>| { { let mut s = st.borrow_mut(); if let Some(a) = a { s.0 = a; } if let Some(b) = b { s.1 = b; } } let s = st.borrow().clone(); later("idle", 800, move || set_idle(s.0, s.1)); };
+    let u2 = upd.clone();
+    let sdir = re(r#"(?m)^screenshot-path "([^"]*)/[^/"]*""#).captures(&read()).map(|m| m[1].to_string()).unwrap_or("~/Pictures/Screenshots".into());
+    let se = adw::EntryRow::builder().title("Screenshot folder").build(); se.set_text(&sdir);
+    se.connect_changed(|e| { if !ready() { return; } let t = e.text().to_string(); later("shot", 800, move || { edit(|c| rep(c, &re(r#"(?m)^(screenshot-path ")[^"]*?(/[^/"]*")"#), |m| format!("{}{}{}", &m[1], t.trim_end_matches('/'), &m[2]))); }); });
+    page(&[
+        group("Windows and apps", None, &[&w(&switch_row("Ask apps to skip their own title bars", Some("Apps draw cleaner, niri-style borders (restart apps to apply)"), top_get("prefer-no-csd").0, |on| { top_set("prefer-no-csd", None, on); })),
+            &inverse_switch("Show shortcut hint at startup", Some("The 'Important hotkeys' pop-up"), &["hotkey-overlay"], "skip-at-startup"),
+            &inverse_switch("Hot corner opens overview", Some("Move the mouse to the top-left corner"), &["gestures", "hot-corners"], "off"),
+            &inverse_switch("Middle-click paste", Some("Paste the selected text with the middle button"), &["clipboard"], "disable-primary")]),
+        group("Motion", None, &[&line_spin("Animation slowdown", Some("1 = normal, 2 = twice as slow, 0.5 = twice as fast"), &["animations"], "slowdown", 0.25, 4.0, 0.25, 1.0, 2), &line_spin("Overview zoom", Some("How small windows get in the overview"), &["overview"], "zoom", 0.2, 0.75, 0.05, 0.5, 2)]),
+        group("Screen lock and sleep", Some("Uses swayidle"), &[&w(&spin_row("Lock the screen after", Some("Minutes without activity"), 1.0, 120.0, 1.0, 0, lock as f64, move |v| upd(Some(v as i64), None))), &w(&spin_row("Turn the screen off after", Some("Minutes without activity"), 1.0, 240.0, 1.0, 0, off as f64, move |v| u2(None, Some(v as i64))))]),
+        group("Screenshots", Some("Print, Ctrl+Print and Alt+Print"), &[&w(&se)])])
+}
+fn set_idle(l: i64, o: i64) {
+    if !edit(|t| rep(t, &re(r"swayidle -w timeout \d+ swaylock timeout \d+"), |_| format!("swayidle -w timeout {} swaylock timeout {}", l * 60, o * 60))) { return; }
+    if let Some(m) = re(r#"spawn-sh-at-startup "(swayidle[^"]*)""#).captures(&read()) { run(&["pkill", "-x", "swayidle"]); spawn(&["sh", "-c", &m[1]]); }
+}
+
+// ---------- Startup apps ----------
+const SB: &str = "// >>> nirisettings startup (apps added in the app)"; const SE: &str = "// <<< nirisettings startup";
+pub fn startup_page() -> gtk::Widget {
+    let pg = adw::PreferencesPage::new(); let holder: Rc<RefCell<Option<adw::PreferencesGroup>>> = Rc::new(RefCell::new(None));
+    fn rebuild(pg: &adw::PreferencesPage, holder: &Rc<RefCell<Option<adw::PreferencesGroup>>>) {
+        if let Some(g) = holder.borrow_mut().take() { pg.remove(&g); }
+        let g = adw::PreferencesGroup::builder().title("Starts with niri").description("Switch an app off to stop it starting at login, without deleting it.").build(); let t = read();
+        let (bs, be) = (t.find(SB), t.find(SE));
+        for m in re(r"(?m)^(// \[off\] )?(spawn-at-startup|spawn-sh-at-startup)([^\n]*)$").captures_iter(&t) {
+            let raw = m[0].to_string(); let on = m.get(1).is_none(); let args: Vec<String> = re(r#""([^"]*)""#).captures_iter(&m[3]).map(|c| c[1].to_string()).collect();
+            let mine = matches!((bs, be), (Some(a), Some(b)) if a < m.get(0).unwrap().start() && m.get(0).unwrap().start() < b);
+            let name = args.join(" "); let r = ar(&name.chars().take(80).collect::<String>(), Some(if mine { "Added by you" } else { "Part of your desktop" }));
+            let sw = gtk::Switch::builder().active(on).valign(gtk::Align::Center).build(); let rawc = Rc::new(RefCell::new(raw.clone()));
+            { let rawc = rawc.clone(); sw.connect_active_notify(move |s| { if !ready() { return; } let old = rawc.borrow().clone(); let bare = old.replace("// [off] ", ""); let new = if s.is_active() { bare } else { format!("// [off] {bare}") };
+                edit(|t| t.replacen(&old, &new, 1)); *rawc.borrow_mut() = new; }); }
+            r.add_suffix(&sw);
+            if mine { let x = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).tooltip_text("Remove").build(); x.add_css_class("flat"); let (pg2, h2) = (pg.clone(), holder.clone());
+                x.connect_clicked(move |_| { let old = rawc.borrow().clone(); edit(|t| t.replacen(&format!("{old}\n"), "", 1)); rebuild(&pg2, &h2); }); r.add_suffix(&x); }
+            g.add(&r);
+        }
+        pg.add(&g); *holder.borrow_mut() = Some(g);
+    }
+    rebuild(&pg, &holder);
+    let ent = adw::EntryRow::builder().title("Command to run at startup (e.g. blueman-applet)").show_apply_button(true).build();
+    { let (pg2, h2) = (pg.clone(), holder.clone()); ent.connect_apply(move |e| { let cmd = e.text().trim().replace('"', "\\\""); if cmd.is_empty() { return; } let line = format!("spawn-sh-at-startup \"{cmd}\"");
+        if edit(|t| { let t = if t.contains(SB) { t.to_string() } else { format!("{}\n\n{SB}\n{SE}\n", t.trim_end_matches('\n')) }; t.replacen(SE, &format!("{line}\n{SE}"), 1) }) { e.set_text(""); rebuild(&pg2, &h2); } }); }
+    pg.add(&group("Add an app", Some("Type a command and press the tick"), &[&w(&ent)])); pg.upcast()
+}
+
+// ---------- Shortcuts ----------
+pub fn shortcuts_page() -> gtk::Widget {
+    let t = read(); let (s, e) = block(&t, "binds").unwrap_or((0, 0));
+    let search = gtk::SearchEntry::builder().placeholder_text("Search shortcuts").margin_top(12).margin_start(16).margin_end(16).build();
+    let lst = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).margin_start(16).margin_end(16).margin_top(10).margin_bottom(16).build(); lst.add_css_class("boxed-list");
+    for m in re(r#"(?m)^[ \t]*([\w+]+)((?:[ \t]+[\w-]+=(?:"[^"]*"|\w+))*)[ \t]*\{([^}]*)\}"#).captures_iter(&t[s..e]) {
+        let act = m[3].trim().trim_end_matches(';').trim().to_string();
+        let desc = if let Some(c) = re(r#"hotkey-overlay-title="([^"]*)""#).captures(&m[2]) { c[1].to_string() }
+            else if act.starts_with("spawn") { format!("Run {}", re(r"^spawn(-sh)?\s+").replace(&act, "").replace("\" \"", " ").trim_matches('"')) }
+            else { let a = act.replace('-', " "); let mut c = a.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() };
+        let key = m[1].replace("Mod+", "Super+").replace('+', " + "); let r = ar(&desc, None); let cap = gtk::Label::builder().label(&key).valign(gtk::Align::Center).build(); cap.add_css_class("keycap"); r.add_suffix(&cap);
+        r.set_widget_name(&format!("{key} {desc}").to_lowercase()); lst.append(&r);
+    }
+    { let s2 = search.clone(); lst.set_filter_func(move |r| r.widget_name().contains(&s2.text().to_lowercase())); }
+    { let l2 = lst.clone(); search.connect_search_changed(move |_| l2.invalidate_filter()); }
+    let sw = gtk::ScrolledWindow::builder().vexpand(true).child(&lst).build(); let b = gtk::Box::new(gtk::Orientation::Vertical, 0); b.append(&search); b.append(&sw); b.upcast()
+}
+
+// ---------- System ----------
+pub fn system_page() -> gtk::Widget {
+    let c = cfg();
+    page(&[group("Configuration", Some("Everything here is stored in ~/.config/niri/config.kdl"), &[
+        &w(&action_row("Check config", Some("Make sure there are no mistakes"), "Check", { let c = c.clone(); move || toast(if run_ok(&["niri", "validate", "-c", &c]) { "Config is valid" } else { "Config has errors" }) })),
+        &w(&action_row("Undo last change", Some("Go back to the version before your last edit"), "Restore", { let c = c.clone(); move || { if std::fs::copy(format!("{c}.prev"), &c).is_ok() { toast("Previous version restored") } else { toast("No previous version") } } })),
+        &w(&action_row("Edit config by hand", Some("For advanced users"), "Open", { let c = c.clone(); move || spawn(&["kitty", "micro", &c]) })),
+        &w(&action_row("Open config folder", None, "Open", || spawn(&["xdg-open", &format!("{}/.config/niri", home())])))]),
+        group("Session", None, &[&w(&action_row("Reload startup apps", Some("Restart bar, notifications and wallpaper"), "Restart", || { spawn(&["bar-run"]); toast("Done") }))])])
+}
+
+// ---------- About ----------
+pub fn about_page() -> gtk::Widget {
+    let osr = rd("/etc/os-release"); let pretty = re(r#"(?m)^PRETTY_NAME="?([^"\n]*)"?"#).captures(&osr).map(|m| m[1].to_string()).unwrap_or("?".into());
+    let hero = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).halign(gtk::Align::Center).margin_top(24).margin_bottom(8).build();
+    let img = gtk::Image::from_icon_name("preferences-system-symbolic"); img.set_pixel_size(72); hero.append(&img);
+    let t = gtk::Label::new(Some("niri settings")); t.add_css_class("hero"); hero.append(&t); let v = gtk::Label::new(Some("Version 2.0 · native Rust")); v.add_css_class("dim-label"); hero.append(&v);
+    let hb = adw::PreferencesGroup::new(); hb.add(&hero);
+    let ab = group("", None, &[&w(&ar("Created by", Some("Rafael Nuansa Ramadhon"))), &w(&ar("From", Some("Indonesia 🇮🇩"))), &w(&ar("What it is", Some("A friendly control panel for the niri compositor, the top bar and the desktop around it. Everything you change is saved in plain config files, so nothing is locked in.")))]);
+    let sy = group("This system", None, &[&w(&ar("Distribution", Some(&pretty))), &w(&ar("niri", Some(&run(&["niri", "--version"])))), &w(&ar("Kernel", Some(&run(&["uname", "-r"])))),
+        &w(&ar("GTK / libadwaita", Some(&format!("{}.{} / {}.{}", gtk::major_version(), gtk::minor_version(), adw::major_version(), adw::minor_version()))))]);
+    page(&[hb, ab, sy])
+}
+
+// ---------- Fonts ----------
+const FALLBACK: &str = "JetBrainsMono Nerd Font";
+pub fn fonts_page() -> gtk::Widget {
+    let h = home(); let gtk3 = format!("{h}/.config/gtk-3.0/settings.ini"); let ala = format!("{h}/.config/kitty/kitty.conf");
+    let ui = re(r"(?m)^gtk-font-name=(.+?) (\d+)$").captures(&rd(&gtk3)).map(|m| (m[1].to_string(), m[2].parse::<i64>().unwrap_or(11))).unwrap_or(("Maple Mono".into(), 11));
+    let mono = re(r"(?m)^font_family\s+(.+)$").captures(&rd(&ala)).map(|m| m[1].trim().to_string()).unwrap_or("Maple Mono".into());
+    let msz = re(r"(?m)^font_size\s+([\d.]+)").captures(&rd(&ala)).and_then(|m| m[1].parse::<f64>().ok()).unwrap_or(11.0) as i64;
+    let st = Rc::new(RefCell::new((ui.0, ui.1, mono, msz)));
+    let apply = { let st = st.clone(); move || { let st = st.clone(); later("fonts", 800, move || { let s = st.borrow().clone(); apply_fonts(&s.0, s.1, &s.2, s.3) }); } };
+    let fbtn = |is_ui: bool| { let b = gtk::FontDialogButton::new(Some(gtk::FontDialog::new())); b.set_valign(gtk::Align::Center); b.set_level(gtk::FontLevel::Family);
+        b.set_font_desc(&gtk::pango::FontDescription::from_string(&(if is_ui { st.borrow().0.clone() } else { st.borrow().2.clone() })));
+        let (st, apply) = (st.clone(), apply.clone()); b.connect_font_desc_notify(move |x| { if !ready() { return; } let fam = x.font_desc().and_then(|d| d.family().map(|f| f.to_string())).unwrap_or_default(); if fam.is_empty() { return; } { let mut s = st.borrow_mut(); if is_ui { s.0 = fam } else { s.2 = fam } } apply(); }); b };
+    let frow = |title: &str, sub: &str, is_ui: bool| { let r = ar(title, Some(sub)); r.add_suffix(&fbtn(is_ui)); w(&r) };
+    let srow = |title: &str, is_ui: bool, lo: f64, hi: f64| { let (st2, ap) = (st.clone(), apply.clone()); let v = if is_ui { st.borrow().1 } else { st.borrow().3 } as f64; let r = adw::SpinRow::with_range(lo, hi, 1.0); r.set_title(title); r.set_value(v);
+        r.connect_value_notify(move |x| { if !ready() { return; } { let mut s = st2.borrow_mut(); if is_ui { s.1 = x.value() as i64 } else { s.3 = x.value() as i64 } } ap(); }); w(&r) };
+    page(&[group("Interface font", Some("Menus, bar, notifications and apps"), &[&frow("Font", "Used everywhere in the interface", true), &srow("Size", true, 8.0, 20.0)]),
+           group("Monospace font", Some("Terminal and code"), &[&frow("Font", "Used by the terminal and fixed-width text", false), &srow("Size", false, 8.0, 24.0)]),
+           group("", None, &[&w(&ar("Icons keep working", Some(&format!("{FALLBACK} stays as the fallback for bar and menu icons"))))])])
+}
+fn apply_fonts(ui: &str, ui_sz: i64, mono: &str, mono_sz: i64) {
+    let h = home();
+    for f in [format!("{h}/.config/gtk-3.0/settings.ini"), format!("{h}/.config/gtk-4.0/settings.ini")] { if std::path::Path::new(&f).exists() { write_file(&f, &rep(&rd(&f), &re(r"(?m)^gtk-font-name=.*$"), |_| format!("gtk-font-name={ui} {ui_sz}"))); } }
+    for (k, fam, sz) in [("font-name", ui, ui_sz), ("document-font-name", ui, ui_sz), ("monospace-font-name", mono, mono_sz)] { run(&["gsettings", "set", "org.gnome.desktop.interface", k, &format!("{fam} {sz}")]); }
+    let alias = |n: &str, fam: &str| format!("  <alias binding=\"same\"><family>{n}</family><prefer><family>{fam}</family><family>{FALLBACK}</family></prefer></alias>\n");
+    let fcf = format!("{h}/.config/fontconfig/conf.d/60-maple-mono.conf"); let _ = std::fs::create_dir_all(format!("{h}/.config/fontconfig/conf.d"));
+    let _ = std::fs::write(&fcf, format!("<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\">\n<fontconfig>\n{}{}</fontconfig>\n", alias("monospace", mono), ["sans-serif", "serif", "system-ui"].iter().map(|n| alias(n, ui)).collect::<String>()));
+    run(&["fc-cache", "-f"]);
+    let kc = format!("{h}/.config/kitty/kitty.conf");
+    if std::path::Path::new(&kc).exists() { let t = rep(&rd(&kc), &re(r"(?m)^font_family .*$"), |_| format!("font_family      {mono}")); write_file(&kc, &rep(&t, &re(r"(?m)^font_size .*$"), |_| format!("font_size        {mono_sz}.0"))); run(&["pkill", "-USR1", "kitty"]); }
+    let css = rd(&bar_css()); write_file(&bar_css(), &rep(&css, &re(&format!(r#"font-family: "[^"]*", "{}"; font-size: \d+px;"#, esc(FALLBACK))), |_| format!("font-family: \"{ui}\", \"{FALLBACK}\"; font-size: {}px;", (ui_sz + 1).max(9))));
+    let mako = format!("{h}/.config/mako/config"); if std::path::Path::new(&mako).exists() { write_file(&mako, &rep(&rd(&mako), &re(r"(?m)^font=.*$"), |_| format!("font={ui} {}", (ui_sz - 1).max(8)))); run(&["makoctl", "reload"]); }
+    let fz = format!("{h}/.config/fuzzel/fuzzel.ini"); let size = re(r"size=(\d+)").captures(&ini_get(&fz, "main", "font", "x:size=14")).map(|m| m[1].to_string()).unwrap_or("14".into());
+    ini_set(&fz, "main", "font", &format!("{ui}:size={size}, {FALLBACK}:size={size}"));
+    toast("Fonts applied. Reopen apps to see them");
+}
+
+// ---------- App launcher (built-in Rust launcher) ----------
+pub fn launcher_page() -> gtk::Widget {
+    let h = home(); let fz = format!("{h}/.config/fuzzel/fuzzel.ini"); // settings file shared with the launcher
+    let g1 = group("App launcher", Some("Opens with Super+Space or Super+D"), &[&w(&action_row("Try it", Some("Open the launcher now"), "Open", || spawn(&["rslauncher"])))]);
+    let fzg = { let fz = fz.clone(); move |k: &str, d: &str| ini_get(&fz, "main", k, d) };
+    // (key, title, sub, lo, hi, default, section)
+    let spec: [(&str, &str, Option<&str>, f64, f64, &str, &str); 8] = [("width", "Width", Some("In characters"), 20.0, 90.0, "46", "main"), ("lines", "Visible results", Some("How many rows are shown"), 3.0, 15.0, "7", "main"), ("line-height", "Row height", Some("In pixels"), 16.0, 60.0, "34", "main"),
+        ("size", "Text size", None, 8.0, 28.0, "14", "main"), ("radius", "Corner roundness", Some("In pixels"), 0.0, 40.0, "18", "border"), ("inner-pad", "Row padding", None, 0.0, 30.0, "10", "main"), ("horizontal-pad", "Side padding", None, 0.0, 60.0, "20", "main"), ("vertical-pad", "Top and bottom padding", None, 0.0, 60.0, "16", "main")];
+    let spins: Rc<RefCell<Vec<(String, adw::SpinRow)>>> = Rc::new(RefCell::new(vec![])); let mut ctrl: Vec<gtk::Widget> = vec![];
+    for (key, title, sub, lo, hi, d, sec) in spec {
+        let v = if key == "size" { re(r"size=(\d+)").captures(&fzg("font", "x:size=14")).and_then(|m| m[1].parse().ok()).unwrap_or(14.0) } else { ini_get(&fz, sec, key, d).parse::<f64>().unwrap_or(d.parse().unwrap()) };
+        let fz2 = fz.clone(); let r = spin_row(title, sub, lo, hi, 1.0, 0, v, move |v| { let v = v as i64;
+            if key == "size" { let f = ini_get(&fz2, "main", "font", "Maple Mono:size=14"); ini_set(&fz2, "main", "font", &rep(&f, &re(r"size=\d+"), |_| format!("size={v}"))); } else { ini_set(&fz2, sec, key, &v.to_string()); } toast("Saved"); });
+        spins.borrow_mut().push((key.to_string(), r.clone())); ctrl.push(w(&r));
+    }
+    let icons = { let fz2 = fz.clone(); switch_row("App icons", Some("Hide them for a denser list"), fzg("icons-enabled", "yes") != "no", move |on| { ini_set(&fz2, "main", "icons-enabled", if on { "yes" } else { "no" }); toast("Saved"); }) };
+    let anchor = fzg("anchor", "top"); let pos = { let fz2 = fz.clone(); combo_row("Position", Some("Where the launcher appears"), &["Top", "Center", "Bottom"], match anchor.as_str() { "center" => 1, "bottom" => 2, _ => 0 }, move |i| { ini_set(&fz2, "main", "anchor", ["top", "center", "bottom"][i as usize]); toast("Saved"); }) };
+    let presets: [(&str, [i64; 8], bool); 3] = [("Compact", [30, 6, 24, 12, 12, 4, 14, 10], false), ("Comfortable", [46, 7, 34, 14, 18, 10, 20, 16], true), ("Large", [56, 9, 40, 16, 22, 12, 26, 20], true)];
+    let pre = { let (spins, icons) = (spins.clone(), icons.clone()); combo_row("Size preset", Some("Pick a starting point, then fine-tune below"), &["Custom", "Compact", "Comfortable", "Large"], 0, move |i| { if i == 0 { return; } let (_, vals, ic) = &presets[i as usize - 1]; icons.set_active(*ic); for (n, (_, sp)) in spins.borrow().iter().enumerate() { sp.set_value(vals[n] as f64); } }) };
+    let g2 = group("Look", Some("Transparency is under Glass."), &[&w(&pre), &w(&pos), &w(&icons)]);
+    let g3 = group("Fine-tune", None, &ctrl.iter().collect::<Vec<_>>());
+    page(&[g1, g2, g3])
+}

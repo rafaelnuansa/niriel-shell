@@ -1,0 +1,46 @@
+{
+  "layer": "top",
+  "position": "top",
+  "height": 28,
+  "reload_style_on_change": true,
+  "spacing": 8,
+  "modules-left": ["custom/distro", "niri/workspaces", "niri/window"],
+  "modules-center": ["clock", "idle_inhibitor"],
+  "modules-right": ["tray", "bluetooth", "network", "cpu", "memory", "pulseaudio", "custom/battery", "custom/power"],
+  "idle_inhibitor": { "format": "{icon}", "format-icons": { "activated": "󰅶", "deactivated": "󰿆" }, "tooltip-format-activated": "Screen stays on", "tooltip-format-deactivated": "Screen can sleep" },
+  "temperature": { "format": "󰔏 {temperatureC}°C", "critical-threshold": 85, "tooltip": false },
+  "custom/distro": { "format": "", "tooltip-format": "Applications", "on-click": "launcher", "on-click-right": "wbmenu power" },
+  "niri/workspaces": { "format": "{icon}", "format-icons": { "default": "○", "active": "●", "focused": "●" } },
+  "niri/window": { "max-length": 60 },
+  "clock": {
+    "on-click": "wbmenu clock", "format": "{:%a %d %b  %H:%M}", "tooltip-format": "{:%A, %d %B %Y}" },
+  "tray": { "spacing": 8, "ignore-list": ["Network", "blueman", "nm-applet", "blueman-tray"] },
+  "pulseaudio": {
+    "format": "{icon}",
+    "format-muted": "󰝟",
+    "format-icons": { "default": ["󰕿", "󰖀", "󰕾"] },
+    "on-click": "wbmenu volume",
+    "on-click-right": "pavucontrol",
+    "scroll-step": 3,
+    "on-click-middle": "pamixer -t",
+    "tooltip-format": "{desc} · {volume}%"
+  },
+  "backlight": { "format": "󰃠 {percent}%", "on-scroll-up": "brightnessctl -c backlight set +5%", "on-scroll-down": "brightnessctl -c backlight set 5%-", "tooltip": false },
+  "bluetooth": { "format": "󰂯", "format-off": "󰂲", "format-connected": "󰂱 {num_connections}", "tooltip-format-connected": "{device_enumerate}", "on-click": "blueman-manager" },
+  "network": {
+    "format-wifi": "󰖩", "tooltip-format-wifi": "{essid} · {signalStrength}%",
+    "format-ethernet": "󰈀", "tooltip-format-ethernet": "{ipaddr}",
+    "format-disconnected": "󰖪",
+    "on-click": "wbmenu network",
+    "on-click-right": "nm-connection-editor"
+  },
+  "cpu": { "format": "󰻠 {usage}%", "interval": 5, "on-click": "alacritty -e btop" },
+  "memory": { "format": "󰍛 {percentage}%", "interval": 10, "tooltip-format": "{used:0.1f} / {total:0.1f} GiB", "on-click": "alacritty -e btop" },
+  "custom/battery": {
+    "exec": "~/.config/waybar/battery.sh",
+    "return-type": "json",
+    "interval": 10,
+    "on-click": "wbmenu battery"
+  },
+  "custom/power": { "format": "󰐥", "tooltip": false, "on-click": "wbmenu power" }
+}

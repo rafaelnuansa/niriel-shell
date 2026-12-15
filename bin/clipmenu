@@ -1,0 +1,2 @@
+#!/bin/sh
+cliphist list | launcher dmenu | cliphist decode | wl-copy

@@ -1,0 +1,3 @@
+#!/bin/sh
+# App launcher (native Rust). usage: launcher [dmenu]
+exec rslauncher "$@"
