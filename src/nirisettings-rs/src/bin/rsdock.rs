@@ -85,21 +85,40 @@ fn menu_for(it: &Rc<Item>, c: &Rc<Cfg>) -> gtk::Menu {
     if it.app.is_some() { add(if pinned { "Remove from dock" } else { "Keep in dock" }, Box::new(move || { let mut p = pins.clone(); if pinned { p.retain(|x| *x != key); } else { p.push(key.clone()); } set_pinned(p); })); }
     m.show_all(); m
 }
+const MAXS: f64 = 1.7; // icon scale right under the pointer
+/// Magnify state: icons are scaled from one cached large pixbuf, easing towards a target that falls off like a bell curve around the pointer.
+struct Mag { items: Vec<(gtk::Image, gdk_pixbuf::Pixbuf, gtk::EventBox)>, cur: Vec<f64>, tgt: Vec<f64>, last: Vec<i32>, centers: Vec<f64>, running: bool }
+fn icon_pixbuf(app: &Option<gio::AppInfo>, px: i32) -> Option<gdk_pixbuf::Pixbuf> {
+    let th = gtk::IconTheme::default()?; let f = gtk::IconLookupFlags::FORCE_SIZE;
+    app.as_ref().and_then(|a| a.icon()).and_then(|ic| th.lookup_by_gicon(&ic, px, f)).and_then(|i| i.load_icon().ok()).or_else(|| th.load_icon("application-x-executable", px, f).ok().flatten())
+}
+fn kick(st: &Rc<RefCell<Mag>>, size: f64) {
+    if st.borrow().running { return; } st.borrow_mut().running = true; let st = st.clone();
+    glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+        let mut m = st.borrow_mut(); let mut moving = false;
+        for i in 0..m.items.len() {
+            let d = m.tgt[i] - m.cur[i]; if d.abs() > 0.004 { m.cur[i] += d * 0.35; moving = true; } else { m.cur[i] = m.tgt[i]; }
+            let px = (size * m.cur[i]).round() as i32; if px != m.last[i] { m.last[i] = px; if let Some(p) = m.items[i].1.scale_simple(px, px, gdk_pixbuf::InterpType::Bilinear) { m.items[i].0.set_from_pixbuf(Some(&p)); } }
+        }
+        if moving { glib::ControlFlow::Continue } else { m.running = false; glib::ControlFlow::Break } });
+}
 fn build(win: &gtk::Window, c: &Rc<Cfg>, wins: &[(u64, String, bool, String)]) {
     if let Some(ch) = win.child() { win.remove(&ch); }
     let vertical = c.pos != "bottom"; let dock = gtk::Box::new(if vertical { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal }, 6); let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0); bar.set_widget_name("dock"); let panel = c.style == "panel"; // panel: edge to edge, items centred, no magnify (it would resize the window)
     if panel { if vertical { dock.set_valign(gtk::Align::Center); } else { dock.set_halign(gtk::Align::Center); } } bar.pack_start(&dock, true, true, 0);
-    let outer = gtk::Box::new(gtk::Orientation::Horizontal, 0); let pad = if panel { 0 } else { (c.size as f64 * 0.35) as i32 }; // headroom so magnified icons do not clip
+    let outer = gtk::Box::new(gtk::Orientation::Horizontal, 0); let mag = c.magnify && !panel;
+    let pad = if panel || mag { 0 } else { (c.size as f64 * 0.35) as i32 };
+    let st = Rc::new(RefCell::new(Mag { items: vec![], cur: vec![], tgt: vec![], last: vec![], centers: vec![], running: false }));
     for it in items(c, wins) {
         let it = Rc::new(it); let eb = gtk::EventBox::new(); eb.style_context().add_class("item"); eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::ENTER_NOTIFY_MASK | gdk::EventMask::LEAVE_NOTIFY_MASK);
         let col = gtk::Box::new(if vertical { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical }, 2);
         let img = gtk::Image::new();
-        match it.app.as_ref().and_then(|a| a.icon()) { Some(ic) => img.set_from_gicon(&ic, gtk::IconSize::Dialog), None => img.set_from_icon_name(Some("application-x-executable"), gtk::IconSize::Dialog) }
-        img.set_pixel_size(c.size); col.pack_start(&img, false, false, 0);
+        match (mag, icon_pixbuf(&it.app, (c.size as f64 * MAXS).ceil() as i32)) {
+            (true, Some(pb)) => { if let Some(p) = pb.scale_simple(c.size, c.size, gdk_pixbuf::InterpType::Bilinear) { img.set_from_pixbuf(Some(&p)); } let mut m = st.borrow_mut(); m.items.push((img.clone(), pb, eb.clone())); m.cur.push(1.0); m.tgt.push(1.0); m.last.push(c.size); }
+            _ => { match it.app.as_ref().and_then(|a| a.icon()) { Some(ic) => img.set_from_gicon(&ic, gtk::IconSize::Dialog), None => img.set_from_icon_name(Some("application-x-executable"), gtk::IconSize::Dialog) } img.set_pixel_size(c.size); } } col.pack_start(&img, false, false, 0);
         let dot = gtk::Label::new(Some("●")); let dc = dot.style_context(); dc.add_class("dot"); let ec = eb.style_context(); if it.wins.is_empty() { dc.add_class("off"); } else { ec.add_class("run"); } if it.wins.iter().any(|w| w.1) { dc.add_class("focus"); ec.add_class("focus"); }
         col.pack_start(&dot, false, false, 0); eb.add(&col);
         if let Some(a) = &it.app { eb.set_tooltip_text(Some(a.name().as_str())); } else { eb.set_tooltip_text(Some(&it.key)); }
-        if c.magnify && !panel { let (i1, i2, s) = (img.clone(), img.clone(), c.size); eb.connect_enter_notify_event(move |_, _| { i1.set_pixel_size((s as f64 * 1.3) as i32); glib::Propagation::Proceed }); eb.connect_leave_notify_event(move |_, _| { i2.set_pixel_size(s); glib::Propagation::Proceed }); }
         let (it2, c2) = (it.clone(), c.clone());
         eb.connect_button_press_event(move |w, e| {
             if e.button() == 1 {
@@ -109,8 +128,21 @@ fn build(win: &gtk::Window, c: &Rc<Cfg>, wins: &[(u64, String, bool, String)]) {
             glib::Propagation::Stop });
         dock.pack_start(&eb, false, false, 0);
     }
+    let ev = gtk::EventBox::new(); ev.add_events(gdk::EventMask::POINTER_MOTION_MASK | gdk::EventMask::LEAVE_NOTIFY_MASK); ev.set_visible_window(false);
+    if mag { // fixed-size surface so the window never resizes (and moves under the pointer) while icons grow
+        let n = st.borrow().items.len() as i32; let slot = c.size + 14; let (len, cross) = (n * slot + 24 + (c.size as f64 * 2.2) as i32, (c.size as f64 * MAXS) as i32 + 44);
+        if vertical { outer.set_size_request(cross, len); bar.set_valign(gtk::Align::Center); bar.set_halign(if c.pos == "right" { gtk::Align::End } else { gtk::Align::Start }); } else { outer.set_size_request(len, cross); bar.set_halign(gtk::Align::Center); bar.set_valign(gtk::Align::End); }
+        let (st1, ev1, size) = (st.clone(), ev.clone(), c.size as f64); let (slot, vert) = (slot as f64, vertical);
+        ev.connect_motion_notify_event(move |_, e| {
+            let (x, y) = e.position(); let p = if vert { y } else { x }; { let mut m = st1.borrow_mut();
+                if m.centers.is_empty() { let cs: Vec<f64> = m.items.iter().map(|i| i.2.translate_coordinates(&ev1, i.2.allocated_width() / 2, i.2.allocated_height() / 2).map(|(cx, cy)| if vert { cy } else { cx } as f64).unwrap_or(0.0)).collect(); m.centers = cs; }
+                for i in 0..m.items.len() { let d = (p - m.centers[i]).abs() / slot; m.tgt[i] = 1.0 + (MAXS - 1.0) * (-d * d / (2.0 * 1.1 * 1.1)).exp(); } }
+            kick(&st1, size); glib::Propagation::Proceed });
+        let (st2, size) = (st.clone(), c.size as f64);
+        ev.connect_leave_notify_event(move |_, e| { if e.detail() != gdk::NotifyType::Inferior { for t in st2.borrow_mut().tgt.iter_mut() { *t = 1.0; } kick(&st2, size); } glib::Propagation::Proceed });
+    }
     if vertical { outer.set_border_width(0); outer.set_margin_start(pad); outer.set_margin_end(pad); } else { outer.set_margin_top(pad); }
-    outer.pack_start(&bar, true, true, 0); win.add(&outer); win.show_all();
+    outer.pack_start(&bar, true, true, 0); ev.add(&outer); win.add(&ev); win.show_all();
 }
 
 fn main() {
