@@ -485,7 +485,7 @@ dependencies = [
 
 [[package]]
 name = "nirisettings"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "gio-unix",
  "gtk4",

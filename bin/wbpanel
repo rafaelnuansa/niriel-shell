@@ -594,6 +594,12 @@ def open_anim(win, which, gaps, mode="dropdown"):
     GLib.timeout_add(16, tick)
 
 def main():
+    at = None  # "--at X": screen x of the clicked bar widget, so the popup opens right under it
+    if "--at" in sys.argv:
+        i = sys.argv.index("--at")
+        try: at = int(sys.argv[i + 1])
+        except (IndexError, ValueError): pass
+        del sys.argv[i:i + 2]
     which = sys.argv[1] if len(sys.argv) > 1 else "power"
     if which not in ("clock", "volume", "network", "bluetooth", "battery", "resources", "wallpaper", "power", "display", "displayctl", "iconpick", "ai"): sys.exit(__doc__)
     # calling again closes the open panel; asking for a different one swaps them (the pid file holds "pid name")
@@ -635,6 +641,9 @@ def main():
     inner = {"clock": lambda: clock(), "volume": lambda: volume(Gtk.main_quit), "network": lambda: network(Gtk.main_quit),
              "battery": lambda: battery(Gtk.main_quit), "resources": lambda: resources(Gtk.main_quit), "ai": lambda: ai(Gtk.main_quit), "wallpaper": lambda: wallpaper(Gtk.main_quit), "iconpick": lambda: iconpick(Gtk.main_quit, sys.argv[2] if len(sys.argv) > 2 else "custom/distro"), "bluetooth": lambda: bluetooth(Gtk.main_quit), "displayctl": lambda: displayctl(Gtk.main_quit), "display": lambda: display(Gtk.main_quit), "power": lambda: power(Gtk.main_quit)}[which]()
     card = Gtk.Box(); card.set_name("card"); card.set_size_request(-1 if which == "wallpaper" else 400 if which in ("resources", "ai") else 780 if which == "power" else 580 if which == "display" else 340 if which in ("network", "bluetooth", "iconpick") else 300, -1); card.pack_start(inner, True, True, 0)
+    if at is not None and mode in ("dropdown", "floating") and which not in SPECIAL:
+        card.show_all(); cw = card.get_preferred_width()[1]; sw = Gdk.Display.get_default().get_monitor(0).get_geometry().width
+        LS.set_anchor(win, LS.Edge.RIGHT, False); LS.set_anchor(win, LS.Edge.LEFT, True); LS.set_margin(win, LS.Edge.LEFT, int(max(gaps, min(at - cw / 2, sw - cw - gaps))))
     win.add(card); win.show_all()
     open_anim(win, which, gaps, mode)
     try: Gtk.main()

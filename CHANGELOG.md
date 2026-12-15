@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.2
+- Popups open right under the bar widget that was clicked (dropdown and floating modes; offcanvas and centered keep their place).
+- AI usage and Resources text now share the font, size and weight of the other bar widgets.
+
 ## 2.6.1
 - Bar: wider gap between the AI and Resources icons and their text; the active effect now uses the Widget corner roundness setting and keeps its look while hovered, so Widget look, Hover effect and Active effect belong together.
 

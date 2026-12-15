@@ -112,6 +112,7 @@ fn draw_battery(w: &gtk::DrawingArea, cr: &gtk::cairo::Context, height: i32, (pc
     cr.save().ok(); cr.rectangle(0.0, 0.0, 2.2 + fw, 100.0); cr.clip(); cr.set_source_rgb(0.08, 0.07, 0.09); cr.move_to(tx, ty); let _ = cr.show_text(&t); cr.restore().ok();
     cr.save().ok(); cr.rectangle(2.2 + fw, 0.0, 100.0, 100.0); cr.clip(); cr.set_source_rgb(cr_, cg, cb); cr.move_to(tx, ty); let _ = cr.show_text(&t); cr.restore().ok();
 }
+thread_local! { static MARGIN_LEFT: Cell<i32> = Cell::new(0); }
 thread_local! { static ACTIVE: RefCell<Option<glib::WeakRef<gtk::Widget>>> = RefCell::new(None); static GEN: Cell<u64> = Cell::new(0); }
 fn clear_active() { if let Some(w) = ACTIVE.with(|a| a.borrow_mut().take()).and_then(|w| w.upgrade()) { w.remove_css_class("active"); } }
 /// Mark the module "active" while the popup it opened (wbpanel / control center) is still on screen. Only one module is ever active:
@@ -146,7 +147,11 @@ fn module_box(id: &str, conf: &Value) -> (gtk::Box, gtk::Label) {
     let conf2 = conf.clone(); let g = gtk::GestureClick::new(); g.set_button(0);
     g.connect_pressed(move |g, _, _, _| {
         let key = match g.current_button() { 1 => "on-click", 2 => "on-click-middle", 3 => "on-click-right", _ => "" };
-        if let Some(c) = conf2.get(key).and_then(|v| v.as_str()) { spawn(c); if let Some(w) = g.widget() { track_open(&w, c); } }
+        if let Some(c) = conf2.get(key).and_then(|v| v.as_str()) {
+            // popups open right under the widget that was clicked: pass its horizontal centre (screen pixels)
+            let at = g.widget().and_then(|w| { let root = w.root()?.upcast::<gtk::Widget>(); let b = w.compute_bounds(&root)?; Some((b.x() + b.width() / 2.0) as i32 + MARGIN_LEFT.with(|m| m.get())) });
+            match at { Some(x) if c.starts_with("wbpanel ") && !c.contains("--at") => spawn(&format!("{c} --at {x}")), _ => spawn(c) }
+            if let Some(w) = g.widget() { track_open(&w, c); } }
     }); hb.add_controller(g);
     let conf3 = conf.clone(); let is_vol = base == "pulseaudio";
     let sc = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
@@ -467,7 +472,7 @@ fn main() {
     for e in [if bar_bottom() { Edge::Bottom } else { Edge::Top }, Edge::Left, Edge::Right] { win.set_anchor(e, true); }
     win.auto_exclusive_zone_enable();
     for (e, k) in [(Edge::Top, "margin-top"), (Edge::Right, "margin-right"), (Edge::Bottom, "margin-bottom"), (Edge::Left, "margin-left")] { win.set_margin(e, cfg[k].as_i64().unwrap_or(0) as i32); }
-    win.set_default_size(-1, cfg["height"].as_i64().unwrap_or(26) as i32);
+    win.set_default_size(-1, cfg["height"].as_i64().unwrap_or(26) as i32); MARGIN_LEFT.with(|m| m.set(cfg["margin-left"].as_i64().unwrap_or(0) as i32));
     let sp = cfg["spacing"].as_i64().unwrap_or(8) as i32; let root = gtk::CenterBox::new();
     let mut parts = vec![]; let edit = std::path::Path::new(&edit_marker()).exists();
     for sec in ["left", "center", "right"] {
