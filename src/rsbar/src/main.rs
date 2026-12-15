@@ -133,7 +133,7 @@ fn track_open(w: &gtk::Widget, cmd: &str) {
 /// icon (themed mode only) + label inside a box named after the module, so style.css `#cpu {{ padding }}` applies to it
 fn module_box(id: &str, conf: &Value) -> (gtk::Box, gtk::Label) {
     let base = id.split('#').next().unwrap_or(id);
-    let hb = gtk::Box::new(gtk::Orientation::Horizontal, 4); hb.set_widget_name(&base.replace('/', "-").replace("niri-", ""));
+    let hb = gtk::Box::new(gtk::Orientation::Horizontal, 4); hb.set_widget_name(&base.replace('/', "-").replace("niri-", "")); hb.add_css_class("mod");
     let lbl = gtk::Label::new(None); lbl.set_widget_name(base);
     let img = gtk::Image::new(); img.set_visible(false); img.set_pixel_size(if base == "custom/distro" { setting("distro_size").as_i64().unwrap_or(16) as i32 } else { 16 }); img.set_widget_name("baricon");
     hb.append(&img); hb.append(&lbl);
@@ -374,7 +374,7 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
                         if apps.len() > 3 { let more = gtk::Label::new(Some(&format!("+{}", apps.len() - 3))); more.add_css_class("more"); row.append(&more); }
                         if apps.is_empty() { row.append(&gtk::Label::new(Some(if active { if ia.is_empty() { "●" } else { &ia } } else if id_.is_empty() { "○" } else { &id_ }))); }
                         b.set_child(Some(&row)); b
-                    } else { gtk::Button::with_label(&txt) }; b.set_has_frame(false); b.set_focusable(false);
+                    } else { gtk::Button::with_label(&txt) }; b.set_has_frame(false); b.set_focusable(false); b.set_valign(gtk::Align::Center); // shapes (pill, lines, numbers) are sized by CSS and centred in the bar
                     if active { b.add_css_class("active"); b.add_css_class("focused"); }
                     b.connect_clicked(move |_| spawn(&format!("niri msg action focus-workspace {idx}"))); bx2.append(&b);
                 }
@@ -391,6 +391,7 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
             let iv = conf.get("interval").and_then(|v| v.as_u64()).unwrap_or(0) as u32; let eb2 = eb.clone(); let mut prev: Vec<String> = vec![];
             let hide_empty = b != "custom/battery";
             let batt = if b == "custom/battery" { Some(setting("battery_label").as_str().unwrap_or("right").to_string()) } else { None };
+            let (sign, tint) = (setting("battery_sign").as_bool().unwrap_or(true), setting("battery_color").as_bool().unwrap_or(true));
             let gauge: Option<(gtk::DrawingArea, Rc<Cell<(i32, u8)>>)> = if batt.as_deref() == Some("inside") {
                 let st = Rc::new(Cell::new((0, 0u8))); let da = gtk::DrawingArea::new(); da.set_content_width(32); da.set_content_height(16); da.set_valign(gtk::Align::Center);
                 let st2 = st.clone(); da.set_draw_func(move |w, cr, _, h| draw_battery(w, cr, h, st2.get()));
@@ -403,10 +404,11 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
                     if let Some(mode) = &batt {
                         let mut it = txt.splitn(2, ' '); let (icon, pct) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
                         let n: i32 = pct.trim_end_matches('%').trim().parse().unwrap_or(0);
-                        let state = if cls.iter().any(|c| c == "charging") { 2u8 } else if cls.iter().any(|c| c == "critical" || c == "low") { 1 } else { 0 };
-                        match (mode.as_str(), &gauge) { ("inside", Some((da, st))) => { st.set((n, state)); da.queue_draw(); } ("left", _) => put(&l, &format!("{pct} {icon}")), ("hide", _) => put(&l, icon), _ => put(&l, &txt) }
+                        let state = if !tint { 0 } else if cls.iter().any(|c| c == "charging") { 2u8 } else if cls.iter().any(|c| c == "critical" || c == "low") { 1 } else { 0 };
+                        let pct = if sign { pct.to_string() } else { pct.trim_end_matches('%').trim().to_string() };
+                        match (mode.as_str(), &gauge) { ("inside", Some((da, st))) => { st.set((n, state)); da.queue_draw(); } ("left", _) => put(&l, &format!("{pct} {icon}")), ("hide", _) => put(&l, icon), ("percent", _) => put(&l, &pct), _ => put(&l, &format!("{icon} {pct}")) }
                     } else { put(&l, &txt); }
-                    set_classes(&eb2, &cls, &mut prev); if let Some(t) = j["tooltip"].as_str() { eb2.set_tooltip_text(Some(&t.replace("\\n", "\n"))); }
+                    set_classes(&eb2, &if batt.is_some() && !tint { vec![] } else { cls.clone() }, &mut prev); if let Some(t) = j["tooltip"].as_str() { eb2.set_tooltip_text(Some(&t.replace("\\n", "\n"))); }
                 } } else { put(&l, &out); }
                 if hide_empty { eb2.set_visible(!shown.trim().is_empty()); }
             };

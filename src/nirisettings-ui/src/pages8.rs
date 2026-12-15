@@ -131,7 +131,7 @@ pub fn overview_page() -> gtk::Widget {
     let cols = gtk::Box::builder().spacing(18).homogeneous(true).build();
     cols.append(&group("Desktop", None, &[&w(&r_win), &w(&r_ws), &w(&r_mon), &w(&theme), &w(&r_os), &w(&r_k), &w(&r_up)]));
     cols.append(&group("Quick actions", None, &[
-        &w(&switch_row("Dark mode", Some("Turn off for light mode"), !is_light(), |on| { json_set(&app_file(), "scheme", serde_json::json!(if on { "dark" } else { "light" })); crate::pages1::apply_theme(); })),
+        &crate::pages1::scheme_picker(),
         &w(&action_row("Lock the screen", None, "Lock", || spawn(&["hyprlock"]))),
         &w(&action_row("Restart the top bar", None, "Restart", crate::pages3::restart_bar)),
         &w(&action_row("Reload the niri config", Some("Checks it first, nothing happens if it is invalid"), "Reload", || { if run_ok(&["niri", "validate", "-c", &cfg()]) { toast("Config is valid, niri reloads it by itself"); } else { toast("The niri config has an error"); } }))]));

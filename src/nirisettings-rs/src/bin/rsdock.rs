@@ -18,12 +18,12 @@ fn mix(hex: &str, with: &str, t: f64) -> String {
     let (a, b) = (p(hex), p(with)); format!("#{:02x}{:02x}{:02x}", (a[0] + (b[0] - a[0]) * t) as u8, (a[1] + (b[1] - a[1]) * t) as u8, (a[2] + (b[2] - a[2]) * t) as u8)
 }
 
-struct Cfg { enabled: bool, pos: String, size: i32, magnify: bool, reserve: bool, running: bool, radius: i32, opacity: f64, style: String, pinned: Vec<String>, light: bool, accent: String }
+struct Cfg { enabled: bool, pos: String, size: i32, magnify: bool, reserve: bool, running: bool, radius: i32, opacity: f64, style: String, layer: String, hide: String, pinned: Vec<String>, light: bool, accent: String }
 fn load() -> Cfg {
     let st = settings(); let d = &st["dock"];
     let pinned = d["pinned"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_else(default_pins);
     Cfg { enabled: d["enabled"].as_bool().unwrap_or(true), pos: d["position"].as_str().unwrap_or("bottom").to_string(), size: d["size"].as_i64().unwrap_or(44) as i32, magnify: d["magnify"].as_bool().unwrap_or(true),
-        reserve: d["reserve"].as_bool().unwrap_or(false), running: d["show_running"].as_bool().unwrap_or(true), radius: d["radius"].as_i64().unwrap_or(22) as i32, opacity: d["opacity"].as_f64().unwrap_or(0.85), style: d["style"].as_str().unwrap_or("floating").to_string(), pinned,
+        reserve: d["reserve"].as_bool().unwrap_or(false), running: d["show_running"].as_bool().unwrap_or(true), radius: d["radius"].as_i64().unwrap_or(22) as i32, opacity: d["opacity"].as_f64().unwrap_or(0.85), style: d["style"].as_str().unwrap_or("floating").to_string(), layer: d["layer"].as_str().unwrap_or("above").to_string(), hide: d["hide"].as_str().unwrap_or("never").to_string(), pinned,
         light: st["scheme"].as_str() == Some("light"), accent: st["accent"].as_str().unwrap_or("#6750a4").to_string() }
 }
 fn default_pins() -> Vec<String> {
@@ -85,9 +85,16 @@ fn menu_for(it: &Rc<Item>, c: &Rc<Cfg>) -> gtk::Menu {
     if it.app.is_some() { add(if pinned { "Remove from dock" } else { "Keep in dock" }, Box::new(move || { let mut p = pins.clone(); if pinned { p.retain(|x| *x != key); } else { p.push(key.clone()); } set_pinned(p); })); }
     m.show_all(); m
 }
-const MAXS: f64 = 1.7; // icon scale right under the pointer
+/// Only the dock itself (its background and magnified icons) takes pointer input; the rest of the transparent surface lets clicks through to the windows below.
+fn set_region(win: &gtk::Window, parts: &[&gtk::Widget]) {
+    let Some(gw) = win.window() else { return };
+    let rs: Vec<(i32, i32, i32, i32)> = parts.iter().filter_map(|w| w.translate_coordinates(win, 0, 0).map(|(x, y)| (x, y, w.allocated_width(), w.allocated_height()))).collect(); if rs.is_empty() { return; }
+    let (x0, y0) = (rs.iter().map(|r| r.0).min().unwrap(), rs.iter().map(|r| r.1).min().unwrap()); let (x1, y1) = (rs.iter().map(|r| r.0 + r.2).max().unwrap(), rs.iter().map(|r| r.1 + r.3).max().unwrap());
+    gw.input_shape_combine_region(&gdk::cairo::Region::create_rectangle(&gdk::cairo::RectangleInt::new(x0, y0, (x1 - x0).max(1), (y1 - y0).max(1))), 0, 0);
+}
+const MAXS: f64 = 1.9; // icon scale right under the pointer
 /// Magnify state: icons are scaled from one cached large pixbuf, easing towards a target that falls off like a bell curve around the pointer.
-struct Mag { items: Vec<(gtk::Image, gdk_pixbuf::Pixbuf, gtk::EventBox)>, cur: Vec<f64>, tgt: Vec<f64>, last: Vec<i32>, centers: Vec<f64>, running: bool }
+struct Mag { items: Vec<(gtk::Image, gdk_pixbuf::Pixbuf, gtk::EventBox)>, cur: Vec<f64>, tgt: Vec<f64>, last: Vec<i32>, centers: Vec<f64>, running: bool, fit: Option<Rc<dyn Fn()>> }
 fn icon_pixbuf(app: &Option<gio::AppInfo>, px: i32) -> Option<gdk_pixbuf::Pixbuf> {
     let th = gtk::IconTheme::default()?; let f = gtk::IconLookupFlags::FORCE_SIZE;
     app.as_ref().and_then(|a| a.icon()).and_then(|ic| th.lookup_by_gicon(&ic, px, f)).and_then(|i| i.load_icon().ok()).or_else(|| th.load_icon("application-x-executable", px, f).ok().flatten())
@@ -100,17 +107,32 @@ fn kick(st: &Rc<RefCell<Mag>>, size: f64) {
             let d = m.tgt[i] - m.cur[i]; if d.abs() > 0.004 { m.cur[i] += d * 0.35; moving = true; } else { m.cur[i] = m.tgt[i]; }
             let px = (size * m.cur[i]).round() as i32; if px != m.last[i] { m.last[i] = px; if let Some(p) = m.items[i].1.scale_simple(px, px, gdk_pixbuf::InterpType::Bilinear) { m.items[i].0.set_from_pixbuf(Some(&p)); } }
         }
+        if let Some(f) = &m.fit { f(); }
         if moving { glib::ControlFlow::Continue } else { m.running = false; glib::ControlFlow::Break } });
+}
+/// Does a window of the active workspace reach the dock's strip of the screen? (tiled windows: roughly, when they are nearly full height)
+fn covered(c: &Cfg) -> bool {
+    let js = |a: &[&str]| { let mut v = vec!["msg", "--json"]; v.extend_from_slice(a); serde_json::from_str::<Value>(&Command::new("niri").args(v).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default()).unwrap_or(Value::Null) };
+    let ws: Vec<u64> = js(&["workspaces"]).as_array().map(|a| a.iter().filter(|w| w["is_active"].as_bool() == Some(true)).filter_map(|w| w["id"].as_u64()).collect()).unwrap_or_default();
+    let (sw, sh) = js(&["outputs"]).as_object().and_then(|o| o.values().find_map(|v| Some((v["logical"]["width"].as_f64()?, v["logical"]["height"].as_f64()?)))).unwrap_or((1920.0, 1080.0));
+    let strip = c.size as f64 + 40.0; // the dock's thickness, roughly
+    js(&["windows"]).as_array().map(|a| a.iter().any(|w| {
+        if !ws.contains(&w["workspace_id"].as_u64().unwrap_or(u64::MAX)) { return false; }
+        let (tw, th) = (w["layout"]["tile_size"][0].as_f64().unwrap_or(0.0), w["layout"]["tile_size"][1].as_f64().unwrap_or(0.0));
+        match (w["layout"]["tile_pos_in_workspace_view"][0].as_f64(), w["layout"]["tile_pos_in_workspace_view"][1].as_f64()) {
+            (Some(x), Some(y)) => match c.pos.as_str() { "left" => x < strip, "right" => x + tw > sw - strip, _ => y + th > sh - strip }, // floating window: real position
+            _ => !c.reserve && th >= sh * 0.8 }
+    })).unwrap_or(false)
 }
 fn build(win: &gtk::Window, c: &Rc<Cfg>, wins: &[(u64, String, bool, String)]) {
     if let Some(ch) = win.child() { win.remove(&ch); }
-    let vertical = c.pos != "bottom"; let dock = gtk::Box::new(if vertical { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal }, 6); let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0); bar.set_widget_name("dock"); let panel = c.style == "panel"; // panel: edge to edge, items centred, no magnify (it would resize the window)
-    if panel { if vertical { dock.set_valign(gtk::Align::Center); } else { dock.set_halign(gtk::Align::Center); } } bar.pack_start(&dock, true, true, 0);
-    let outer = gtk::Box::new(gtk::Orientation::Horizontal, 0); let mag = c.magnify && !panel;
+    let vertical = c.pos != "bottom"; let dock = gtk::Box::new(if vertical { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal }, 6); let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0); bar.set_widget_name("dock"); let panel = c.style == "panel"; let mag = c.magnify && !panel; // panel: edge to edge, items centred, no magnify (it would resize the window)
+    if panel { if vertical { dock.set_valign(gtk::Align::Center); } else { dock.set_halign(gtk::Align::Center); } } if !mag { bar.pack_start(&dock, true, true, 0); }
+    let outer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     let pad = if panel || mag { 0 } else { (c.size as f64 * 0.35) as i32 };
-    let st = Rc::new(RefCell::new(Mag { items: vec![], cur: vec![], tgt: vec![], last: vec![], centers: vec![], running: false }));
+    let st = Rc::new(RefCell::new(Mag { items: vec![], cur: vec![], tgt: vec![], last: vec![], centers: vec![], running: false, fit: None }));
     for it in items(c, wins) {
-        let it = Rc::new(it); let eb = gtk::EventBox::new(); eb.style_context().add_class("item"); eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::ENTER_NOTIFY_MASK | gdk::EventMask::LEAVE_NOTIFY_MASK);
+        let it = Rc::new(it); let eb = gtk::EventBox::new(); eb.style_context().add_class("item"); if mag { if vertical { eb.set_halign(if c.pos == "right" { gtk::Align::End } else { gtk::Align::Start }); } else { eb.set_valign(gtk::Align::End); } } eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::ENTER_NOTIFY_MASK | gdk::EventMask::LEAVE_NOTIFY_MASK);
         let col = gtk::Box::new(if vertical { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical }, 2);
         let img = gtk::Image::new();
         match (mag, icon_pixbuf(&it.app, (c.size as f64 * MAXS).ceil() as i32)) {
@@ -130,19 +152,27 @@ fn build(win: &gtk::Window, c: &Rc<Cfg>, wins: &[(u64, String, bool, String)]) {
     }
     let ev = gtk::EventBox::new(); ev.add_events(gdk::EventMask::POINTER_MOTION_MASK | gdk::EventMask::LEAVE_NOTIFY_MASK); ev.set_visible_window(false);
     if mag { // fixed-size surface so the window never resizes (and moves under the pointer) while icons grow
-        let n = st.borrow().items.len() as i32; let slot = c.size + 14; let (len, cross) = (n * slot + 24 + (c.size as f64 * 2.2) as i32, (c.size as f64 * MAXS) as i32 + 44);
-        if vertical { outer.set_size_request(cross, len); bar.set_valign(gtk::Align::Center); bar.set_halign(if c.pos == "right" { gtk::Align::End } else { gtk::Align::Start }); } else { outer.set_size_request(len, cross); bar.set_halign(gtk::Align::Center); bar.set_valign(gtk::Align::End); }
+        let n = st.borrow().items.len() as i32; let slot = c.size + 14; let (len, cross) = (n * slot + 48 + ((MAXS - 1.0) * c.size as f64 * 3.3) as i32, (c.size as f64 * MAXS) as i32 + 52);
+        if vertical { outer.set_size_request(cross, len); } else { outer.set_size_request(len, cross); }
+        // like macOS: the background keeps its height and widens, the icons grow upwards out of it
+        let (ha, va) = if vertical { (if c.pos == "right" { gtk::Align::End } else { gtk::Align::Start }, gtk::Align::Center) } else { (gtk::Align::Center, gtk::Align::End) };
+        for x in [bar.upcast_ref::<gtk::Widget>(), dock.upcast_ref()] { x.set_halign(ha); x.set_valign(va); } dock.set_margin_start(11); dock.set_margin_end(11); dock.set_margin_top(9); dock.set_margin_bottom(9);
+        let (_, nat) = dock.preferred_size(); let (rw, rh) = (nat.width, nat.height); bar.set_size_request(rw, rh);
+        let fit: Rc<dyn Fn()> = { let (bg, dk, w2) = (bar.clone(), dock.clone(), win.clone()); Rc::new(move || { let (_, n) = dk.preferred_size(); if vertical { bg.set_size_request(rw, n.height); } else { bg.set_size_request(n.width, rh); } set_region(&w2, &[bg.upcast_ref(), dk.upcast_ref()]); }) };
+        st.borrow_mut().fit = Some(fit.clone()); glib::idle_add_local_once(move || fit());
         let (st1, ev1, size) = (st.clone(), ev.clone(), c.size as f64); let (slot, vert) = (slot as f64, vertical);
         ev.connect_motion_notify_event(move |_, e| {
             let (x, y) = e.position(); let p = if vert { y } else { x }; { let mut m = st1.borrow_mut();
                 if m.centers.is_empty() { let cs: Vec<f64> = m.items.iter().map(|i| i.2.translate_coordinates(&ev1, i.2.allocated_width() / 2, i.2.allocated_height() / 2).map(|(cx, cy)| if vert { cy } else { cx } as f64).unwrap_or(0.0)).collect(); m.centers = cs; }
-                for i in 0..m.items.len() { let d = (p - m.centers[i]).abs() / slot; m.tgt[i] = 1.0 + (MAXS - 1.0) * (-d * d / (2.0 * 1.1 * 1.1)).exp(); } }
+                for i in 0..m.items.len() { let d = (p - m.centers[i]).abs() / slot; m.tgt[i] = 1.0 + (MAXS - 1.0) * (-d * d / (2.0 * 1.3 * 1.3)).exp(); } }
             kick(&st1, size); glib::Propagation::Proceed });
         let (st2, size) = (st.clone(), c.size as f64);
         ev.connect_leave_notify_event(move |_, e| { if e.detail() != gdk::NotifyType::Inferior { for t in st2.borrow_mut().tgt.iter_mut() { *t = 1.0; } kick(&st2, size); } glib::Propagation::Proceed });
     }
     if vertical { outer.set_border_width(0); outer.set_margin_start(pad); outer.set_margin_end(pad); } else { outer.set_margin_top(pad); }
-    outer.pack_start(&bar, true, true, 0); ev.add(&outer); win.add(&ev); win.show_all();
+    if mag { let ov = gtk::Overlay::new(); ov.add(&bar); ov.add_overlay(&dock); outer.pack_start(&ov, true, true, 0); }
+    else { outer.pack_start(&bar, true, true, 0); let w2 = win.clone(); glib::idle_add_local_once(move || if let Some(gw) = w2.window() { gw.input_shape_combine_region(&gdk::cairo::Region::create_rectangle(&gdk::cairo::RectangleInt::new(0, 0, w2.allocated_width().max(1), w2.allocated_height().max(1))), 0, 0); }); }
+    ev.add(&outer); win.add(&ev); win.show_all();
 }
 
 fn main() {
@@ -161,13 +191,33 @@ fn main() {
         std::thread::sleep(std::time::Duration::from_secs(2));
     });
     let seen = Rc::new(std::cell::Cell::new(u64::MAX));
-    let tick = { let (win, last, seen) = (win.clone(), last.clone(), seen.clone()); move || {
+    // auto hide: `slide` 0 = shown .. 1 = hidden; a 1px strip on the edge brings the dock back when the pointer touches it
+    let cur: Rc<RefCell<Option<Rc<Cfg>>>> = Rc::new(RefCell::new(None)); let hover = Rc::new(std::cell::Cell::new(false)); let slide = Rc::new(std::cell::Cell::new(0.0f64)); let want = Rc::new(std::cell::Cell::new(false));
+    win.add_events(gdk::EventMask::ENTER_NOTIFY_MASK | gdk::EventMask::LEAVE_NOTIFY_MASK);
+    { let h = hover.clone(); win.connect_enter_notify_event(move |_, _| { h.set(true); glib::Propagation::Proceed }); let h = hover.clone(); win.connect_leave_notify_event(move |_, e| { if e.detail() != gdk::NotifyType::Inferior { h.set(false); } glib::Propagation::Proceed }); }
+    let trig = gtk::Window::new(gtk::WindowType::Toplevel); trig.init_layer_shell(); trig.set_namespace("dock-edge"); trig.set_layer(Layer::Top); trig.set_decorated(false); trig.set_exclusive_zone(0); trig.set_default_size(1, 1); trig.set_app_paintable(true);
+    if let Some(v) = gtk::prelude::WidgetExt::screen(&trig).and_then(|s| s.rgba_visual()) { trig.set_visual(Some(&v)); }
+    trig.add_events(gdk::EventMask::ENTER_NOTIFY_MASK); { let h = hover.clone(); trig.connect_enter_notify_event(move |_, _| { h.set(true); glib::Propagation::Proceed }); }
+    {   let (win, cur, hover, slide, want, trig) = (win.clone(), cur.clone(), hover.clone(), slide.clone(), want.clone(), trig.clone()); let since = Rc::new(std::cell::Cell::new(std::time::Instant::now())); let gen = Rc::new(std::cell::Cell::new(u64::MAX)); let cov = Rc::new(std::cell::Cell::new(false));
+        glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+            let Some(c) = cur.borrow().clone() else { return glib::ControlFlow::Continue };
+            let g = NIRI_GEN.load(std::sync::atomic::Ordering::Relaxed); if c.hide == "smart" && gen.get() != g { gen.set(g); cov.set(covered(&c)); }
+            let hide_now = match c.hide.as_str() { "always" => !hover.get(), "smart" => cov.get() && !hover.get(), _ => false };
+            if !hide_now { since.set(std::time::Instant::now()); } let hidden_goal = hide_now && since.get().elapsed().as_millis() > 600; want.set(hidden_goal);
+            let (s0, goal) = (slide.get(), if hidden_goal { 1.0 } else { 0.0 }); let s1 = if (goal - s0).abs() < 0.02 { goal } else { s0 + (goal - s0) * 0.22 }; if s1 == s0 && !(c.hide == "never" && s0 != 0.0) { return glib::ControlFlow::Continue; } slide.set(s1);
+            let edge = match c.pos.as_str() { "left" => Edge::Left, "right" => Edge::Right, _ => Edge::Bottom }; let base = if c.style == "panel" { 0 } else { 8 };
+            let ext = if edge == Edge::Bottom { win.allocated_height() } else { win.allocated_width() } + 12;
+            win.set_layer_shell_margin(edge, base - (s1 * (ext + base) as f64) as i32);
+            if c.reserve { if s1 > 0.0 { win.set_exclusive_zone(0); } else { win.auto_exclusive_zone_enable(); } }
+            if s1 >= 1.0 { trig.set_anchor(edge, true); if edge == Edge::Bottom { trig.set_anchor(Edge::Left, true); trig.set_anchor(Edge::Right, true); } else { trig.set_anchor(Edge::Top, true); trig.set_anchor(Edge::Bottom, true); } trig.show_all(); } else { trig.hide(); }
+            glib::ControlFlow::Continue }); }
+    let tick = { let (win, last, seen, cur) = (win.clone(), last.clone(), seen.clone(), cur.clone()); move || {
         let mt = mtime(); let g = NIRI_GEN.load(std::sync::atomic::Ordering::Relaxed); // niri is asked only when it reported a change (or the settings file changed)
         if seen.get() == g && last.borrow().0 == mt { return glib::ControlFlow::Continue; } seen.set(g);
         let w = windows(); let snap = format!("{:?}", w);
         if last.borrow().0 == mt && last.borrow().1 == snap { return glib::ControlFlow::Continue; } let cfg_changed = last.borrow().0 != mt; *last.borrow_mut() = (mt, snap);
-        let c = Rc::new(load()); if !c.enabled { gtk::main_quit(); return glib::ControlFlow::Break; }
-        if cfg_changed { let _ = prov.load_from_data(css(&c).as_bytes());
+        let c = Rc::new(load()); if !c.enabled { gtk::main_quit(); return glib::ControlFlow::Break; } *cur.borrow_mut() = Some(c.clone());
+        if cfg_changed { let _ = prov.load_from_data(css(&c).as_bytes()); win.set_layer(if c.layer == "below" { Layer::Bottom } else { Layer::Top });
             for e in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] { win.set_anchor(e, false); }
             let edge = match c.pos.as_str() { "left" => Edge::Left, "right" => Edge::Right, _ => Edge::Bottom }; win.set_anchor(edge, true);
             for e in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] { win.set_layer_shell_margin(e, 0); }

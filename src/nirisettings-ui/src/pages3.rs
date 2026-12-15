@@ -7,6 +7,8 @@ use adw::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// re-write the workspace block of the bar CSS (used after an update changed how the styles are drawn)
+pub fn apply_ws() { ws_write(&ws_read()); }
 pub fn restart_bar() { spawn(&["bar-run"]); }
 const WIDGETS: &[(&str, &str, &str)] = &[("custom/distro", "App launcher", "Logo button that opens the app menu"), ("niri/workspaces", "Workspaces", "Dots showing your workspaces"), ("niri/window", "Window title", "Name of the focused window"),
     ("clock", "Clock", "Date and time"), ("custom/display", "Display", "Quick brightness, scale and screen modes"), ("tray", "System tray", "Icons of background apps"), ("bluetooth", "Bluetooth", ""), ("pulseaudio", "Volume", ""), ("backlight", "Brightness", "Screen brightness, scroll to change"),
@@ -53,12 +55,13 @@ fn bar_height() -> i64 { re(r#""height": (\d+)"#).captures(&rd(&bar_cfg())).and_
 fn ws_css(d: &Ws) -> String {
     let (s, sa, g, c) = (d.size, d.sa.max(1), d.gap, &d.color); let h = g as f64 / 2.0; let mm = ((bar_height() - s) / 2).max(0);
     let tr = match d.anim.as_str() { "none" => "none", "bouncy" => "all .4s cubic-bezier(.34,1.56,.64,1)", _ => "all .25s ease" };
-    let base = format!("#workspaces button {{ background: transparent; color: #cac4d0; border: none; border-radius: 999px; margin: 0 {h}px; padding: 0 {h}px; min-height: 0; min-width: 0; transition: {tr}; box-shadow: none; font-size: {s}px; }}\n#workspaces button:hover {{ background: transparent; color: #ffffff; }}\n#workspaces button label {{ font-size: inherit; }}\n");
+    let base = format!("#workspaces button {{ background: transparent; color: #cac4d0; border: none; border-radius: 999px; margin: 0 {h}px; padding: 0; min-height: 0; min-width: 0; transition: {tr}; box-shadow: none; font-size: {s}px; }}\n#workspaces button:hover {{ background: transparent; color: #ffffff; }}\n#workspaces button label {{ font-size: inherit; }}\n");
+    let hmax = (bar_height() - 8).max(6); let (sh, sw) = (s.min(hmax), sa.min(hmax)); // shapes are centred in the bar and never taller than it
     let extra = match d.style.as_str() {
-        "pill" => format!("#workspaces button {{ font-size: 1px; padding: 0 {}px; margin: {mm}px {h}px; background: rgba(230,224,233,.4); }}\n#workspaces button.active, #workspaces button.focused {{ padding: 0 {}px; background: {c}; }}\n", s / 2, (sa as f64 * 1.5) as i64),
-        "numbers" => format!("#workspaces button {{ font-size: {}px; padding: 0 {}px; margin: 3px {h}px; }}\n#workspaces button.active, #workspaces button.focused {{ background: {c}; color: #1d1b20; font-weight: bold; font-size: {}px; }}\n", s + 2, s - 2, sa + 2),
-        "apps" => format!("#workspaces button {{ font-size: {s}px; padding: 2px 7px; margin: 3px {h}px; border-radius: 12px; }}\n#workspaces button image {{ opacity: .6; }}\n#workspaces button.active, #workspaces button.focused {{ background: alpha({c}, 0.28); }}\n#workspaces button.active image, #workspaces button.focused image {{ opacity: 1; }}\n#workspaces button .more {{ font-size: 10px; }}\n"),
-        "lines" => format!("#workspaces button {{ font-size: 1px; border-radius: 0; padding: 0 {s}px; margin: 0 {h}px; box-shadow: inset 0 -3px rgba(230,224,233,.45); }}\n#workspaces button.active, #workspaces button.focused {{ padding: 0 {}px; box-shadow: inset 0 -3px {c}; }}\n", (sa as f64 * 1.8) as i64),
+        "pill" => format!("#workspaces button {{ font-size: 1px; padding: 0; min-width: {sh}px; min-height: {sh}px; margin: 0 {h}px; background: rgba(230,224,233,.35); }}\n#workspaces button.active, #workspaces button.focused {{ min-width: {}px; background: {c}; }}\n", (sw as f64 * 2.4) as i64),
+        "numbers" => format!("#workspaces button {{ font-size: {}px; padding: 0; min-width: {}px; min-height: {}px; margin: 0 {h}px; }}\n#workspaces button.active, #workspaces button.focused {{ background: {c}; color: #1d1b20; font-weight: bold; }}\n", (sh as f64 * 0.62).max(9.0) as i64, (sh as f64 * 1.15) as i64, (sh as f64 * 1.15) as i64),
+        "apps" => format!("#workspaces button {{ font-size: {s}px; padding: 2px 7px; margin: 0 {h}px; border-radius: 12px; }}\n#workspaces button image {{ opacity: .6; }}\n#workspaces button.active, #workspaces button.focused {{ background: alpha({c}, 0.28); }}\n#workspaces button.active image, #workspaces button.focused image {{ opacity: 1; }}\n#workspaces button .more {{ font-size: 10px; }}\n"),
+        "lines" => format!("#workspaces button {{ font-size: 1px; padding: 0; border-radius: 2px; min-height: 4px; min-width: {}px; margin: 0 {h}px; background: rgba(230,224,233,.35); }}\n#workspaces button.active, #workspaces button.focused {{ min-width: {}px; background: {c}; }}\n", (sh as f64 * 1.6) as i64, (sw as f64 * 2.6) as i64),
         _ => format!("#workspaces button.active, #workspaces button.focused {{ color: {c}; font-size: {sa}px; }}\n") };
     format!("/* ws: style={} size={s} sa={sa} gap={g} anim={} color={c} ia={} ib={} */\n{base}{extra}", d.style, d.anim, d.ia, d.ib)
 }
@@ -67,6 +70,16 @@ fn ws_write(d: &Ws) {
     write_file(&bar_css(), &format!("{}\n\n/* ws-begin */\n{}/* ws-end */\n", css.trim_end_matches('\n'), ws_css(d)));
     let fmt: String = match d.style.as_str() { "dots" => { let g = |h: &str| u32::from_str_radix(h, 16).ok().and_then(char::from_u32).map(String::from).unwrap_or_default(); format!(r#"{{ "format": "{{icon}}", "format-icons": {{ "default": "{}", "active": "{}", "focused": "{}" }} }}"#, g(&d.ib), g(&d.ia), g(&d.ia)) }, "numbers" => r#"{ "format": "{index}" }"#.to_string(), "apps" => r#"{ "format": "apps", "format-icons": { "default": "○", "active": "●" } }"#.to_string(), _ => r#"{ "format": "" }"#.to_string() };
     write_file(&bar_cfg(), &rep(&rd(&bar_cfg()), &re(r#"("niri/workspaces": )\{[^\n]*\}(,?)\n"#), |m| format!("{}{}{}\n", &m[1], fmt, &m[2]))); restart_bar(); toast("Saved");
+}
+
+// ----- widget look: how each bar widget is drawn, and what hovering does -----
+fn wl_write() {
+    let st = json_file(&app_file()); let look = st["widget_look"].as_str().unwrap_or("flat"); let hover = st["widget_hover"].as_str().unwrap_or("highlight"); let rad = st["widget_radius"].as_i64().unwrap_or(10); let acc = accent();
+    let shape = match look { "chips" => format!(".mod {{ background: alpha(currentColor, .10); border-radius: {rad}px; padding: 0 9px; margin: 3px 2px; }}\n"), "outlined" => format!(".mod {{ border: 1px solid alpha(currentColor, .28); border-radius: {rad}px; padding: 0 9px; margin: 3px 2px; }}\n"), _ => ".mod { padding: 0 4px; }\n".into() };
+    let fx = match hover { "highlight" => ".mod:hover { background: alpha(currentColor, .18); }\n".to_string(), "glow" => format!(".mod:hover {{ box-shadow: 0 0 10px 1px {acc}; }}\n"), "underline" => format!(".mod:hover {{ box-shadow: inset 0 -2px {acc}; }}\n"), _ => String::new() };
+    let body = format!("/* wl: look={look} hover={hover} radius={rad} */\n.mod {{ transition: all .18s ease; border-radius: {rad}px; }}\n{shape}{fx}#window.mod, #custom-sep.mod {{ background: none; border: none; box-shadow: none; padding: 0; }}\n");
+    let css = re(r"(?s)/\* wl-begin \*/.*?/\* wl-end \*/\n?").replace(&rd(&bar_css()), "").into_owned();
+    write_file(&bar_css(), &format!("{}\n\n/* wl-begin */\n{body}/* wl-end */\n", css.trim_end_matches('\n'))); restart_bar(); toast("Saved");
 }
 
 // ----- inner padding (CSS) and outer margin (config) -----
@@ -214,21 +227,16 @@ fn option_groups() -> Vec<adw::PreferencesGroup> {
     let mut rows: Vec<gtk::Widget> = vec![];
     for (m, title, def) in defaults { let cur = cfg_get(m, "on-click").unwrap_or_default(); let idx = if cur == def || cur.is_empty() { 0 } else { acts.iter().position(|a| a.1 == cur).unwrap_or(0) };
         rows.push(w(&combo_row(title, Some(&format!("Click opens: {def}")), &acts.map(|a| a.0), idx as u32, move |i| cfg_set(m, "on-click", if i == 0 { def } else { acts[i as usize].1 })))); }
-    let blabels = ["battery_label_inside", "right", "left", "hide"]; let bcur = json_file(&app_file())["battery_label"].as_str().unwrap_or("right").to_string();
-    let bopts = ["inside", "right", "left", "hide"];
-    let batt = combo_row("Battery label", Some("Where the percentage goes"), &["Inside the icon", "Right of the icon", "Left of the icon", "Icon only"], bopts.iter().position(|b| *b == bcur).unwrap_or(1) as u32, move |i| { let _ = &blabels; json_set(&app_file(), "battery_label", serde_json::json!(bopts[i as usize])); restart_bar(); toast("Saved"); });
+    let bopts = ["inside", "right", "left", "hide", "percent"]; let bcur = json_file(&app_file())["battery_label"].as_str().unwrap_or("right").to_string();
+    let batt = crate::previews::style_picker("Battery", &["Percentage inside", "Icon and %", "% and icon", "Icon only", "Percentage only"], bopts.iter().position(|b| *b == bcur).unwrap_or(1), crate::previews::battery, move |i| { json_set(&app_file(), "battery_label", serde_json::json!(bopts[i])); restart_bar(); toast("Saved"); });
+    let bsign = switch_row("Show the % sign", None, json_file(&app_file())["battery_sign"].as_bool().unwrap_or(true), |on| { json_set(&app_file(), "battery_sign", serde_json::json!(on)); restart_bar(); toast("Saved"); });
+    let btint = switch_row("Colour by state", Some("Green while charging, red when low"), json_file(&app_file())["battery_color"].as_bool().unwrap_or(true), |on| { json_set(&app_file(), "battery_color", serde_json::json!(on)); restart_bar(); toast("Saved"); });
     let dsz = spin_row("Logo icon size", Some("The button next to the workspaces, in pixels"), 10.0, 40.0, 1.0, 0, json_file(&app_file())["distro_size"].as_f64().unwrap_or(16.0), |v| { json_set(&app_file(), "distro_size", serde_json::json!(v as i64)); restart_bar(); toast("Saved"); });
     let marker = format!("{}/.cache/niri-rust/bar-edit", home());
     let edit = action_row("Edit the bar on the bar", Some("Click a widget on the bar to move, remove or re-icon it. Use + Add and Done on the bar"), "Start", move || { let _ = std::fs::create_dir_all(std::path::Path::new(&marker).parent().unwrap()); let _ = std::fs::write(&marker, "1"); restart_bar(); });
-    let fb = gtk::FontDialogButton::new(Some(gtk::FontDialog::new())); { let st = json_file(&app_file()); let fam = st["bar_font"].as_str().unwrap_or("Roboto").to_string(); let px = st["bar_font_size"].as_f64().unwrap_or(13.0);
-        let mut d = gtk::pango::FontDescription::new(); d.set_family(&fam); d.set_size((px * 0.75 * gtk::pango::SCALE as f64) as i32); d.set_weight(match st["bar_font_weight"].as_i64().unwrap_or(400) { 700.. => gtk::pango::Weight::Bold, 600..=699 => gtk::pango::Weight::Semibold, 500..=599 => gtk::pango::Weight::Medium, _ => gtk::pango::Weight::Normal }); fb.set_font_desc(&d); }
-    fb.connect_font_desc_notify(|b| { let Some(d) = b.font_desc() else { return }; let fam = d.family().map(|f| f.to_string()).unwrap_or_default(); let px = (d.size() as f64 / gtk::pango::SCALE as f64 * 96.0 / 72.0).round().max(8.0);
-        let wt = match d.weight() { gtk::pango::Weight::Bold | gtk::pango::Weight::Ultrabold | gtk::pango::Weight::Heavy => 700, gtk::pango::Weight::Semibold => 600, gtk::pango::Weight::Medium => 500, _ => 400 };
-        let mut o = json_file(&app_file()); o["bar_font"] = serde_json::json!(fam); o["bar_font_size"] = serde_json::json!(px); o["bar_font_weight"] = serde_json::json!(wt);
-        let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&o).unwrap_or_default()); bar_theme_write(); toast("Saved"); });
-    let font_row = ar("Bar font", Some("Family, size and weight of the text on the bar")); font_row.add_suffix(&fb);
-    let font_reset = action_row("Use the default bar font", None, "Reset", || { let mut o = json_file(&app_file()); if let Some(m) = o.as_object_mut() { m.remove("bar_font"); m.remove("bar_font_size"); m.remove("bar_font_weight"); } let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&o).unwrap_or_default()); bar_theme_write(); toast("Bar font reset"); });
-    vec![group("Edit mode", None, &[&w(&edit)]), group("Bar text", None, &[&w(&font_row), &w(&font_reset)]), icon_group(), tray_group(), group("Style", Some("Light and dark follow Appearance. Floating also needs the margins, they are set for you"), &[&style]), group("Widget options", None, &[&w(&clock), &w(&cpu), &w(&mem), &w(&batt), &w(&dsz)]), group("Click actions", Some("What each widget opens when you click it"), &rows.iter().collect::<Vec<_>>())]
+    let mut v = vec![group("Edit mode", None, &[&w(&edit)])]; v.extend(bar_font_groups());
+    let (wl, wh) = widget_look_pickers(); let pop = popup_group();
+    v.extend([icon_group(), tray_group(), group("Style", Some("Light and dark follow Appearance. Floating also needs the margins, they are set for you"), &[&style]), group("Widget look", Some("How each widget on the bar is drawn"), &[&wl]), group("Hover effect", Some("What a widget does when the pointer is over it"), &[&wh, &w(&wrad())]), pop, group("Widget options", None, &[&w(&clock), &w(&cpu), &w(&mem), &batt, &w(&bsign), &w(&btint), &w(&dsz)]), group("Click actions", Some("What each widget opens when you click it"), &rows.iter().collect::<Vec<_>>())]); v
 }
 
 pub fn bar_page() -> gtk::Widget {
@@ -266,4 +274,40 @@ pub fn bar_page() -> gtk::Widget {
 }
 fn adw_spin(title: &str, sub: &str, lo: f64, hi: f64, v: f64, f: impl Fn(f64) + 'static) -> adw::SpinRow {
     let r = adw::SpinRow::with_range(lo, hi, 1.0); r.set_title(title); r.set_subtitle(sub); r.set_value(v); r.connect_value_notify(move |x| f(x.value())); r
+}
+
+// ----- bar font: previewed families, weight and size -----
+fn bar_font_set(f: impl FnOnce(&mut serde_json::Value)) { let mut o = json_file(&app_file()); f(&mut o); let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&o).unwrap_or_default()); bar_theme_write(); toast("Saved"); }
+fn bar_font_groups() -> Vec<adw::PreferencesGroup> {
+    let st = json_file(&app_file()); let cur = st["bar_font"].as_str().unwrap_or("").to_string();
+    let have = run(&["fc-list", ":", "family"]); let installed = |f: &str| have.lines().any(|l| l.split(',').any(|x| x.trim() == f));
+    let mut fams: Vec<String> = ["Readex Pro", "Inter", "Roboto", "Noto Sans", "Cantarell", "Ubuntu", "Fira Sans", "Open Sans", "Lato", "Poppins", "Montserrat", "DejaVu Sans", "JetBrainsMono Nerd Font", "Maple Mono"].iter().filter(|f| installed(f)).map(|s| s.to_string()).collect();
+    if !cur.is_empty() && !fams.contains(&cur) { fams.insert(0, cur.clone()); } fams.truncate(10);
+    let fl: Vec<String> = fams.clone(); let labels: Vec<&str> = fl.iter().map(|s| s.as_str()).collect(); let f2 = fams.clone();
+    let family = crate::previews::style_picker_with("Bar font", &labels, fams.iter().position(|f| *f == cur).unwrap_or(0), move |i| { let l = gtk::Label::new(None); l.set_markup(&format!("<span font_family='{}' size='17000'>Aa 12:30</span>", gtk::glib::markup_escape_text(&f2[i]))); l.set_height_request(76); l.upcast() },
+        { let f3 = fams.clone(); move |i| { let fam = f3[i].clone(); bar_font_set(move |o| o["bar_font"] = serde_json::json!(fam)); } });
+    let wts = [400i64, 500, 700]; let curw = st["bar_font_weight"].as_i64().unwrap_or(400); let curfam = if cur.is_empty() { "sans".to_string() } else { cur.clone() };
+    let weight = crate::previews::style_picker_with("Weight", &["Regular", "Medium", "Bold"], wts.iter().position(|x| *x == curw).unwrap_or(0), move |i| { let l = gtk::Label::new(None); l.set_markup(&format!("<span font_family='{}' weight='{}' size='15000'>12:30  Wi-Fi</span>", gtk::glib::markup_escape_text(&curfam), wts[i])); l.set_height_request(76); l.upcast() },
+        move |i| bar_font_set(|o| o["bar_font_weight"] = serde_json::json!(wts[i])));
+    let size = spin_row("Text size", Some("In pixels"), 9.0, 24.0, 1.0, 0, st["bar_font_size"].as_f64().unwrap_or(13.0), |v| bar_font_set(|o| o["bar_font_size"] = serde_json::json!(v as i64)));
+    let more = gtk::FontDialogButton::new(Some(gtk::FontDialog::new())); more.set_valign(gtk::Align::Center); more.set_level(gtk::FontLevel::Family); if !cur.is_empty() { more.set_font_desc(&gtk::pango::FontDescription::from_string(&cur)); }
+    more.connect_font_desc_notify(|b| { if !ready() { return; } if let Some(fam) = b.font_desc().and_then(|d| d.family().map(|f| f.to_string())) { bar_font_set(move |o| o["bar_font"] = serde_json::json!(fam)); } });
+    let more_row = ar("Another font", Some("Any installed font, if it is not in the list above")); more_row.add_suffix(&more);
+    let reset = action_row("Use the default bar font", None, "Reset", || { bar_font_set(|o| { if let Some(m) = o.as_object_mut() { m.remove("bar_font"); m.remove("bar_font_size"); m.remove("bar_font_weight"); } }); });
+    vec![group("Bar font", Some("Each card shows the font itself"), &[&family]), group("Bar text", None, &[&weight, &w(&size), &w(&more_row), &w(&reset)])]
+}
+fn widget_look_pickers() -> (gtk::Widget, gtk::Widget) {
+    let st = json_file(&app_file()); let (lk, hk) = (["flat", "chips", "outlined"], ["none", "highlight", "glow", "underline"]);
+    let look = crate::previews::style_picker("Widget look", &["Flat", "Chips", "Outlined"], lk.iter().position(|x| Some(*x) == st["widget_look"].as_str()).unwrap_or(0), crate::previews::wlook, move |i| { json_set(&app_file(), "widget_look", serde_json::json!(lk[i])); wl_write(); });
+    let hover = crate::previews::style_picker("Hover effect", &["None", "Highlight", "Glow", "Underline"], hk.iter().position(|x| Some(*x) == st["widget_hover"].as_str()).unwrap_or(1), crate::previews::whover, move |i| { json_set(&app_file(), "widget_hover", serde_json::json!(hk[i])); wl_write(); });
+    (look, hover)
+}
+fn wrad() -> adw::SpinRow { spin_row("Widget corner roundness", Some("In pixels, for Chips and Outlined"), 0.0, 20.0, 1.0, 0, json_file(&app_file())["widget_radius"].as_f64().unwrap_or(10.0), |v| { json_set(&app_file(), "widget_radius", serde_json::json!(v as i64)); wl_write(); }) }
+// ----- dropdown (popup) style, read by wbpanel every time a popup opens -----
+fn popup_group() -> adw::PreferencesGroup {
+    let st = json_file(&app_file()); let pk = ["soft", "sharp", "round", "glass", "outline"];
+    let pick = crate::previews::style_picker("Dropdown style", &["Soft", "Sharp", "Rounded", "Glass", "Outline"], pk.iter().position(|x| Some(*x) == st["popup_style"].as_str()).unwrap_or(0), crate::previews::popup, move |i| { json_set(&app_file(), "popup_style", serde_json::json!(pk[i])); toast("Saved, applies the next time a dropdown opens"); });
+    let rad = spin_row("Corner radius", Some("0 = the style decides"), 0.0, 40.0, 1.0, 0, st["popup_radius"].as_f64().unwrap_or(0.0), |v| { json_set(&app_file(), "popup_radius", serde_json::json!(v as i64)); toast("Saved"); });
+    let op = scale_row("Opacity", Some("Lower shows more of what is behind"), 30.0, 100.0, 5.0, (st["popup_opacity"].as_f64().unwrap_or(0.88) * 100.0).round(), |v| { json_set(&app_file(), "popup_opacity", serde_json::json!(v / 100.0)); toast("Saved"); });
+    group("Dropdown style", Some("The popups of the clock, volume, Wi-Fi, battery and power buttons"), &[&pick, &w(&rad), &w(&op)])
 }

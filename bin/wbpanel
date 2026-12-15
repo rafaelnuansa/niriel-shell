@@ -97,7 +97,15 @@ def make_css(which_panel=""):
     fz = open(f"{HOME}/.config/fuzzel/fuzzel.ini").read() if os.path.exists(f"{HOME}/.config/fuzzel/fuzzel.ini") else ""
     lr = int((re.search(r"^radius=(\d+)", fz, re.M) or [None, 18])[1])
     t = {"FONT": font, "R": lr if which_panel in ("display", "power") else 24, "RB": round(radius * 1.5), "RF": round(radius * 1.2), "RT": round(lr * 1.1 if which_panel in ("display", "power") else radius * 1.8), "ACC": acc, **pal}
-    css = CSS_T
+    # dropdown style chosen in Niriel (settings.json: popup_style, popup_radius, popup_opacity)
+    ps = st.get("popup_style", "soft"); extra = ""
+    if ps == "sharp": t.update(R=6, RB=6, RF=4, RT=6)
+    elif ps == "round": t.update(R=34, RB=999, RF=999, RT=28)
+    elif ps == "glass": t["SURF"] = t["SURF"].rsplit(",", 1)[0] + ",0.55)"; t["LINE"] = "rgba(255,255,255,.22)" if not light else "rgba(0,0,0,.14)"
+    elif ps == "outline": extra = "#card { border: 2px solid %s; }" % acc
+    if st.get("popup_radius"): t["R"] = int(st["popup_radius"]); t["RT"] = max(6, int(st["popup_radius"]) - 4)
+    if st.get("popup_opacity"): t["SURF"] = t["SURF"].rsplit(",", 1)[0] + ",%s)" % st["popup_opacity"]
+    css = CSS_T + extra
     for k, v in t.items(): css = css.replace(f"@@{k}@@", str(v))
     return css.encode(), gaps
 

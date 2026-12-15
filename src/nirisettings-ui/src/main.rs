@@ -131,6 +131,7 @@ fn collect_rows(w: &gtk::Widget, page: &str, idx: usize, out: &mut Vec<(String, 
 fn main() {
     if std::env::var_os("GSK_RENDERER").is_none() { std::env::set_var("GSK_RENDERER", "cairo"); } // software renderer: ~3x less memory for a settings window
     let start = std::env::args().nth(1).unwrap_or_else(pages8::start_page);
+    if start == "--apply-bar" { pages3::apply_ws(); return; }
     if start == "--apply-theme" { adw::init().expect("libadwaita"); pages1::apply_theme(); return; } // for scripts: re-push scheme + accent to every surface
     let app = adw::Application::builder().application_id("local.nirisettings").flags(gtk::gio::ApplicationFlags::NON_UNIQUE).build();
     app.connect_activate(move |app| {

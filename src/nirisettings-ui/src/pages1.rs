@@ -63,7 +63,7 @@ pub fn appearance() -> gtk::Widget {
     let rad = spin_row("Rounded corners", Some("Corner radius of every window"), 0.0, 30.0, 1.0, 0, num_re(r"geometry-corner-radius (\d+)", 12), |v| set_num(r"(geometry-corner-radius )\d+", v));
     let flag = |name: &'static str, f: &'static str| flag_state(name, f);
     page(&[
-        group("Theme", Some("Applies to this app, the bar, launcher, control center, GTK apps and terminals"), &[&w(&switch_row("Dark mode", Some("Turn off for light mode"), !is_light(), |on| { json_set(&app_file(), "scheme", serde_json::json!(if on { "dark" } else { "light" })); apply_theme(); }))]),
+        group("Theme", Some("Applies to this app, the bar, launcher, control center, GTK apps and terminals"), &[&scheme_picker()]),
         accent_group(),
         group("Windows", Some("How windows are laid out and drawn"), &[&w(&gaps), &w(&rad)]),
         group("Highlights", Some("How the focused window is marked"), &[
@@ -340,20 +340,27 @@ pub fn about_page() -> gtk::Widget {
 
 // ---------- Fonts ----------
 const FALLBACK: &str = "JetBrainsMono Nerd Font";
+/// Light / Dark cards with a drawn preview of each
+pub fn scheme_picker() -> gtk::Widget {
+    crate::previews::style_picker("Appearance", &["Light", "Dark"], is_light() as usize ^ 1, crate::previews::scheme, |i| { json_set(&app_file(), "scheme", serde_json::json!(if i == 1 { "dark" } else { "light" })); apply_theme(); })
+}
 pub fn fonts_page() -> gtk::Widget {
     let h = home(); let gtk3 = format!("{h}/.config/gtk-3.0/settings.ini"); let ala = format!("{h}/.config/kitty/kitty.conf");
     let ui = re(r"(?m)^gtk-font-name=(.+?) (\d+)$").captures(&rd(&gtk3)).map(|m| (m[1].to_string(), m[2].parse::<i64>().unwrap_or(11))).unwrap_or(("Maple Mono".into(), 11));
     let mono = re(r"(?m)^font_family\s+(.+)$").captures(&rd(&ala)).map(|m| m[1].trim().to_string()).unwrap_or("Maple Mono".into());
     let msz = re(r"(?m)^font_size\s+([\d.]+)").captures(&rd(&ala)).and_then(|m| m[1].parse::<f64>().ok()).unwrap_or(11.0) as i64;
     let st = Rc::new(RefCell::new((ui.0, ui.1, mono, msz)));
-    let apply = { let st = st.clone(); move || { let st = st.clone(); later("fonts", 800, move || { let s = st.borrow().clone(); apply_fonts(&s.0, s.1, &s.2, s.3) }); } };
+    let pv = gtk::Label::builder().xalign(0.0).wrap(true).margin_top(14).margin_bottom(14).margin_start(14).margin_end(14).build();
+    let show = { let (st, pv) = (st.clone(), pv.clone()); move || { let s = st.borrow(); pv.set_markup(&format!("<span font_family='{}' size='{}'>The quick brown fox jumps over the lazy dog\n<b>Bold</b> and regular text, 0123456789</span>\n<span font_family='{}' size='{}'>fn main() {{ println!(\"hello\"); }}</span>", gtk::glib::markup_escape_text(&s.0), s.1 * 1024, gtk::glib::markup_escape_text(&s.2), s.3 * 1024)); } }; show();
+    let apply = { let (st, show) = (st.clone(), show.clone()); move || { show(); let st = st.clone(); later("fonts", 800, move || { let s = st.borrow().clone(); apply_fonts(&s.0, s.1, &s.2, s.3) }); } };
     let fbtn = |is_ui: bool| { let b = gtk::FontDialogButton::new(Some(gtk::FontDialog::new())); b.set_valign(gtk::Align::Center); b.set_level(gtk::FontLevel::Family);
         b.set_font_desc(&gtk::pango::FontDescription::from_string(&(if is_ui { st.borrow().0.clone() } else { st.borrow().2.clone() })));
         let (st, apply) = (st.clone(), apply.clone()); b.connect_font_desc_notify(move |x| { if !ready() { return; } let fam = x.font_desc().and_then(|d| d.family().map(|f| f.to_string())).unwrap_or_default(); if fam.is_empty() { return; } { let mut s = st.borrow_mut(); if is_ui { s.0 = fam } else { s.2 = fam } } apply(); }); b };
     let frow = |title: &str, sub: &str, is_ui: bool| { let r = ar(title, Some(sub)); r.add_suffix(&fbtn(is_ui)); w(&r) };
     let srow = |title: &str, is_ui: bool, lo: f64, hi: f64| { let (st2, ap) = (st.clone(), apply.clone()); let v = if is_ui { st.borrow().1 } else { st.borrow().3 } as f64; let r = adw::SpinRow::with_range(lo, hi, 1.0); r.set_title(title); r.set_value(v);
         r.connect_value_notify(move |x| { if !ready() { return; } { let mut s = st2.borrow_mut(); if is_ui { s.1 = x.value() as i64 } else { s.3 = x.value() as i64 } } ap(); }); w(&r) };
-    page(&[group("Interface font", Some("Menus, bar, notifications and apps"), &[&frow("Font", "Used everywhere in the interface", true), &srow("Size", true, 8.0, 20.0)]),
+    page(&[group("Preview", None, &[&w(&pv)]),
+           group("Interface font", Some("Menus, bar, notifications and apps"), &[&frow("Font", "Used everywhere in the interface", true), &srow("Size", true, 8.0, 20.0)]),
            group("Monospace font", Some("Terminal and code"), &[&frow("Font", "Used by the terminal and fixed-width text", false), &srow("Size", false, 8.0, 24.0)]),
            group("", None, &[&w(&ar("Icons keep working", Some(&format!("{FALLBACK} stays as the fallback for bar and menu icons"))))])])
 }
