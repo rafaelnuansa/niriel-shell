@@ -384,9 +384,11 @@ fn apply_fonts(ui: &str, ui_sz: i64, mono: &str, mono_sz: i64) {
 // ---------- App launcher (built-in Rust launcher) ----------
 pub fn launcher_page() -> gtk::Widget {
     let h = home(); let fz = format!("{h}/.config/fuzzel/fuzzel.ini"); // settings file shared with the launcher
-    let lay = { let cur = json_file(&app_file())["launcher_layout"].as_str() == Some("grid");
-        combo_row("Layout", Some("Rows with descriptions, or a grid of big icons"), &["List", "Grid"], cur as u32, |i| { let mut o = json_file(&app_file()); o["launcher_layout"] = serde_json::json!(if i == 1 { "grid" } else { "list" }); let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&o).unwrap_or_default()); toast("Saved"); }) };
-    let g1 = group("App launcher", Some("Opens with Super+Space or Super+D"), &[&w(&action_row("Try it", Some("Open the launcher now"), "Open", || spawn(&["rslauncher"]))), &w(&lay)]);
+    let (list_g, grid_g) = launcher_extra_groups(); let (lg2, gg2) = (list_g.clone(), grid_g.clone());
+    let lay = { let cur = json_file(&app_file())["launcher_layout"].as_str() == Some("grid"); let _ = cur;
+        let c0 = cur as usize; crate::previews::style_picker("Layout", &["List", "Grid"], c0, crate::previews::launcher, move |i| { json_set(&app_file(), "launcher_layout", serde_json::json!(if i == 1 { "grid" } else { "list" })); lg2.set_visible(i == 0); gg2.set_visible(i == 1); toast("Saved"); }) };
+    list_g.set_visible(!(json_file(&app_file())["launcher_layout"].as_str() == Some("grid"))); grid_g.set_visible(json_file(&app_file())["launcher_layout"].as_str() == Some("grid"));
+    let g1 = group("App launcher", Some("Opens with Super+Space or Super+D"), &[&w(&action_row("Try it", Some("Open the launcher now"), "Open", || spawn(&["rslauncher"]))), &lay]);
     let fzg = { let fz = fz.clone(); move |k: &str, d: &str| ini_get(&fz, "main", k, d) };
     // (key, title, sub, lo, hi, default, section)
     let spec: [(&str, &str, Option<&str>, f64, f64, &str, &str); 8] = [("width", "Width", Some("In characters"), 20.0, 90.0, "46", "main"), ("lines", "Visible results", Some("How many rows are shown"), 3.0, 15.0, "7", "main"), ("line-height", "Row height", Some("In pixels"), 16.0, 60.0, "34", "main"),
@@ -404,5 +406,20 @@ pub fn launcher_page() -> gtk::Widget {
     let pre = { let (spins, icons) = (spins.clone(), icons.clone()); combo_row("Size preset", Some("Pick a starting point, then fine-tune below"), &["Custom", "Compact", "Comfortable", "Large"], 0, move |i| { if i == 0 { return; } let (_, vals, ic) = &presets[i as usize - 1]; icons.set_active(*ic); for (n, (_, sp)) in spins.borrow().iter().enumerate() { sp.set_value(vals[n] as f64); } }) };
     let g2 = group("Look", Some("Transparency is under Glass."), &[&w(&pre), &w(&pos), &w(&icons)]);
     let g3 = group("Fine-tune", None, &ctrl.iter().collect::<Vec<_>>());
-    page(&[g1, g2, g3])
+    page(&[g1, list_g, grid_g, g2, g3])
+}
+fn launcher_extra_groups() -> (adw::PreferencesGroup, adw::PreferencesGroup) {
+    let st = json_file(&app_file()); let n = |k: &str, d: f64| st[k].as_f64().unwrap_or(d); let b = |k: &str| st[k].as_bool().unwrap_or(true);
+    let save = |k: &'static str, v: serde_json::Value| { json_set(&app_file(), k, v); toast("Saved"); };
+    let list = group("List options", Some("Used when the layout is List"), &[
+        &w(&switch_row("Show descriptions", Some("The grey text after each app name"), b("launcher_desc"), move |on| save("launcher_desc", serde_json::json!(on)))),
+        &w(&spin_row("Icon size", Some("0 = follows the row height"), 0.0, 64.0, 2.0, 0, n("launcher_list_icon", 0.0), move |v| save("launcher_list_icon", serde_json::json!(v as i64)))),
+        &w(&switch_row("Show key hints", Some("The Enter, arrows and Esc bar at the bottom"), b("launcher_hints"), move |on| save("launcher_hints", serde_json::json!(on))))]);
+    let grid = group("Grid options", Some("Used when the layout is Grid"), &[
+        &w(&spin_row("Columns", None, 3.0, 10.0, 1.0, 0, n("launcher_cols", 6.0), move |v| save("launcher_cols", serde_json::json!(v as i64)))),
+        &w(&spin_row("Visible rows", None, 2.0, 8.0, 1.0, 0, n("launcher_rows", 4.0), move |v| save("launcher_rows", serde_json::json!(v as i64)))),
+        &w(&spin_row("Icon size", Some("In pixels"), 24.0, 96.0, 4.0, 0, n("launcher_icon", 48.0), move |v| save("launcher_icon", serde_json::json!(v as i64)))),
+        &w(&switch_row("Show app names", Some("Off = icons only, names stay in the tooltip"), b("launcher_names"), move |on| save("launcher_names", serde_json::json!(on)))),
+        &w(&switch_row("Show key hints", None, b("launcher_hints"), move |on| save("launcher_hints", serde_json::json!(on))))]);
+    (list, grid)
 }

@@ -120,3 +120,11 @@ pub fn scheme(cr: &Context, w: f64, h: f64, i: usize, _fg: &RGBA, ac: &RGBA) {
     for k in 0..3 { rr(cr, 11.0, 20.0 + k as f64 * 11.0, 24.0, 6.0, 3.0); if k == 0 { fill(cr, ac, 1.0); } else { c(cr, txt, 0.3); } }
     rr(cr, 48.0, 20.0, 52.0, 6.0, 3.0); c(cr, txt, 0.75); rr(cr, 48.0, 32.0, 66.0, 5.0, 2.5); c(cr, txt, 0.3); rr(cr, 48.0, 43.0, 36.0, 12.0, 6.0); fill(cr, ac, 1.0);
 }
+
+/// App launcher layout: list or grid
+pub fn launcher(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
+    rr(cr, 0.0, 0.0, w, h, 8.0); fill(cr, ac, 0.18); let (x, y, cw, ch) = (14.0, 6.0, w - 28.0, h - 12.0);
+    rr(cr, x, y, cw, ch, 7.0); fill(cr, fg, 0.16); rr(cr, x + 6.0, y + 5.0, cw - 12.0, 8.0, 4.0); fill(cr, fg, 0.22);
+    if i == 0 { for k in 0..4 { let ry = y + 18.0 + k as f64 * 12.0; if k == 0 { rr(cr, x + 4.0, ry - 1.0, cw - 8.0, 11.0, 4.0); fill(cr, ac, 0.55); } rr(cr, x + 8.0, ry + 1.0, 7.0, 7.0, 2.0); fill(cr, fg, 0.7); rr(cr, x + 20.0, ry + 3.0, 26.0 + (k as f64 * 7.0) % 16.0, 3.0, 1.5); fill(cr, fg, 0.7); rr(cr, x + 62.0, ry + 3.5, cw - 76.0, 2.0, 1.0); fill(cr, fg, 0.3); } }
+    else { for r in 0..2 { for c in 0..4 { let (cx, cy) = (x + 12.0 + c as f64 * ((cw - 24.0) / 4.0), y + 20.0 + r as f64 * 22.0); if r == 0 && c == 0 { rr(cr, cx - 4.0, cy - 3.0, 22.0, 21.0, 4.0); fill(cr, ac, 0.55); } rr(cr, cx, cy, 14.0, 12.0, 4.0); fill(cr, fg, 0.7); rr(cr, cx + 1.0, cy + 14.0, 12.0, 2.0, 1.0); fill(cr, fg, 0.4); } } }
+}

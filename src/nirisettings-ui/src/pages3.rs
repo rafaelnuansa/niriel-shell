@@ -178,21 +178,37 @@ fn cfg_set(module: &str, key: &str, val: &str) {
     write_file(&bar_cfg(), &t); restart_bar(); toast("Saved");
 }
 /// per-widget icon: a Material Symbols name typed here replaces that widget's icon on the bar (empty = default)
+/// choices shown in the picker of each widget (Material Symbols names)
+fn icon_choices(id: &str) -> &'static [&'static str] { match id {
+    "custom/distro" => &["rocket_launch", "apps", "grid_view", "home", "search", "bolt", "terminal", "widgets"], "bluetooth" => &["bluetooth", "bluetooth_connected", "bluetooth_searching", "settings_bluetooth"],
+    "network" => &["wifi", "signal_wifi_4_bar", "network_wifi", "router", "lan"], "cpu" => &["memory", "speed", "developer_board", "monitoring", "bolt"], "memory" => &["memory_alt", "storage", "data_usage", "sd_card", "dns"],
+    "pulseaudio" => &["volume_up", "speaker", "music_note", "headphones", "graphic_eq"], "custom/battery" => &["battery_full", "battery_charging_full", "bolt", "power", "energy_savings_leaf"],
+    "custom/display" => &["desktop_windows", "brightness_6", "monitor", "tune", "light_mode"], "custom/notify" => &["notifications", "dashboard", "tune", "widgets", "apps"],
+    "custom/power" => &["power_settings_new", "logout", "restart_alt", "mode_off_on"], _ => &["coffee", "visibility", "bedtime", "local_cafe", "lock_open"] } }
 fn icon_group() -> adw::PreferencesGroup {
     let mods = [("custom/distro", "App launcher"), ("bluetooth", "Bluetooth"), ("network", "Wi-Fi"), ("cpu", "CPU"), ("memory", "Memory"), ("pulseaudio", "Volume"), ("custom/battery", "Battery"), ("custom/display", "Display"), ("custom/notify", "Control center"), ("custom/power", "Power"), ("idle_inhibitor", "Keep awake")];
     let cur = json_file(&app_file())["bar_icon"].clone(); let mut rows: Vec<gtk::Widget> = vec![];
+    let glyph = |n: &str, sz: u32| -> String { if let Some(c) = n.strip_prefix("nf:").and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32) { format!("<span size=\"{sz}\">{c}</span>") } else { format!("<span font_family=\"Material Symbols Rounded\" size=\"{sz}\">{n}</span>") } };
     for (id, title) in mods {
-        let r = adw::EntryRow::builder().title(format!("{title} icon")).show_apply_button(true).text(cur[id].as_str().unwrap_or("")).build();
-        let pre = gtk::Label::new(None); pre.set_width_chars(2); r.add_prefix(&pre);
-        let show = { let pre = pre.clone(); move |n: &str| { if let Some(c) = n.strip_prefix("nf:").and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32) { pre.set_markup(&format!("<span size=\"16pt\">{c}</span>")) } else { pre.set_markup(&format!("<span font_family=\"Material Symbols Rounded\" size=\"16pt\">{}</span>", gtk::glib::markup_escape_text(n))) } } }; show(cur[id].as_str().unwrap_or(""));
-        r.connect_changed({ let show = show.clone(); move |e| show(e.text().trim()) });
-        r.connect_apply(move |e| { let mut d = json_file(&app_file()); let n: String = e.text().trim().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == ':').collect();
-            if n.is_empty() { if let Some(o) = d["bar_icon"].as_object_mut() { o.remove(id); } } else { d["bar_icon"][id] = serde_json::json!(n); }
-            json_set(&app_file(), "bar_icon", d["bar_icon"].clone()); restart_bar(); toast("Saved"); });
+        let name = cur[id].as_str().unwrap_or("").to_string(); let r = ar(title, Some(if name.is_empty() { "Default" } else { &name }));
+        let pre = gtk::Label::new(None); pre.set_width_chars(3); if name.is_empty() { pre.set_markup(&glyph(icon_choices(id)[0], 18000)); pre.set_opacity(0.5); } else { pre.set_markup(&glyph(&name, 18000)); } r.add_prefix(&pre);
+        let set = { let (r, pre) = (r.clone(), pre.clone()); let glyph = glyph.clone(); move |n: &str| {
+            let n: String = n.trim().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == ':').collect(); let mut d = json_file(&app_file());
+            if n.is_empty() { if let Some(o) = d["bar_icon"].as_object_mut() { o.remove(id); } r.set_subtitle("Default"); pre.set_markup(&glyph(icon_choices(id)[0], 18000)); pre.set_opacity(0.5); } else { d["bar_icon"][id] = serde_json::json!(n); r.set_subtitle(&n); pre.set_markup(&glyph(&n, 18000)); pre.set_opacity(1.0); }
+            json_set(&app_file(), "bar_icon", d["bar_icon"].clone()); restart_bar(); toast("Saved"); } };
+        let set = std::rc::Rc::new(set);
+        // popover: a grid of previewed choices, "Default", and a box for any other name
+        let pop = gtk::Popover::new(); let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_top(8).margin_bottom(8).margin_start(8).margin_end(8).build();
+        let flow = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).max_children_per_line(5).min_children_per_line(3).row_spacing(4).column_spacing(4).build();
+        for c in icon_choices(id) { let b = gtk::Button::builder().tooltip_text(*c).build(); b.add_css_class("flat"); let l = gtk::Label::new(None); l.set_markup(&glyph(c, 22000)); b.set_child(Some(&l)); let (set, pop, c) = (set.clone(), pop.clone(), c.to_string()); b.connect_clicked(move |_| { set(&c); pop.popdown(); }); flow.append(&b); }
+        col.append(&flow);
+        let ent = gtk::Entry::builder().placeholder_text("Other name (Material Symbols, or nf:f0e7)").build(); { let (set, pop) = (set.clone(), pop.clone()); ent.connect_activate(move |e| { set(&e.text()); pop.popdown(); }); } col.append(&ent);
+        let def = gtk::Button::with_label("Use the default"); { let (set, pop) = (set.clone(), pop.clone()); def.connect_clicked(move |_| { set(""); pop.popdown(); }); } col.append(&def);
+        pop.set_child(Some(&col)); let mb = gtk::MenuButton::builder().label("Change").popover(&pop).valign(gtk::Align::Center).build(); r.add_suffix(&mb);
         rows.push(r.upcast());
     }
     rows.push(w(&action_row("Find icon names", Some("fonts.google.com/icons, pick one and copy its name"), "Open", || spawn(&["xdg-open", "https://fonts.google.com/icons?icon.set=Material+Symbols"]))));
-    group("Widget icons", Some("Type a Material Symbols name (like rocket_launch) and press the tick. Empty goes back to the default"), &rows.iter().collect::<Vec<_>>())
+    group("Widget icons", Some("Pick the icon of each widget from a preview, or type any Material Symbols name"), &rows.iter().collect::<Vec<_>>())
 }
 /// tray: how many icons stay on the bar and which apps are pinned there; the rest go behind a chevron
 fn tray_group() -> adw::PreferencesGroup {

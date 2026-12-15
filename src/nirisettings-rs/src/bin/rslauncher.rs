@@ -58,7 +58,11 @@ fn main() {
     let mixc = |a: &str, b: &str, t: f64| { let p = |h: &str| [1, 3, 5].map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0) as f64); let (x, y) = (p(a), p(b)); format!("#{:02x}{:02x}{:02x}", (x[0] + (y[0] - x[0]) * t) as u8, (x[1] + (y[1] - x[1]) * t) as u8, (x[2] + (y[2] - x[2]) * t) as u8) };
     let css = if light { css.replace("row:selected { background: #27272a; }", &format!("row:selected {{ background: {}; }}", mixc(&acc, "#ffffff", 0.82))).replace("#fafafa", "#1d1b20").replace("rgba(9,9,11,", "rgba(254,247,255,").replace("#27272a", "rgba(0,0,0,.10)").replace("#71717a", "#625b71").replace("#a1a1aa", "#49454f") }
         else { css.replace("row:selected { background: #27272a; }", &format!("row:selected {{ background: {}; }}", mixc(&acc, "#141218", 0.65))) };
-    let grid = !dmenu && st["launcher_layout"].as_str() == Some("grid"); const COLS: i32 = 6;
+    let grid = !dmenu && st["launcher_layout"].as_str() == Some("grid");
+    let geti = |k: &str, d: i64| st[k].as_i64().unwrap_or(d); let getb = |k: &str| st[k].as_bool().unwrap_or(true);
+    let (cols, grid_icon, grid_rows) = (geti("launcher_cols", 6).clamp(3, 10) as i32, geti("launcher_icon", 48).clamp(24, 96) as i32, geti("launcher_rows", 4).clamp(2, 8) as i32);
+    let (names, descs, hints, list_icon) = (getb("launcher_names"), getb("launcher_desc"), getb("launcher_hints"), geti("launcher_list_icon", 0) as i32);
+    let COLS = cols;
     let css = format!("{css} flowboxchild {{ border-radius: {}px; padding: 10px 4px; }} flowboxchild:selected {{ background: {}; }} .cell {{ font-size: {}px; }}", (radius - 6).max(6), if light { mixc(&acc, "#ffffff", 0.82) } else { mixc(&acc, "#141218", 0.65) }, (size - 1).max(9));
     let prov = gtk::CssProvider::new(); let _ = prov.load_from_data(css.as_bytes());
     gtk::StyleContext::add_provider_for_screen(&gdk::Screen::default().unwrap(), &prov, gtk::STYLE_PROVIDER_PRIORITY_USER);
@@ -84,15 +88,15 @@ fn main() {
     let win = mk("launcher"); win.set_keyboard_interactivity(true);
     if anchor != "center" { let e = if anchor == "bottom" { gtk_layer_shell::Edge::Bottom } else { gtk_layer_shell::Edge::Top }; win.set_anchor(e, true); win.set_layer_shell_margin(e, ymargin); }
     let entry = gtk::Entry::new(); entry.set_placeholder_text(Some(if dmenu { "Type to filter…" } else { "Search apps…" }));
-    let list = gtk::ListBox::new(); let flow = gtk::FlowBox::new(); flow.set_homogeneous(true); flow.set_min_children_per_line(COLS as u32); flow.set_max_children_per_line(COLS as u32); flow.set_selection_mode(gtk::SelectionMode::Single); flow.set_activate_on_single_click(true);
-    let vh = if grid { 4 * 108 } else { lh * lines };
+    let list = gtk::ListBox::new(); let flow = gtk::FlowBox::new(); flow.set_homogeneous(true); flow.set_min_children_per_line(cols as u32); flow.set_max_children_per_line(cols as u32); flow.set_selection_mode(gtk::SelectionMode::Single); flow.set_activate_on_single_click(true);
+    let vh = if grid { grid_rows * (grid_icon + size + 34) } else { lh * lines };
     let sw = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).min_content_height(vh).max_content_height(vh).build(); if grid { sw.add(&flow) } else { sw.add(&list) }
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 8); head.set_widget_name("head"); head.pack_start(&gtk::Image::from_icon_name(Some("system-search-symbolic"), gtk::IconSize::Button), false, false, 0); head.pack_start(&entry, true, true, 0);
     let group = gtk::Label::new(Some(if dmenu { "Results" } else { "Applications" })); group.set_xalign(0.0); group.style_context().add_class("group");
     let lbox = gtk::Box::new(gtk::Orientation::Vertical, 0); lbox.set_widget_name("list"); lbox.pack_start(&group, false, false, 0); lbox.pack_start(&sw, true, true, 0);
     let foot = gtk::Box::new(gtk::Orientation::Horizontal, 6); foot.set_widget_name("foot");
     for (k, t) in [("↵", "Open"), ("↑↓", "Navigate"), ("esc", "Close")] { let kb = gtk::Label::new(Some(k)); kb.style_context().add_class("kbd"); let tx = gtk::Label::new(Some(t)); tx.style_context().add_class("hint"); foot.pack_start(&kb, false, false, 0); foot.pack_start(&tx, false, false, 8); }
-    let card = gtk::Box::new(gtk::Orientation::Vertical, 0); card.set_widget_name("card"); card.set_size_request(width.max(600), -1); card.pack_start(&head, false, false, 0); card.pack_start(&lbox, true, true, 0); card.pack_start(&foot, false, false, 0); win.add(&card);
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 0); card.set_widget_name("card"); card.set_size_request(if grid { width.max(600).max(cols * (grid_icon + 44) + 40) } else { width.max(600) }, -1); card.pack_start(&head, false, false, 0); card.pack_start(&lbox, true, true, 0); if hints { card.pack_start(&foot, false, false, 0); } win.add(&card);
     let rows: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(vec![]));
     let code = Rc::new(RefCell::new(1));
 
@@ -103,13 +107,13 @@ fn main() {
         if !q.is_empty() { ranked.sort_by_key(|r| r.0); }
         for (_, i) in ranked.into_iter().take(200) {
             let e = &entries[i];
-            if grid { let v = gtk::Box::new(gtk::Orientation::Vertical, 6); if let Some(ic) = &e.icon { let img = gtk::Image::from_gicon(ic, gtk::IconSize::Dialog); img.set_pixel_size(48); v.pack_start(&img, false, false, 0); }
-                let l = gtk::Label::new(Some(&e.name)); l.style_context().add_class("cell"); l.set_ellipsize(gtk::pango::EllipsizeMode::End); l.set_max_width_chars(12); l.set_justify(gtk::Justification::Center); v.pack_start(&l, false, false, 0);
+            if grid { let v = gtk::Box::new(gtk::Orientation::Vertical, 6); if let Some(ic) = &e.icon { let img = gtk::Image::from_gicon(ic, gtk::IconSize::Dialog); img.set_pixel_size(grid_icon); v.pack_start(&img, false, false, 0); }
+                if names { let l = gtk::Label::new(Some(&e.name)); l.style_context().add_class("cell"); l.set_ellipsize(gtk::pango::EllipsizeMode::End); l.set_max_width_chars(((grid_icon + 24) / 8).max(8)); l.set_justify(gtk::Justification::Center); v.pack_start(&l, false, false, 0); }
                 v.set_tooltip_text(Some(&e.name)); flow.add(&v); rows.borrow_mut().push(i); continue; }
             let row = gtk::ListBoxRow::new(); let h = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-            if icons { if let Some(ic) = &e.icon { let img = gtk::Image::from_gicon(ic, gtk::IconSize::LargeToolbar); img.set_pixel_size((lh - 10).max(16)); h.pack_start(&img, false, false, 0); } }
+            if icons { if let Some(ic) = &e.icon { let img = gtk::Image::from_gicon(ic, gtk::IconSize::LargeToolbar); img.set_pixel_size(if list_icon > 0 { list_icon } else { (lh - 10).max(16) }); h.pack_start(&img, false, false, 0); } }
             let l = gtk::Label::new(Some(&e.name)); l.set_xalign(0.0); h.pack_start(&l, false, false, 0);
-            if !e.sub.is_empty() { let s = gtk::Label::new(Some(&e.sub)); s.set_xalign(0.0); s.style_context().add_class("sub"); s.set_ellipsize(gtk::pango::EllipsizeMode::End); h.pack_start(&s, true, true, 0); }
+            if descs && !e.sub.is_empty() { let s = gtk::Label::new(Some(&e.sub)); s.set_xalign(0.0); s.style_context().add_class("sub"); s.set_ellipsize(gtk::pango::EllipsizeMode::End); h.pack_start(&s, true, true, 0); }
             row.add(&h); list.add(&row); rows.borrow_mut().push(i);
         }
         list.show_all(); flow.show_all(); if let Some(r) = list.row_at_index(0) { list.select_row(Some(&r)); } if let Some(c) = flow.child_at_index(0) { flow.select_child(&c); }
