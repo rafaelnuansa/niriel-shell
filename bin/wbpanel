@@ -114,8 +114,36 @@ def volume(close):
     if sinks: kids += [Gtk.Separator(), label("Output", "sub")] + [row(s["description"], lambda n=s["name"]: (spawn("pactl", "set-default-sink", n), close()), on=s["name"] == default) for s in sinks]
     return box(*kids)
 
+def wifi_password(outer, ssid, back, close):
+    """Swap the Wi-Fi list for an inline password form; connects with nmcli and shows the result."""
+    import threading
+    for c in outer.get_children(): outer.remove(c)
+    ent = Gtk.Entry(); ent.set_visibility(False); ent.set_placeholder_text("Password"); ent.set_activates_default(True)
+    msg = label("", "sub"); go = chip("Connect", lambda: None, on=True)
+    def done(ok, out):
+        if ok: close()
+        else: msg.set_text("Wrong password or network unreachable"); go.set_sensitive(True); ent.set_sensitive(True); ent.grab_focus()
+        return False
+    def work(pw):
+        r = subprocess.run(["nmcli", "device", "wifi", "connect", ssid, "password", pw], capture_output=True, text=True)
+        GLib.idle_add(done, r.returncode == 0, r.stdout + r.stderr)
+    def submit(*_):
+        if not ent.get_text(): return
+        msg.set_text("Connecting…"); go.set_sensitive(False); ent.set_sensitive(False)
+        threading.Thread(target=work, args=(ent.get_text(),), daemon=True).start()
+    go.connect("clicked", submit); ent.connect("activate", submit)
+    for w in (label("󰖩  " + ssid, "title"), ent, msg, hbox(chip("Back", back), go, homog=True)): outer.pack_start(w, False, False, 0)
+    outer.show_all(); ent.grab_focus()
+
 def network(close):
     on = sh("nmcli", "radio", "wifi") == "enabled"
+    saved = set(sh("nmcli", "-t", "-f", "NAME", "connection", "show").splitlines())
+    outer = box()
+    def rebuild():
+        for c in outer.get_children(): outer.remove(c)
+        fresh = network(close)
+        for k in fresh.get_children(): fresh.remove(k); outer.pack_start(k, False, False, 0)
+        outer.show_all()
     kids = [hbox(label("󰖩  Wi-Fi", "title"), chip("On" if on else "Off", lambda: (spawn("nmcli", "radio", "wifi", "off" if on else "on"), close()), on=on))]
     if on:
         best = {}
@@ -127,10 +155,14 @@ def network(close):
         kids.append(Gtk.Separator())
         for ssid, (use, sig, sec) in sorted(best.items(), key=lambda x: (x[1][0] != "*", -int(x[1][1])))[:8]:
             icon = "󰤨󰤥󰤢󰤟"[min(3, (100 - int(sig)) // 25)]
-            cmd = f'nmcli device wifi connect "$1" || {{ notify-send "Wi-Fi" "Could not connect to $1"; nm-connection-editor; }}'
-            kids.append(row(f"{icon}  {ssid}", lambda s=ssid: (spawn("sh", "-c", cmd, "_", s), close()), on=use == "*", trail="󰌾" if sec else ""))
+            cmd = f'nmcli device wifi connect "$1" || notify-send "Wi-Fi" "Could not connect to $1"'
+            def pick(s=ssid, sec=sec):
+                if sec and s not in saved: wifi_password(outer, s, lambda: rebuild(), close)
+                else: spawn("sh", "-c", cmd, "_", s); close()
+            kids.append(row(f"{icon}  {ssid}", pick, on=use == "*", trail="󰌾" if sec else ""))
     kids += [Gtk.Separator(), row("󰒓  Advanced settings", lambda: (spawn("nm-connection-editor"), close()))]
-    return box(*kids)
+    for k in kids: outer.pack_start(k, False, False, 0)
+    return outer
 
 def battery(close):
     rd = lambda f, d="": open(f"{BAT}/{f}").read().strip() if os.path.exists(f"{BAT}/{f}") else d

@@ -22,9 +22,14 @@ const PALETTE_LIGHT: &str = "
 ";
 const CSS: &str = "
 .sidebar-list { background: transparent; padding: 8px; }
-.sidebar-list row { border-radius: 16px; padding: 4px 6px; margin: 2px 0; }
-.sidebar-list row:selected { background: @ns_sel; color: @ns_sel_fg; }
-.sidebar-list row:selected image { color: @ns_sel_fg; }
+.sidebar-list row { border-radius: 9px; padding: 1px 4px; margin: 1px 0; }
+.sidebar-list row:selected { background: @accent_bg_color; color: #ffffff; }
+.sidebar-list row:selected label { color: #ffffff; }
+.sec-head { font-size: 11px; font-weight: bold; opacity: 0.55; margin: 14px 10px 4px 10px; }
+.tile-icon { min-width: 26px; min-height: 26px; border-radius: 7px; background: #8e8e93; }
+.tile-icon image { color: #ffffff; }
+.sec-0a84ff { background: #0a84ff; } .sec-bf5af2 { background: #bf5af2; } .sec-ff9f0a { background: #ff9f0a; } .sec-8e8e93 { background: #8e8e93; }
+.page-title { font-size: 26px; font-weight: 800; margin: 14px 24px 0 24px; }
 .thumb { border-radius: 16px; padding: 0; background: @card_bg_color; }
 .thumb.current { outline: 3px solid @ns_ring; outline-offset: -3px; }
 .thumb:hover { background: @ns_hover; }
@@ -63,14 +68,40 @@ fn snapshot() -> Vec<(String, Option<String>)> { managed().into_iter().map(|(p, 
 fn put(path: &str, text: Option<&str>) { match text { Some(t) => { let _ = std::fs::write(path, t); } None => { let _ = std::fs::remove_file(path); } } }
 
 type Build = fn() -> gtk::Widget;
+/// sidebar section and its macOS-style tile colour for a page key
+fn section(key: &str) -> (&'static str, &'static str) {
+    match key {
+        "network" | "bluetooth" | "display" | "sound" | "power" | "input" => ("Connectivity & devices", "#0a84ff"),
+        "appearance" | "wallpaper" | "glass" | "fonts" | "icons" | "layout" => ("Look & feel", "#bf5af2"),
+        "bar" | "dock" | "launcher" | "notify" | "behavior" | "shortcuts" | "startup" => ("Desktop", "#ff9f0a"),
+        _ => ("System", "#8e8e93"),
+    }
+}
 const PAGES: &[(&str, &str, &str, Build)] = &[
-    ("appearance", "Appearance", "preferences-desktop-appearance-symbolic", pages1::appearance), ("layout", "Layout", "view-grid-symbolic", pages1::layout_page),
-    ("glass", "Glass & blur", "weather-fog-symbolic", pages1::glass_page), ("wallpaper", "Wallpaper", "preferences-desktop-wallpaper-symbolic", pages2::wallpaper_page),
-    ("input", "Mouse & keyboard", "input-mouse-symbolic", pages1::input_page), ("display", "Displays", "video-display-symbolic", pages2::display_page), ("sound", "Sound", "audio-volume-high-symbolic", pages7::sound_page), ("power", "Power", "battery-symbolic", pages7::power_page), ("network", "Network", "network-wireless-symbolic", pages4::network_page), ("bluetooth", "Bluetooth", "bluetooth-symbolic", pages4::bluetooth_page), ("notify", "Notifications", "preferences-system-notifications-symbolic", pages4::notify_page),
-    ("dock", "Dock", "view-app-grid-symbolic", pages6::dock_page), ("bar", "Top bar", "view-list-symbolic", pages3::bar_page), ("launcher", "App launcher", "system-search-symbolic", pages1::launcher_page),
-    ("fonts", "Fonts", "font-x-generic-symbolic", pages1::fonts_page), ("behavior", "Behavior", "preferences-system-symbolic", pages1::behavior_page),
-    ("startup", "Startup apps", "system-run-symbolic", pages1::startup_page), ("shortcuts", "Shortcuts", "input-keyboard-symbolic", pages1::shortcuts_page),
-    ("datetime", "Date & language", "preferences-system-time-symbolic", pages5::datetime_page), ("icons", "Icons & cursor", "applications-graphics-symbolic", pages5::icons_page), ("lock", "Lock & screensaver", "system-lock-screen-symbolic", pages5::lock_page), ("system", "System", "emblem-system-symbolic", pages1::system_page), ("about", "About", "help-about-symbolic", pages1::about_page)];
+    ("network", "Network", "network-wireless-symbolic", pages4::network_page),
+    ("bluetooth", "Bluetooth", "bluetooth-symbolic", pages4::bluetooth_page),
+    ("display", "Displays", "video-display-symbolic", pages2::display_page),
+    ("sound", "Sound", "audio-volume-high-symbolic", pages7::sound_page),
+    ("power", "Power", "battery-symbolic", pages7::power_page),
+    ("input", "Mouse & keyboard", "input-mouse-symbolic", pages1::input_page),
+    ("appearance", "Appearance", "preferences-desktop-appearance-symbolic", pages1::appearance),
+    ("wallpaper", "Wallpaper", "preferences-desktop-wallpaper-symbolic", pages2::wallpaper_page),
+    ("glass", "Glass & blur", "weather-fog-symbolic", pages1::glass_page),
+    ("fonts", "Fonts", "font-x-generic-symbolic", pages1::fonts_page),
+    ("icons", "Icons & cursor", "applications-graphics-symbolic", pages5::icons_page),
+    ("layout", "Layout", "view-grid-symbolic", pages1::layout_page),
+    ("bar", "Top bar", "view-list-symbolic", pages3::bar_page),
+    ("dock", "Dock", "view-app-grid-symbolic", pages6::dock_page),
+    ("launcher", "App launcher", "system-search-symbolic", pages1::launcher_page),
+    ("notify", "Notifications", "preferences-system-notifications-symbolic", pages4::notify_page),
+    ("behavior", "Behavior", "preferences-system-symbolic", pages1::behavior_page),
+    ("shortcuts", "Shortcuts", "input-keyboard-symbolic", pages1::shortcuts_page),
+    ("startup", "Startup apps", "system-run-symbolic", pages1::startup_page),
+    ("datetime", "Date & language", "preferences-system-time-symbolic", pages5::datetime_page),
+    ("lock", "Lock & screensaver", "system-lock-screen-symbolic", pages5::lock_page),
+    ("system", "System", "emblem-system-symbolic", pages1::system_page),
+    ("about", "About", "help-about-symbolic", pages1::about_page),
+];
 
 fn collect_rows(w: &gtk::Widget, page: &str, idx: usize, out: &mut Vec<(String, String, usize)>) {
     if let Some(r) = w.downcast_ref::<adw::PreferencesRow>() { let t = r.title().to_string(); if !t.is_empty() { let sub = w.downcast_ref::<adw::ActionRow>().and_then(|a| a.subtitle()).map(|s| s.to_string()).unwrap_or_default(); out.push((t, sub, idx)); } }
@@ -90,13 +121,15 @@ fn main() {
         let side = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build(); side.add_css_class("sidebar-list");
         let search = gtk::SearchEntry::builder().placeholder_text("Search settings").margin_start(14).margin_end(14).margin_top(6).margin_bottom(4).build();
         let title = gtk::Label::builder().label("Niri Rust").xalign(0.0).margin_start(22).margin_top(10).margin_bottom(2).build(); title.add_css_class("hero");
+        let heading = gtk::Label::builder().xalign(0.0).build(); heading.add_css_class("page-title"); stack.set_vexpand(true);
         // pages are built when first opened, so start-up stays light
         let built = std::rc::Rc::new(std::cell::RefCell::new(std::collections::HashSet::<&str>::new()));
         for (key, name, icon, _) in PAGES {
-            let h = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).margin_start(6).margin_end(12).build(); h.append(&gtk::Image::from_icon_name(icon)); h.append(&gtk::Label::builder().label(*name).xalign(0.0).build());
+            let h = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).margin_start(6).margin_end(12).build(); let tile = gtk::Box::builder().halign(gtk::Align::Center).valign(gtk::Align::Center).build(); tile.add_css_class("tile-icon"); tile.add_css_class(&format!("sec-{}", section(key).1.trim_start_matches('#'))); let im = gtk::Image::from_icon_name(icon); im.set_pixel_size(16); tile.append(&im); h.append(&tile); h.append(&gtk::Label::builder().label(*name).xalign(0.0).build());
             let row = gtk::ListBoxRow::builder().child(&h).build(); row.set_widget_name(key); side.append(&row);
         }
-        { let (stack, built) = (stack.clone(), built.clone()); side.connect_row_selected(move |_, r| { let Some(r) = r else { return }; let k = r.widget_name();
+        side.set_header_func(|row, before| { let sec = section(&row.widget_name()).0; if before.map(|b| section(&b.widget_name()).0 != sec).unwrap_or(true) { let l = gtk::Label::builder().label(sec).xalign(0.0).build(); l.add_css_class("sec-head"); row.set_header(Some(&l)); } else { row.set_header(gtk::Widget::NONE); } });
+        { let (stack, built, heading) = (stack.clone(), built.clone(), heading.clone()); side.connect_row_selected(move |_, r| { let Some(r) = r else { return }; let k = r.widget_name(); if let Some(p) = PAGES.iter().find(|p| p.0 == k.as_str()) { heading.set_label(p.1); }
             if let Some(p) = PAGES.iter().find(|p| p.0 == k.as_str()) { if built.borrow_mut().insert(p.0) { stack.add_named(&(p.3)(), Some(p.0)); } stack.set_visible_child_name(p.0); } }); }
         // search: build the pages once, collect every row title, list matches; picking one opens its page
         let results = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).margin_start(16).margin_end(16).margin_top(12).margin_bottom(16).build(); results.add_css_class("boxed-list");
@@ -115,7 +148,7 @@ fn main() {
             stack.set_visible_child_name("search"); }); }
         side.select_row(side.row_at_index(PAGES.iter().position(|p| p.0 == start).unwrap_or(0) as i32).as_ref());
         let left = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(240).build(); left.append(&title); left.append(&search); left.append(&gtk::ScrolledWindow::builder().child(&side).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build());
-        let body = gtk::Box::new(gtk::Orientation::Horizontal, 0); body.append(&left); body.append(&gtk::Separator::new(gtk::Orientation::Vertical)); body.append(&stack); overlay.set_child(Some(&body));
+        let body = gtk::Box::new(gtk::Orientation::Horizontal, 0); body.append(&left); body.append(&gtk::Separator::new(gtk::Orientation::Vertical)); let right = gtk::Box::new(gtk::Orientation::Vertical, 0); right.set_hexpand(true); right.append(&heading); right.append(&stack); body.append(&right); overlay.set_child(Some(&body));
         let snap = std::rc::Rc::new(std::cell::RefCell::new(snapshot()));
         // rebuild every page so the controls show the files as they are now
         let refresh = { let (stack, built, side, index) = (stack.clone(), built.clone(), side.clone(), index.clone()); std::rc::Rc::new(move || {

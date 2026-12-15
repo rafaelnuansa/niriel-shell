@@ -9,7 +9,13 @@ mod tray;
 #[path = "../icons.rs"]
 mod icons;
 /// set a module label, swapping icon glyphs for Material Symbols when chosen
-fn put(l: &gtk::Label, s: &str) { l.set_markup(&icons::markup(s)); }
+fn put(l: &gtk::Label, s: &str) {
+    let img = l.parent().and_then(|p| p.downcast::<gtk::Box>().ok()).and_then(|b| b.children().into_iter().next()).and_then(|w| w.downcast::<gtk::Image>().ok());
+    match img {
+        Some(img) if icons::themed() => { let (n, rest) = icons::split(s); img.set_visible(n.is_some()); if let Some(n) = n { img.set_from_icon_name(Some(n), gtk::IconSize::Menu); } l.set_markup(&icons::markup(rest)); l.set_visible(!rest.is_empty() || n.is_none()); }
+        _ => l.set_markup(&icons::markup(s)),
+    }
+}
 
 fn home() -> String { std::env::var("HOME").unwrap_or_default() }
 
@@ -42,7 +48,10 @@ fn module_box(id: &str, conf: &Value) -> (gtk::EventBox, gtk::Label) {
     let lbl = gtk::Label::new(None);
     // GtkEventBox ignores CSS padding, so the "padding: 0 8px" of the pills is applied as label margins (not on spacers/separators)
     if !base.starts_with("custom/spacer") && base != "custom/sep" { lbl.set_margin_start(8); lbl.set_margin_end(8); }
-    eb.add(&lbl);
+    let hb = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    let img = gtk::Image::new(); img.set_no_show_all(true); img.set_margin_start(8); img.set_pixel_size(16); img.set_widget_name("baricon"); hb.pack_start(&img, false, false, 0);
+    if icons::themed() { lbl.set_margin_start(4); }
+    hb.pack_start(&lbl, false, false, 0); eb.add(&hb);
     eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::SCROLL_MASK);
     let conf2 = conf.clone();
     eb.connect_button_press_event(move |_, e| {

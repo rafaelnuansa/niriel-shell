@@ -2,12 +2,29 @@
 //! The choice is `bar_icons` ("nerd" | "material") in ~/.config/nirisettings/settings.json.
 use std::sync::OnceLock;
 
-pub fn material() -> bool {
-    static M: OnceLock<bool> = OnceLock::new();
-    *M.get_or_init(|| {
+fn mode() -> &'static str {
+    static M: OnceLock<String> = OnceLock::new();
+    M.get_or_init(|| {
         let p = format!("{}/.config/nirisettings/settings.json", std::env::var("HOME").unwrap_or_default());
-        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(p).unwrap_or_default()).ok().and_then(|v| v["bar_icons"].as_str().map(|s| s == "material")).unwrap_or(false)
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(p).unwrap_or_default()).ok().and_then(|v| v["bar_icons"].as_str().map(String::from)).unwrap_or_default()
     })
+}
+pub fn material() -> bool { mode() == "material" }
+pub fn themed() -> bool { mode() == "theme" }
+/// freedesktop symbolic icon for a glyph, drawn from the icon theme in use
+fn theme_name(c: char) -> Option<&'static str> {
+    let u = c as u32;
+    if let Some(i) = DIS.iter().position(|x| *x == u) { return Some(["battery-empty-symbolic", "battery-caution-symbolic", "battery-caution-symbolic", "battery-low-symbolic", "battery-low-symbolic", "battery-good-symbolic", "battery-good-symbolic", "battery-good-symbolic", "battery-full-symbolic", "battery-full-symbolic", "battery-full-symbolic"][i]); }
+    if let Some(i) = CHG.iter().position(|x| *x == u) { return Some(["battery-empty-charging-symbolic", "battery-caution-charging-symbolic", "battery-caution-charging-symbolic", "battery-low-charging-symbolic", "battery-low-charging-symbolic", "battery-good-charging-symbolic", "battery-good-charging-symbolic", "battery-good-charging-symbolic", "battery-full-charging-symbolic", "battery-full-charging-symbolic", "battery-full-charged-symbolic"][i]); }
+    Some(match u {
+        0xF05A9 => "network-wireless-signal-excellent-symbolic", 0xF05AA => "network-wireless-offline-symbolic", 0xF0200 => "network-wired-symbolic", 0xF00AF => "bluetooth-active-symbolic", 0xF00B1 => "bluetooth-active-symbolic", 0xF00B2 => "bluetooth-disabled-symbolic",
+        0xF057E => "audio-volume-high-symbolic", 0xF0580 => "audio-volume-low-symbolic", 0xF057F => "audio-volume-muted-symbolic", 0xF075F => "audio-volume-muted-symbolic", 0xF00E0 => "display-brightness-symbolic",
+        0xF009A => "preferences-system-notifications-symbolic", 0xF0425 => "system-shutdown-symbolic", 0xF0EE0 => "utilities-system-monitor-symbolic", 0xF035B => "drive-harddisk-symbolic", 0xF050F => "temperature-symbolic",
+        0xF0493 => "emblem-system-symbolic", 0xF0156 => "window-close-symbolic", 0xF303 => "start-here-symbolic", _ => return None })
+}
+/// In theme mode: the leading glyph as an icon name, and the rest of the text.
+pub fn split(s: &str) -> (Option<&'static str>, &str) {
+    let mut it = s.chars(); match it.next().and_then(theme_name) { Some(n) if themed() => (Some(n), it.as_str().trim_start()), _ => (None, s) }
 }
 const DIS: [u32; 11] = [0xF008E, 0xF007A, 0xF007B, 0xF007C, 0xF007D, 0xF007E, 0xF007F, 0xF0080, 0xF0081, 0xF0082, 0xF0079];
 const CHG: [u32; 11] = [0xF089F, 0xF089C, 0xF0086, 0xF0087, 0xF0088, 0xF089D, 0xF0089, 0xF089E, 0xF008A, 0xF008B, 0xF0085];
