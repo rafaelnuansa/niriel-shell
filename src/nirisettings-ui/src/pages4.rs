@@ -90,6 +90,18 @@ pub fn bluetooth_page() -> gtk::Widget {
 }
 
 // ---------- Notifications (rsnotify reads these keys from wbpanel/config.json) ----------
+/// On-screen display (volume, brightness, keyboard backlight): look, place, time and what it shows. rsnotify rereads settings.json on every show.
+fn osd_groups() -> Vec<adw::PreferencesGroup> {
+    let j = json_file(&app_file()); let st = ["macos", "tahoe", "material", "card", "minimal"]; let cur = j["osd_style"].as_str().unwrap_or("macos").to_string();
+    let pick = crate::previews::style_picker("Look", &["macOS pill", "macOS square", "Material pill", "Material card", "Minimal"], st.iter().position(|x| *x == cur).unwrap_or(0), crate::previews::osd_look, move |i| { json_set(&app_file(), "osd_style", serde_json::json!(st[i])); toast("Saved"); spawn(&["rsnotify", "osd", "volume", "60"]); });
+    let ps = ["auto", "bottom", "top", "left", "right", "center"]; let pc = j["osd_pos"].as_str().unwrap_or("auto");
+    let pos = combo_row("Position", Some("Auto picks the usual place of each look"), &["Auto", "Bottom", "Top", "Left", "Right", "Center"], ps.iter().position(|x| *x == pc).unwrap_or(0) as u32, move |i| { json_set(&app_file(), "osd_pos", serde_json::json!(ps[i as usize])); toast("Saved"); spawn(&["rsnotify", "osd", "volume", "60"]); });
+    let tm = spin_row("Stays for", Some("Seconds"), 0.5, 5.0, 0.5, 1, j["osd_time"].as_f64().unwrap_or(1.5), |v| { json_set(&app_file(), "osd_time", serde_json::json!(v)); toast("Saved"); });
+    let sw = |t: &'static str, k: &'static str| w(&switch_row(t, None, j[k].as_bool().unwrap_or(true), move |v| { json_set(&app_file(), k, serde_json::json!(v)); toast("Saved"); }));
+    vec![group("On-screen display", Some("The popup that appears when you change volume, brightness or the keyboard backlight"), &[&pick, &w(&pos), &w(&tm), &w(&action_row("Preview", None, "Show", || spawn(&["rsnotify", "osd", "brightness", "70"])))]),
+        group("Show it for", None, &[&sw("Volume", "osd_volume"), &sw("Brightness", "osd_brightness"), &sw("Keyboard backlight", "osd_kbd")])]
+}
+
 /// Control center: which tiles and sliders show, how wide each is, panel width and density (rsnotify reads "cc" from settings.json on every open)
 fn cc_groups() -> Vec<adw::PreferencesGroup> {
     let f = app_file(); let cc = json_file(&f)["cc"].clone();
@@ -130,5 +142,5 @@ pub fn notify_page() -> gtk::Widget {
     let op = scale_row("Opacity", Some("100 = solid, lower = more see-through"), 20.0, 100.0, 5.0, (j["notif_opacity"].as_f64().unwrap_or(0.9) * 100.0).round(), move |v| { json_set(&f3, "notif_opacity", serde_json::json!(v / 100.0)); toast("Saved"); });
     let mut gs = vec![group("Position", Some("Where notification popups appear"), &[&place]), group("Popups", None, &[&w(&secs), &w(&op), &w(&action_row("Send a test", None, "Send", || spawn(&["notify-send", "-a", "Niriel", "Hello", "This is how a notification looks"])))]),
         group("Control center", Some("Opens from the bell in the top bar, or with Super+N"), &[&w(&action_row("Open control center", None, "Open", || spawn(&["rsnotify", "toggle"])))])];
-    gs.extend(cc_groups()); page(&gs)
+    gs.extend(osd_groups()); gs.extend(cc_groups()); page(&gs)
 }

@@ -262,3 +262,15 @@ pub fn cal_style(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
         cr.arc(x + cell / 2.0, y + cell / 2.0 - if today && i == 3 { 1.0 } else { 0.0 }, 1.5, 0.0, TAU); fill(cr, fg, if today && matches!(i, 0 | 1 | 4) { 0.0 } else { 0.55 });
         if today && matches!(i, 0 | 1 | 4) { cr.arc(x + cell / 2.0, y + cell / 2.0, 1.5, 0.0, TAU); cr.set_source_rgb(1.0, 1.0, 1.0); let _ = cr.fill(); } } }
 }
+
+/// On-screen display look: macOS pill, macOS square, Material vertical pill, Material card, minimal pill
+pub fn osd_look(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
+    rr(cr, 0.0, 0.0, w, h, 8.0); fill(cr, fg, 0.07); let (cx, cy) = (w / 2.0, h / 2.0);
+    match i {
+        0 => { rr(cr, cx - 50.0, h - 30.0, 100.0, 20.0, 10.0); fill(cr, fg, 0.18); rr(cr, cx - 34.0, h - 22.0, 56.0, 4.0, 2.0); fill(cr, fg, 0.3); rr(cr, cx - 34.0, h - 22.0, 34.0, 4.0, 2.0); fill(cr, ac, 1.0); cr.arc(cx - 42.0, h - 20.0, 3.0, 0.0, TAU); fill(cr, fg, 0.8); }
+        1 => { rr(cr, cx - 34.0, cy - 30.0, 68.0, 60.0, 12.0); fill(cr, fg, 0.18); cr.arc(cx, cy - 8.0, 9.0, 0.0, TAU); fill(cr, fg, 0.85); for k in 0..10 { rr(cr, cx - 28.0 + k as f64 * 5.7, cy + 14.0, 4.0, 4.0, 1.0); fill(cr, fg, if k < 6 { 0.85 } else { 0.28 }); } }
+        2 => { rr(cr, w - 34.0, cy - 32.0, 22.0, 64.0, 11.0); fill(cr, fg, 0.18); rr(cr, w - 31.0, cy - 8.0, 16.0, 24.0, 8.0); fill(cr, ac, 1.0); cr.arc(w - 23.0, cy + 22.0, 3.0, 0.0, TAU); fill(cr, fg, 0.8); }
+        3 => { rr(cr, cx - 52.0, 10.0, 104.0, 38.0, 12.0); fill(cr, fg, 0.18); cr.arc(cx - 40.0, 24.0, 6.0, 0.0, TAU); fill(cr, ac, 0.9); rr(cr, cx - 28.0, 21.0, 40.0, 4.0, 2.0); fill(cr, fg, 0.7); rr(cr, cx - 42.0, 35.0, 84.0, 6.0, 3.0); fill(cr, fg, 0.28); rr(cr, cx - 42.0, 35.0, 52.0, 6.0, 3.0); fill(cr, ac, 1.0); }
+        _ => { rr(cr, cx - 28.0, h - 28.0, 56.0, 18.0, 9.0); fill(cr, fg, 0.18); cr.arc(cx - 16.0, h - 19.0, 3.0, 0.0, TAU); fill(cr, fg, 0.8); rr(cr, cx - 7.0, h - 21.0, 20.0, 4.0, 2.0); fill(cr, fg, 0.6); }
+    }
+}

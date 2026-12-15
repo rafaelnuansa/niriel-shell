@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.8.0
+- On-screen display (volume, brightness, keyboard backlight) has five looks with previews: macOS pill, macOS square, Material pill, Material card, minimal; plus position, duration and per-kind on/off (Notifications page).
+- Volume popup: test buttons removed; every output and input device is listed and selectable, with their ports.
+- Workspace numbers (and all workspace styles) no longer get the bar text shadow.
+
 ## 2.7.0
 - Workspace dots follow the style settings (fixed box per dot, size, larger active size, accent colour, hover).
 - Display popup is wider with tidy tiles for resolution and screen mode.

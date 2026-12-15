@@ -270,12 +270,19 @@ def volume(close):
         except (OSError, ValueError): j = {}
         j["volume_boost"] = not boost; json.dump(j, open(f"{HOME}/.config/nirisettings/settings.json", "w"), indent=2)
         close(); subprocess.Popen(["sh", "-c", "sleep 0.25; wbpanel volume"], start_new_session=True)
-    def test(side): spawn("paplay", SND + f"audio-channel-front-{side}.oga")
     default = sh("pactl", "get-default-sink"); sinks = json.loads(sh("pactl", "-f", "json", "list", "sinks") or "[]")
     kids = [hbox(label("󰕾  Volume", "title"), lab), slider(vol, changed, top),
-            hbox(chip("󰝟  Muted" if muted else "󰕾  Mute", lambda: (spawn("pamixer", "-t"), close()), on=muted), chip("Boost 150%", set_boost, on=boost), homog=True),
-            hbox(chip("Test left", lambda: test("left")), chip("Test right", lambda: test("right")), chip("󰒓  Mixer", lambda: (spawn("pavucontrol"), close())), homog=True)]
-    if sinks: kids += [Gtk.Separator(), label("Output", "sub")] + [row(s["description"], lambda n=s["name"]: (spawn("pactl", "set-default-sink", n), close()), on=s["name"] == default) for s in sinks]
+            hbox(chip("󰝟  Muted" if muted else "󰕾  Mute", lambda: (spawn("pamixer", "-t"), close()), on=muted), chip("Boost 150%", set_boost, on=boost), chip("󰒓  Mixer", lambda: (spawn("pavucontrol"), close())), homog=True)]
+    def devices(title, items, current, setdev, setport):
+        """Every device PulseAudio/PipeWire sees; the chosen one is marked, and its ports (speakers, headphones, internal mic...) can be picked too."""
+        out = [Gtk.Separator(), label(title, "sub")]
+        for d in items:
+            out.append(row(d["description"], lambda n=d["name"]: (spawn("pactl", setdev, n), close()), on=d["name"] == current))
+            ports = [p for p in d.get("ports", []) if p.get("availability") != "not available"]
+            if d["name"] == current and len(ports) > 1:
+                for p in ports: out.append(row("    " + p["description"], lambda n=d["name"], pn=p["name"]: (spawn("pactl", setport, n, pn), close()), on=p["name"] == d.get("active_port")))
+        return out
+    if sinks: kids += devices("Output device", sinks, default, "set-default-sink", "set-sink-port")
     # input
     srcs = [s for s in json.loads(sh("pactl", "-f", "json", "list", "sources") or "[]") if not s["name"].endswith(".monitor")]
     if srcs:
@@ -283,7 +290,7 @@ def volume(close):
         mlab = label(f"{mic}%", "sub", 1.0)
         def mchanged(s): v = int(s.get_value()); mlab.set_text(f"{v}%"); spawn("pamixer", "--default-source", "--set-volume", str(v))
         kids += [Gtk.Separator(), hbox(label("󰍬  Input", "title"), mlab), slider(mic, mchanged), hbox(chip("󰍭  Muted" if mmuted else "󰍬  Mute mic", lambda: (spawn("pamixer", "--default-source", "-t"), close()), on=mmuted), homog=True)]
-        if len(srcs) > 1: kids += [row(s["description"], lambda n=s["name"]: (spawn("pactl", "set-default-source", n), close()), on=s["name"] == dsrc) for s in srcs]
+        kids += devices("Input device", srcs, dsrc, "set-default-source", "set-source-port")
     # apps
     apps = json.loads(sh("pactl", "-f", "json", "list", "sink-inputs") or "[]")
     if apps:

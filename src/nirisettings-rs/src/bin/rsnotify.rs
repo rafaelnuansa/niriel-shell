@@ -312,6 +312,10 @@ fn css() -> String {
       .slider-row {{ background: {tint}; border-radius: 18px; padding: 10px 14px; }} .empty {{ color: {dim}; padding: 24px; }} \
       #osd {{ background: {bg}; border-radius: 22px; border: 1px solid {line}; padding: 14px 22px; }} #osd .oglyph {{ font-size: 24px; }} #osd .opct {{ font-weight: bold; font-size: 14px; }} \
       progressbar {{ min-height: 8px; padding: 0; margin: 0; }} progressbar trough {{ background: {trough}; border-radius: 8px; min-height: 8px; min-width: 190px; border: none; padding: 0; }} progressbar progress {{ background: {accl}; border-radius: 8px; min-height: 8px; border: none; }} \
+      #osd.osd-tahoe {{ border-radius: 26px; padding: 26px 34px 24px 34px; }} .oglyph-big {{ font-size: 64px; }} #osd .blk-on {{ background: {fg}; border-radius: 2px; }} #osd .blk-off {{ background: {trough}; border-radius: 2px; }} \
+      #osd.osd-material {{ border-radius: 34px; padding: 18px 10px 12px 10px; }} #osd.osd-material progressbar trough {{ min-width: 44px; min-height: 190px; border-radius: 22px; }} #osd.osd-material progressbar progress {{ min-width: 44px; border-radius: 22px; background: {accl}; }} \
+      .oglyph-tonal {{ font-size: 22px; background: {tint}; border-radius: 999px; padding: 10px 12px; }} #osd.osd-card {{ border-radius: 28px; padding: 18px 22px; }} #osd.osd-card progressbar trough {{ min-height: 14px; min-width: 280px; border-radius: 14px; }} #osd.osd-card progressbar progress {{ min-height: 14px; border-radius: 14px; }} .otitle {{ font-weight: bold; font-size: 15px; }} \
+      #osd.osd-minimal {{ border-radius: 999px; padding: 8px 18px; }} \
       scrolledwindow, viewport {{ background: transparent; }}", font_family(), if light { "#ffffff" } else { "#ffffff" })
 }
 fn load_css() {
@@ -319,25 +323,46 @@ fn load_css() {
     PROV.with(|p| { let _ = p.load_from_data(css().as_bytes()); });
 }
 
+/// One on-screen-display look: macos (pill), tahoe (square with blocks), material (vertical pill), card (Material card) or minimal
+fn build_osd(style: &str, glyph: &str, title: &str, ptxt: &str, frac: f64) -> gtk::Box {
+    let lab = |t: &str, c: &str| { let l = gtk::Label::new(Some(t)); l.style_context().add_class(c); l };
+    let gl = |c: &str| { let l = gtk::Label::new(None); l.set_markup(&icons::markup(glyph)); l.style_context().add_class(c); l };
+    let bar = |vertical: bool| { let b = gtk::ProgressBar::new(); b.set_fraction(frac); if vertical { b.set_orientation(gtk::Orientation::Vertical); b.set_inverted(true); b.set_size_request(44, 190); } else { b.set_valign(gtk::Align::Center); } b };
+    let root = match style {
+        "tahoe" => { let r = gtk::Box::new(gtk::Orientation::Vertical, 14); let blocks = gtk::Box::new(gtk::Orientation::Horizontal, 3); blocks.set_halign(gtk::Align::Center); let on = (frac * 16.0).round() as i32;
+            for i in 0..16 { let b = gtk::Box::new(gtk::Orientation::Horizontal, 0); b.set_size_request(9, 8); b.style_context().add_class(if i < on { "blk-on" } else { "blk-off" }); blocks.pack_start(&b, false, false, 0); }
+            r.pack_start(&gl("oglyph-big"), false, false, 0); r.pack_start(&blocks, false, false, 0); r }
+        "material" => { let r = gtk::Box::new(gtk::Orientation::Vertical, 12); r.pack_start(&lab(ptxt, "opct"), false, false, 0); r.pack_start(&bar(true), false, false, 0); r.pack_start(&gl("oglyph-tonal"), false, false, 0); r }
+        "card" => { let r = gtk::Box::new(gtk::Orientation::Vertical, 12); let h = gtk::Box::new(gtk::Orientation::Horizontal, 12); let t = lab(title, "otitle"); t.set_xalign(0.0);
+            h.pack_start(&gl("oglyph-tonal"), false, false, 0); h.pack_start(&t, true, true, 0); h.pack_end(&lab(ptxt, "opct"), false, false, 0); let b = bar(false); b.set_size_request(280, 14); r.pack_start(&h, false, false, 0); r.pack_start(&b, false, false, 0); r }
+        "minimal" => { let r = gtk::Box::new(gtk::Orientation::Horizontal, 10); r.pack_start(&gl("oglyph"), false, false, 0); r.pack_start(&lab(ptxt, "opct"), false, false, 0); r }
+        _ => { let r = gtk::Box::new(gtk::Orientation::Horizontal, 14); let b = bar(false); b.set_size_request(190, 8); let p = lab(ptxt, "opct"); p.set_width_chars(4); r.pack_start(&gl("oglyph"), false, false, 0); r.pack_start(&b, true, true, 0); r.pack_start(&p, false, false, 0); r } };
+    root.set_widget_name("osd"); root.style_context().add_class(&format!("osd-{style}")); root
+}
 fn run_daemon() {
     gtk::init().expect("gtk"); let (tx, rx) = mpsc::channel();
     let conn = match Builder::session().and_then(|b| b.name("org.freedesktop.Notifications")).and_then(|b| b.name("local.rsnotify"))
         .and_then(|b| b.serve_at("/org/freedesktop/Notifications", Server { tx: tx.clone(), next: Arc::new(AtomicU32::new(1)) })).and_then(|b| b.serve_at("/local/rsnotify", Ctl { tx })).and_then(|b| b.build()) {
         Ok(c) => c, Err(e) => { eprintln!("rsnotify: cannot own org.freedesktop.Notifications (is mako still running?): {e}"); std::process::exit(1); } };
     load_css();
-    // volume / brightness / keyboard-light HUD (macOS style pill at the bottom centre)
-    let osd = layer("osd"); osd.set_anchor(Edge::Bottom, true); osd.set_layer_shell_margin(Edge::Bottom, 96); osd.set_exclusive_zone(-1); osd.set_opacity(0.0);
-    let obox = gtk::Box::new(gtk::Orientation::Horizontal, 14); obox.set_widget_name("osd"); let oglyph = gtk::Label::new(None); oglyph.style_context().add_class("oglyph");
-    let obar = gtk::ProgressBar::new(); obar.set_valign(gtk::Align::Center); obar.set_halign(gtk::Align::Fill); obar.set_size_request(190, 8); let opct = gtk::Label::new(None); opct.style_context().add_class("opct"); opct.set_width_chars(4);
-    obox.pack_start(&oglyph, false, false, 0); obox.pack_start(&obar, true, true, 0); obox.pack_start(&opct, false, false, 0); osd.add(&obox); obox.show_all();
+    // volume / brightness / keyboard-light HUD: five looks (Niriel > Notifications > On-screen display), rebuilt on every show so a changed style applies at once
+    let osd = layer("osd"); osd.set_exclusive_zone(-1); osd.set_opacity(0.0);
     let osd_state = Rc::new(Cell::new(0u32)); // generation counter: only the newest event may hide the HUD
-    let show_osd = { let (osd, oglyph, obar, opct, gen) = (osd.clone(), oglyph.clone(), obar.clone(), opct.clone(), osd_state.clone()); move |kind: String, v: i32, muted: bool| {
+    let show_osd = { let (osd, gen) = (osd.clone(), osd_state.clone()); move |kind: String, v: i32, muted: bool| {
+        let st = settings(); if st[format!("osd_{}", if kind == "volume" || kind == "kbd" { kind.as_str() } else { "brightness" })].as_bool() == Some(false) { return; }
+        let style = st["osd_style"].as_str().unwrap_or("macos").to_string(); let pos = st["osd_pos"].as_str().filter(|p| *p != "auto").unwrap_or(match style.as_str() { "material" => "right", "card" => "top", _ => "bottom" }).to_string();
         let pct = v.clamp(0, 100); let g = match (kind.as_str(), muted) { ("volume", true) => "\u{F075F}", ("volume", _) => if pct < 34 { "\u{F057F}" } else if pct < 67 { "\u{F0580}" } else { "\u{F057E}" }, ("kbd", _) => "\u{F030C}", _ => "\u{F00E0}" };
-        oglyph.set_markup(&icons::markup(g)); obar.set_fraction(if muted { 0.0 } else { pct as f64 / 100.0 }); opct.set_text(&if muted { "Muted".to_string() } else { format!("{pct}%") });
+        let title = match kind.as_str() { "volume" => "Volume", "kbd" => "Keyboard backlight", _ => "Brightness" };
+        let ptxt = if muted { "Muted".to_string() } else { format!("{pct}%") }; let frac = if muted { 0.0 } else { pct as f64 / 100.0 };
+        if let Some(c) = osd.child() { osd.remove(&c); }
+        let root = build_osd(&style, g, title, &ptxt, frac); osd.add(&root);
+        for e in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] { osd.set_anchor(e, false); }
+        match pos.as_str() { "top" => { osd.set_anchor(Edge::Top, true); osd.set_layer_shell_margin(Edge::Top, 24); } "left" => { osd.set_anchor(Edge::Left, true); osd.set_layer_shell_margin(Edge::Left, 28); }
+            "right" => { osd.set_anchor(Edge::Right, true); osd.set_layer_shell_margin(Edge::Right, 28); } "center" => {} _ => { osd.set_anchor(Edge::Bottom, true); osd.set_layer_shell_margin(Edge::Bottom, 96); } }
         load_css(); let n = gen.get() + 1; gen.set(n); osd.show_all();
-        let (w1, g1) = (osd.clone(), gen.clone());
+        let hold = (st["osd_time"].as_f64().unwrap_or(1.5) * 1000.0) as u64; let (w1, g1) = (osd.clone(), gen.clone());
         glib::timeout_add_local(Duration::from_millis(16), { let w = w1.clone(); move || { let o = w.opacity() + 0.12; w.set_opacity(o.min(1.0)); if o >= 1.0 { glib::ControlFlow::Break } else { glib::ControlFlow::Continue } } });
-        glib::timeout_add_local_once(Duration::from_millis(1500), move || { if g1.get() != n { return; }
+        glib::timeout_add_local_once(Duration::from_millis(hold), move || { if g1.get() != n { return; }
             let (w2, g2) = (w1.clone(), g1.clone()); glib::timeout_add_local(Duration::from_millis(16), move || { if g2.get() != n { return glib::ControlFlow::Break; } let o = w2.opacity() - 0.08; w2.set_opacity(o.max(0.0)); if o <= 0.0 { w2.hide(); glib::ControlFlow::Break } else { glib::ControlFlow::Continue } }); });
     } };
 

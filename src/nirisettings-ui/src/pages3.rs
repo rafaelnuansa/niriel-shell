@@ -55,7 +55,7 @@ fn bar_height() -> i64 { re(r#""height": (\d+)"#).captures(&rd(&bar_cfg())).and_
 fn ws_css(d: &Ws) -> String {
     let (s, sa, g, c) = (d.size, d.sa.max(1), d.gap, &d.color); let h = g as f64 / 2.0; let mm = ((bar_height() - s) / 2).max(0);
     let tr = match d.anim.as_str() { "none" => "none", "bouncy" => "all .4s cubic-bezier(.34,1.56,.64,1)", _ => "all .25s ease" };
-    let base = format!("#workspaces button {{ background: transparent; color: #cac4d0; border: none; border-radius: 999px; margin: 0 {h}px; padding: 0; min-height: 0; min-width: 0; transition: {tr}; box-shadow: none; font-size: {s}px; }}\n#workspaces button:hover {{ background: transparent; color: #ffffff; }}\n#workspaces button label {{ font-size: inherit; }}\n");
+    let base = format!("#workspaces button {{ background: transparent; color: #cac4d0; border: none; border-radius: 999px; margin: 0 {h}px; padding: 0; min-height: 0; min-width: 0; transition: {tr}; box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; font-size: {s}px; }}\n#workspaces button label {{ text-shadow: none; }}\n#workspaces button:hover {{ background: transparent; color: #ffffff; }}\n#workspaces button label {{ font-size: inherit; }}\n");
     let hmax = (bar_height() - 8).max(6); let (sh, sw) = (s.min(hmax), sa.min(hmax)); // shapes are centred in the bar and never taller than it
     let extra = match d.style.as_str() {
         "pill" => format!("#workspaces button {{ font-size: 1px; padding: 0; min-width: {sh}px; min-height: {sh}px; margin: 0 {h}px; background: rgba(230,224,233,.35); }}\n#workspaces button.active, #workspaces button.focused {{ min-width: {}px; background: {c}; }}\n", (sw as f64 * 2.4) as i64),
