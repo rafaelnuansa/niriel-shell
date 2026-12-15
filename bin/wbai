@@ -67,9 +67,21 @@ def data():
 
 def short(n): return f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.0f}k" if n >= 1e3 else str(n)
 
+WINDOWS = (("today", "day"), ("h5", "h5"), ("week", "week"), ("month", "month"))
+def ratio(p):
+    """Highest used/limit over the windows that have a limit (0 when none is set)."""
+    return max([p.get(k, 0) / l for k, lk in WINDOWS for l in [int((p.get("limits") or {}).get(lk, 0) or 0)] if l] or [0])
+
 if __name__ == "__main__":
     d = data()
     if sys.argv[1:] == ["json"]: print(json.dumps(d))
     else:
-        parts = [(p["text"] if "text" in p else short(p["today"])) for p in d["providers"]]
-        print("\U000F06A9 " + "  ".join(parts) if parts else "\U000F06A9")
+        fmt = conf().get("bar_label", "tokens"); parts = []; worst = 0
+        for p in d["providers"]:
+            if "text" in p: parts.append(p["text"]); continue
+            r = ratio(p); worst = max(worst, r)
+            pct = f"{r * 100:.0f}%" if r else short(p["today"])  # no limit set: fall back to tokens
+            parts.append({"percent": pct, "both": f"{short(p['today'])} {pct}" if r else pct}.get(fmt, short(p["today"])))
+        icon = "\U000F06A9"
+        print(icon if fmt == "icon" else f"{icon} " + "  ".join(parts) if parts else icon)
+        print("crit" if worst >= 0.9 else "warn" if worst >= 0.75 else "")

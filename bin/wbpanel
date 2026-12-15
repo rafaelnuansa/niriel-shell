@@ -23,6 +23,7 @@ button.item { padding: 6px 8px; }
 button.tile.danger label { color: #ff6b5e; }
 levelbar trough { background: @@TROUGH@@; border-radius: 6px; min-height: 8px; }
 levelbar block.filled { background: @@ACC@@; border-radius: 6px; border: none; }
+levelbar.warn block.filled { background: #f9a825; } levelbar.crit block.filled { background: #d93025; }
 levelbar block.empty { background: transparent; border: none; }
 .mi { font-family: "Material Symbols Rounded"; font-size: 22px; }
 button.iconbtn { padding: 8px 0; }
@@ -228,9 +229,10 @@ def ai(close):
         kids += [head, label(f"{p['msgs']} replies today", "sub")]
         for key, name in (("today", "Today"), ("h5", "Last 5 h"), ("week", "7 days"), ("month", "30 days")):
             lim = int(p.get("limits", {}).get({"today": "day"}.get(key, key), 0) or 0)  # limits: day, h5, week, month (tokens, 0 = none)
-            row = hbox(label(name, "sub"), label(wb.short(p.get(key, 0)) + (f" / {wb.short(lim)}" if lim else ""), "sub", 1.0), homog=True); kids.append(row)
+            pc = p.get(key, 0) / lim if lim else 0
+            row = hbox(label(name, "sub"), label(wb.short(p.get(key, 0)) + (f" / {wb.short(lim)}  ·  {pc * 100:.0f}%" if lim else ""), "sub", 1.0), homog=True); kids.append(row)
             if lim:
-                bar = Gtk.LevelBar(); bar.set_min_value(0); bar.set_max_value(lim); bar.set_value(min(p.get(key, 0), lim)); kids.append(bar)
+                bar = Gtk.LevelBar(); bar.set_min_value(0); bar.set_max_value(lim); bar.set_value(min(p.get(key, 0), lim)); bar.get_style_context().add_class("crit" if pc >= 0.9 else "warn" if pc >= 0.75 else "ok"); kids.append(bar)
     have = {p.get("id") for p in provs}
     adds = [chip(f"+ {n}", (lambda k=k: save(provs + [{"id": k}]))) for k, n in (("claude", "Claude Code"), ("codex", "Codex")) if k not in have]
     adds.append(chip("+ Command…", lambda: (close(), spawn("nirisettings", "bar"))))

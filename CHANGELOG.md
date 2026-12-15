@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.4.1
+- AI usage: amber at 75% and red at 90% of a limit (bar widget and popup meters), percentages in the popup, bar label can be tokens, percent, both or icon only; Settings split into three plain groups (widget, custom commands, limits).
+
 ## 2.4.0
 - AI usage: daily, 5-hour, weekly and monthly figures with a meter for every limit you set per provider (Settings > Top bar > AI usage); robot icon.
 - Control center: XS is now a half-column, icon-only tile (S one column, M two, L three, XL full row); Keep awake state read correctly.

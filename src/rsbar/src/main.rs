@@ -322,7 +322,8 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
             let mut conf = conf.clone(); if !conf.is_object() { conf = serde_json::json!({}); } if conf.get("on-click").is_none() { conf["on-click"] = serde_json::json!("wbpanel ai"); }
             let (eb, l) = module_box(id, &conf); eb.set_tooltip_text(Some("AI usage: click for details"));
             let (tx, rx) = std::sync::mpsc::channel::<String>(); std::thread::spawn(move || loop { let _ = tx.send(sh("wbai bar")); std::thread::sleep(std::time::Duration::from_secs(60)); });
-            glib::timeout_add_local(std::time::Duration::from_millis(500), move || { while let Ok(s) = rx.try_recv() { put(&l, &s); } glib::ControlFlow::Continue }); Some(eb.upcast()) }
+            let (eb2, mut prev) = (eb.clone(), vec![]); // second output line = "warn" or "crit" when a limit is nearly used up
+            glib::timeout_add_local(std::time::Duration::from_millis(500), move || { while let Ok(s) = rx.try_recv() { let (txt, lvl) = s.split_once('\n').unwrap_or((&s, "")); put(&l, txt); set_classes(&eb2, &if lvl.is_empty() { vec![] } else { vec![format!("ai-{}", lvl.trim())] }, &mut prev); } glib::ControlFlow::Continue }); Some(eb.upcast()) }
         "custom/resources" => { // CPU, memory, temperature and disk in one widget; which ones, and how, is chosen in Niriel > Top bar
             let mut conf = conf.clone(); if !conf.is_object() { conf = serde_json::json!({}); } if conf.get("on-click").is_none() { conf["on-click"] = serde_json::json!("wbpanel resources"); }
             let (eb, l) = module_box(id, &conf); let items: Vec<String> = setting("resources_items").as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_else(|| vec!["cpu".into(), "memory".into()]);
@@ -457,7 +458,7 @@ fn main() {
       let p = gtk::CssProvider::new(); p.load_from_data(&format!("#tray {{ background: rgba(128,128,128,0.14); border-radius: 14px; padding: 2px 6px; }} #tray .trayicon {{ padding: 2px 4px; border-radius: 10px; transition: background 150ms; }} #tray .trayicon:hover {{ background: rgba(128,128,128,0.3); }}
         window#waybar {{ padding: 0; }} /* GTK3 ignored the old window padding in style.css; GTK4 would honour it and leave an empty strip */ #custom-distro label {{ font-size: {dsz}px; }} box.editing {{ border: 1px dashed {acc}; border-radius: 8px; margin: 3px 1px; }} box.editing:hover {{ background: alpha({acc}, 0.25); }}
         #editbar {{ background: {acc}; border-radius: 12px; padding: 0 4px; margin: 3px 6px 3px 0; }} #editbar label {{ color: #ffffff; font-weight: bold; padding: 0 6px; }}
-        {active_css}"));
+        {active_css} box.ai-warn label, box.ai-warn image {{ color: #f9a825; }} box.ai-crit label, box.ai-crit image {{ color: #ff5449; font-weight: bold; }}"));
       gtk::style_context_add_provider_for_display(&display(), &p, gtk::STYLE_PROVIDER_PRIORITY_USER + 1); }
     let win = gtk::Window::new(); win.set_widget_name("waybar"); win.set_decorated(false);
     win.init_layer_shell(); win.set_namespace(Some("waybar")); win.set_layer(Layer::Top);
