@@ -62,7 +62,9 @@ fn ws_css(d: &Ws) -> String {
         "numbers" => format!("#workspaces button {{ font-size: {}px; padding: 0; min-width: {}px; min-height: {}px; margin: 0 {h}px; }}\n#workspaces button.active, #workspaces button.focused {{ background: {c}; color: #1d1b20; font-weight: bold; }}\n", (sh as f64 * 0.62).max(9.0) as i64, (sh as f64 * 1.15) as i64, (sh as f64 * 1.15) as i64),
         "apps" => format!("#workspaces button {{ font-size: {s}px; padding: 2px 7px; margin: 0 {h}px; border-radius: 12px; }}\n#workspaces button image {{ opacity: .6; }}\n#workspaces button.active, #workspaces button.focused {{ background: alpha({c}, 0.28); }}\n#workspaces button.active image, #workspaces button.focused image {{ opacity: 1; }}\n#workspaces button .more {{ font-size: 10px; }}\n"),
         "lines" => format!("#workspaces button {{ font-size: 1px; padding: 0; border-radius: 2px; min-height: 4px; min-width: {}px; margin: 0 {h}px; background: rgba(230,224,233,.35); }}\n#workspaces button.active, #workspaces button.focused {{ min-width: {}px; background: {c}; }}\n", (sh as f64 * 1.6) as i64, (sw as f64 * 2.6) as i64),
-        _ => format!("#workspaces button.active, #workspaces button.focused {{ color: {c}; font-size: {sa}px; }}\n") };
+        _ => { // dots: one fixed box per workspace so nothing jumps, dim marks, the active one in the accent and (optionally) larger
+            let sd = if d.sa > 0 { d.sa } else { s }; let bx = s.max(sd) + 4;
+            format!("#workspaces button {{ color: alpha(currentColor, .38); min-width: {bx}px; min-height: {bx}px; margin: 0 {h}px; }}\n#workspaces button:hover {{ color: alpha(currentColor, .75); }}\n#workspaces button.active, #workspaces button.focused {{ color: {c}; font-size: {sd}px; }}\n") } };
     format!("/* ws: style={} size={s} sa={sa} gap={g} anim={} color={c} ia={} ib={} */\n{base}{extra}", d.style, d.anim, d.ia, d.ib)
 }
 fn ws_write(d: &Ws) {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.7.0
+- Workspace dots follow the style settings (fixed box per dot, size, larger active size, accent colour, hover).
+- Display popup is wider with tidy tiles for resolution and screen mode.
+- Volume popup: boost to 150%, a short sound after you change the level, left and right test tones, input device and mic, and a slider per playing app.
+- Wi-Fi popup: saved networks show their password and a QR code to join from a phone.
+- Fix: the popup toggle could signal an unrelated process whose command line mentioned wbpanel.
+
 ## 2.6.2
 - Popups open right under the bar widget that was clicked (dropdown and floating modes; offcanvas and centered keep their place).
 - AI usage and Resources text now share the font, size and weight of the other bar widgets.
