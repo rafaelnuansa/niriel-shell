@@ -191,20 +191,52 @@ fn tile_click(ui: &Rc<Ui>, id: &str, on: bool) { match id {
     "profile" => spawn(&format!("powerprofilesctl set {}", if on { "balanced" } else { "performance" })),
     "screenshot" => { toggle(ui); spawn("sleep 0.4; niri msg action screenshot"); } "colorpicker" => { toggle(ui); spawn("sleep 0.3; hyprpicker -a"); } "lock" => { toggle(ui); spawn("hyprlock"); }
     "settings" => { toggle(ui); spawn("nirisettings"); } "power" => { toggle(ui); spawn("powermenu"); } _ => {} } }
+const SIZES: &[(&str, &str)] = &[("xs", "XS"), ("s", "S"), ("m", "M"), ("l", "L"), ("xl", "XL")];
+const SLIDERS: &[(&str, &str)] = &[("volume", "Volume slider"), ("brightness", "Brightness slider"), ("mic", "Microphone slider"), ("media", "Now playing")];
+type Item = (String, String); // (id, size)
+fn cc_items() -> Vec<Item> {
+    settings()["cc"]["items"].as_array().map(|a| a.iter().filter_map(|x| Some((x["id"].as_str()?.to_string(), x["size"].as_str().map(String::from).unwrap_or_else(|| match x["span"].as_i64() { Some(2) => "m", Some(3) => "l", Some(n) if n >= 4 => "xl", _ => "s" }.into())))).collect())
+        .unwrap_or_else(|| ["wifi", "bluetooth", "dnd", "volume", "brightness"].iter().map(|s| (s.to_string(), "s".to_string())).collect())
+}
+fn save_items(items: &[Item]) {
+    let p = format!("{}/.config/nirisettings/settings.json", home()); let mut j = settings(); if !j["cc"].is_object() { j["cc"] = serde_json::json!({}); }
+    j["cc"]["items"] = serde_json::json!(items.iter().map(|i| serde_json::json!({"id": i.0, "size": i.1})).collect::<Vec<_>>());
+    let _ = std::fs::write(p, serde_json::to_string_pretty(&j).unwrap_or_default());
+}
+fn label_of(id: &str) -> String { TILES.iter().find(|t| t.0 == id).map(|t| t.2.to_string()).or_else(|| SLIDERS.iter().find(|t| t.0 == id).map(|t| t.1.to_string())).unwrap_or_else(|| id.into()) }
+/// Right-click menu of a widget: resize (XS to XL), move, remove. Saves, then rebuilds the panel.
+fn widget_menu(ui: &Rc<Ui>, w: &impl IsA<gtk::Widget>, id: &str) {
+    let (u, id) = (ui.clone(), id.to_string()); let w = w.clone().upcast::<gtk::Widget>();
+    w.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
+    w.connect_button_press_event(move |wd, e| {
+        if e.button() != 3 { return glib::Propagation::Proceed; }
+        let items = cc_items(); let Some(pos) = items.iter().position(|i| i.0 == id) else { return glib::Propagation::Proceed };
+        let menu = gtk::Menu::new();
+        let head = gtk::MenuItem::with_label(&format!("{} · size", label_of(&id))); head.set_sensitive(false); menu.append(&head);
+        for (k, name) in SIZES { let it = gtk::CheckMenuItem::with_label(name); it.set_active(items[pos].1 == *k); it.set_draw_as_radio(true); let (u2, id2, k2) = (u.clone(), id.clone(), k.to_string());
+            it.connect_activate(move |m| { if !m.is_active() && false { return; } let mut l = cc_items(); if let Some(x) = l.iter_mut().find(|x| x.0 == id2) { x.1 = k2.clone(); } save_items(&l); rebuild(&u2); }); menu.append(&it); }
+        menu.append(&gtk::SeparatorMenuItem::new());
+        for (name, d) in [("Move earlier", -1i32), ("Move later", 1)] { let it = gtk::MenuItem::with_label(name); let (u2, id2) = (u.clone(), id.clone());
+            it.connect_activate(move |_| { let mut l = cc_items(); if let Some(i) = l.iter().position(|x| x.0 == id2) { let j = i as i32 + d; if j >= 0 && (j as usize) < l.len() { l.swap(i, j as usize); save_items(&l); rebuild(&u2); } } }); menu.append(&it); }
+        let rm = gtk::MenuItem::with_label("Remove"); let (u2, id2) = (u.clone(), id.clone()); rm.connect_activate(move |_| { let mut l = cc_items(); l.retain(|x| x.0 != id2); save_items(&l); rebuild(&u2); }); menu.append(&rm);
+        menu.show_all(); menu.popup_at_pointer(Some(e)); let _ = wd; glib::Propagation::Stop });
+}
+fn rebuild(ui: &Rc<Ui>) { let u = ui.clone(); glib::idle_add_local_once(move || { build_cc(&u); refresh(&u); }); }
 /// Rebuilds the configurable part of the panel from settings.json ("cc": width, columns, density, items) every time it opens, so Niriel's changes show up at once.
 fn build_cc(ui: &Rc<Ui>) {
     let cfg = settings()["cc"].clone(); let width = cfg["width"].as_i64().unwrap_or(W as i64).clamp(300, 640) as i32; ui.width.set(width); ui.panel.set_size_request(width, -1);
     let sc = ui.root.style_context(); for c in ["d-compact", "d-large"] { sc.remove_class(c); } match cfg["density"].as_str() { Some("compact") => sc.add_class("d-compact"), Some("large") => sc.add_class("d-large"), _ => {} }
     ui.stats.set_visible(cfg["stats"].as_bool().unwrap_or(true)); let notes = cfg["notifications"].as_bool().unwrap_or(true); ui.nh.set_visible(notes); ui.sw.set_visible(notes);
     for c in ui.cc.children() { ui.cc.remove(&c); } ui.updaters.borrow_mut().clear();
-    let cols = cfg["cols"].as_i64().unwrap_or(3).clamp(2, 5) as i32;
-    let items: Vec<(String, i32)> = cfg["items"].as_array().map(|a| a.iter().filter_map(|x| Some((x["id"].as_str()?.to_string(), x["span"].as_i64().unwrap_or(1).clamp(1, 5) as i32))).collect()).unwrap_or_else(|| ["wifi", "bluetooth", "dnd", "volume", "brightness"].iter().map(|s| (s.to_string(), 1)).collect());
+    let cols = cfg["cols"].as_i64().unwrap_or(3).clamp(2, 5) as i32; let items = cc_items();
     let mut grid: Option<(gtk::Grid, i32, i32)> = None; // consecutive tiles share one grid
-    for (id, span) in items {
+    for (id, size) in items.iter().cloned() {
+        let span = match size.as_str() { "m" => 2, "l" => 3, "xl" => cols, _ => 1 }.min(cols);
         if let Some(t) = TILES.iter().find(|t| t.0 == id) {
             let g = grid.get_or_insert_with(|| { let g = gtk::Grid::new(); g.set_column_spacing(10); g.set_row_spacing(10); g.set_column_homogeneous(true); (g, 0, 0) });
-            let sp = span.min(cols); if g.1 + sp > cols { g.1 = 0; g.2 += 1; }
-            let b = tile(t.1, t.2, sp > 1); g.0.attach(&b, g.1, g.2, sp, 1); g.1 += sp; if g.1 >= cols { g.1 = 0; g.2 += 1; }
+            if g.1 + span > cols { g.1 = 0; g.2 += 1; }
+            let b = tile(t.1, t.2, span > 1); b.style_context().add_class(&format!("sz-{size}")); g.0.attach(&b, g.1, g.2, span, 1); g.1 += span; if g.1 >= cols { g.1 = 0; g.2 += 1; }
+            widget_menu(ui, &b, t.0);
             let (u, tid, sw) = (ui.clone(), t.0, t.3);
             if sw { set_tile(&b, tile_on(ui, tid)); let b2 = b.clone(); ui.updaters.borrow_mut().push(Rc::new({ let (u2, b3) = (ui.clone(), b.clone()); move || set_tile(&b3, tile_on(&u2, tid)) })); b.connect_clicked(move |b| { let on = b.style_context().has_class("on"); tile_click(&u, tid, on); set_tile(b, !on);
                 let (u3, b4) = (u.clone(), b2.clone()); glib::timeout_add_local_once(Duration::from_millis(900), move || set_tile(&b4, tile_on(&u3, tid))); }); }
@@ -212,7 +244,7 @@ fn build_cc(ui: &Rc<Ui>) {
             continue;
         }
         if let Some((g, _, _)) = grid.take() { ui.cc.pack_start(&g, false, false, 0); }
-        match id.as_str() {
+        let row: Option<gtk::Widget> = match id.as_str() {
             "volume" | "brightness" | "mic" => {
                 let (glyph, get, set): (&str, &'static str, &'static str) = match id.as_str() { "volume" => ("\u{F057E}", "pamixer --get-volume", "pamixer --set-volume"), "mic" => ("\u{F036C}", "pamixer --default-source --get-volume", "pamixer --default-source --set-volume"), _ => ("\u{F00E0}", "", "") };
                 let (row, sc) = slider(glyph);
@@ -223,7 +255,7 @@ fn build_cc(ui: &Rc<Ui>) {
                     ui.updaters.borrow_mut().push(Rc::new({ let sc = sc.clone(); move || { if let Ok(v) = sh(get).parse::<f64>() { sc.set_value(v); } } }));
                     let u = ui.clone(); debounced(&sc, move || u.syncing.get(), move |v| spawn(&format!("{set} {v}")));
                 }
-                ui.cc.pack_start(&row, false, false, 0);
+                Some(row.upcast())
             }
             "media" => {
                 let card = gtk::Box::new(gtk::Orientation::Horizontal, 10); card.style_context().add_class("slider-row"); let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -232,12 +264,17 @@ fn build_cc(ui: &Rc<Ui>) {
                 for (g, cmd) in [("\u{F04AE}", "playerctl previous"), ("\u{F040A}", "playerctl play-pause"), ("\u{F04AD}", "playerctl next")] { let b = gtk::Button::new(); let l = gtk::Label::new(None); l.set_markup(&icons::markup(g)); b.add(&l); b.set_can_focus(false); b.connect_clicked(move |_| spawn(cmd)); card.pack_start(&b, false, false, 0); }
                 card.set_no_show_all(true); let c2 = card.clone();
                 ui.updaters.borrow_mut().push(Rc::new(move || { let m = sh("playerctl metadata --format '{{title}}|{{artist}}' 2>/dev/null"); let (ti, ar) = m.split_once('|').unwrap_or(("", "")); t.set_text(ti); a.set_text(ar); if ti.is_empty() { c2.hide() } else { c2.show_all() } }));
-                ui.cc.pack_start(&card, false, false, 0);
+                Some(card.upcast())
             }
-            _ => {}
-        }
+            _ => None };
+        if let Some(row) = row { row.style_context().add_class(&format!("sz-{size}")); let ev = gtk::EventBox::new(); ev.add(&row); ev.set_visible_window(false); widget_menu(ui, &ev, &id); ui.cc.pack_start(&ev, false, false, 0); }
     }
     if let Some((g, _, _)) = grid.take() { ui.cc.pack_start(&g, false, false, 0); }
+    // "+ Add widget": lists whatever is not on the panel yet
+    let missing: Vec<(&str, String)> = TILES.iter().map(|t| (t.0, t.2.to_string())).chain(SLIDERS.iter().map(|t| (t.0, t.1.to_string()))).filter(|m| !items.iter().any(|i| i.0 == m.0)).collect();
+    if !missing.is_empty() { let add = gtk::Button::with_label("+  Add widget"); add.style_context().add_class("addw"); add.set_can_focus(false); let u = ui.clone();
+        add.connect_clicked(move |b| { let menu = gtk::Menu::new(); for (id, name) in &missing { let it = gtk::MenuItem::with_label(name); let (u2, id2) = (u.clone(), id.to_string()); it.connect_activate(move |_| { let mut l = cc_items(); l.push((id2.clone(), "s".into())); save_items(&l); rebuild(&u2); }); menu.append(&it); } menu.show_all(); menu.popup_at_widget(b, gdk::Gravity::SouthWest, gdk::Gravity::NorthWest, None); });
+        ui.cc.pack_start(&add, false, false, 0); }
     ui.cc.show_all();
 }
 fn tile(glyph: &str, label: &str, wide: bool) -> gtk::Button {
@@ -268,7 +305,7 @@ fn css() -> String {
       .nsum {{ font-weight: bold; }} .nmeta {{ color: {dim}; font-size: 11px; }} .nbody {{ color: {sub}; }} \
       .clock {{ font-size: 34px; font-weight: bold; }} .date {{ color: {sub}; }} .section {{ font-weight: bold; font-size: 14px; }} .stats {{ color: {sub}; font-size: 12px; }} \
       button {{ background: transparent; border: none; border-radius: 14px; padding: 4px 8px; min-height: 0; min-width: 0; }} button:hover {{ background: {hover}; }} \
-      .tile {{ background: {tint}; border-radius: 18px; padding: 12px 8px; }} #panel.d-compact .tile {{ padding: 7px 6px; border-radius: 14px; }} #panel.d-large .tile {{ padding: 20px 10px; border-radius: 22px; }} #panel.d-compact .slider-row {{ padding: 6px 12px; }} #panel.d-large .slider-row {{ padding: 16px 16px; }} .tile.on {{ background: {acc}; }} .tile.on label {{ color: #ffffff; }} .glyph {{ font-size: 18px; }} \
+      .tile {{ background: {tint}; border-radius: 18px; padding: 12px 8px; }} #panel.d-compact .tile {{ padding: 7px 6px; border-radius: 14px; }} #panel.d-large .tile {{ padding: 20px 10px; border-radius: 22px; }} #panel.d-compact .slider-row {{ padding: 6px 12px; }} #panel.d-large .slider-row {{ padding: 16px 16px; }} .tile.on {{ background: {acc}; }} .tile.sz-xs {{ padding: 5px 4px; border-radius: 12px; }} .tile.sz-xl, .tile.sz-l {{ padding: 16px 12px; }} .slider-row.sz-xs {{ padding: 4px 10px; }} .slider-row.sz-l, .slider-row.sz-xl {{ padding: 18px 16px; }} .addw {{ background: {tint}; border-radius: 14px; padding: 8px; color: {sub}; }} .tile.on label {{ color: #ffffff; }} .glyph {{ font-size: 18px; }} \
       scale trough {{ background: {trough}; border-radius: 8px; min-height: 10px; border: none; }} scale highlight {{ background: {accl}; border-radius: 8px; border: none; }} \
       scale slider {{ background: {}; border-radius: 12px; min-width: 20px; min-height: 20px; margin: -6px; border: none; }} \
       .slider-row {{ background: {tint}; border-radius: 18px; padding: 10px 14px; }} .empty {{ color: {dim}; padding: 24px; }} \

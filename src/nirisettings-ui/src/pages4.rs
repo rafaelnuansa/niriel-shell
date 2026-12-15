@@ -95,20 +95,19 @@ fn cc_groups() -> Vec<adw::PreferencesGroup> {
     let f = app_file(); let cc = json_file(&f)["cc"].clone();
     const ALL: &[(&str, &str)] = &[("wifi", "Wi-Fi"), ("bluetooth", "Bluetooth"), ("dnd", "Do not disturb"), ("airplane", "Airplane mode"), ("night", "Night light"), ("dark", "Dark mode"), ("caffeine", "Keep awake"), ("profile", "Performance mode"),
         ("screenshot", "Screenshot"), ("colorpicker", "Colour picker"), ("lock", "Lock"), ("settings", "Settings"), ("power", "Power"), ("volume", "Volume slider"), ("brightness", "Brightness slider"), ("mic", "Microphone slider"), ("media", "Now playing")];
-    let cur: Vec<(String, i64)> = cc["items"].as_array().map(|a| a.iter().filter_map(|x| Some((x["id"].as_str()?.to_string(), x["span"].as_i64().unwrap_or(1)))).collect())
-        .unwrap_or_else(|| ["wifi", "bluetooth", "dnd", "volume", "brightness"].iter().map(|s| (s.to_string(), 1)).collect());
-    let save = |id: &'static str, on: Option<bool>, span: Option<i64>| {
-        let mut l: Vec<(String, i64)> = json_file(&app_file())["cc"]["items"].as_array().map(|a| a.iter().filter_map(|x| Some((x["id"].as_str()?.to_string(), x["span"].as_i64().unwrap_or(1)))).collect())
-            .unwrap_or_else(|| ["wifi", "bluetooth", "dnd", "volume", "brightness"].iter().map(|s| (s.to_string(), 1)).collect());
-        if let Some(false) = on { l.retain(|x| x.0 != id); } else if !l.iter().any(|x| x.0 == id) { l.push((id.to_string(), span.unwrap_or(1))); }
-        if let Some(sp) = span { if let Some(x) = l.iter_mut().find(|x| x.0 == id) { x.1 = sp; } }
-        l.sort_by_key(|x| ALL.iter().position(|a| a.0 == x.0)); // the panel follows this order
+    const SZ: [&str; 5] = ["xs", "s", "m", "l", "xl"];
+    fn items() -> Vec<(String, String)> { json_file(&app_file())["cc"]["items"].as_array().map(|a| a.iter().filter_map(|x| Some((x["id"].as_str()?.to_string(), x["size"].as_str().map(String::from).unwrap_or_else(|| match x["span"].as_i64() { Some(2) => "m", Some(3) => "l", Some(n) if n >= 4 => "xl", _ => "s" }.into())))).collect())
+        .unwrap_or_else(|| ["wifi", "bluetooth", "dnd", "volume", "brightness"].iter().map(|s| (s.to_string(), "s".to_string())).collect()) }
+    let cur = items();
+    let save = |id: &'static str, on: Option<bool>, size: Option<&'static str>| {
+        let mut l = items(); if let Some(false) = on { l.retain(|x| x.0 != id); } else if !l.iter().any(|x| x.0 == id) { l.push((id.to_string(), size.unwrap_or("s").to_string())); }
+        if let Some(sz) = size { if let Some(x) = l.iter_mut().find(|x| x.0 == id) { x.1 = sz.to_string(); } }
         let mut c = json_file(&app_file())["cc"].clone(); if !c.is_object() { c = serde_json::json!({}); }
-        c["items"] = serde_json::json!(l.iter().map(|x| serde_json::json!({"id": x.0, "span": x.1})).collect::<Vec<_>>()); json_set(&app_file(), "cc", c); toast("Saved"); };
+        c["items"] = serde_json::json!(l.iter().map(|x| serde_json::json!({"id": x.0, "size": x.1})).collect::<Vec<_>>()); json_set(&app_file(), "cc", c); toast("Saved"); };
     let mut rows: Vec<gtk::Widget> = vec![];
     for (id, name) in ALL.iter().copied() {
         let c = cur.iter().find(|x| x.0 == id); let row = adw::ExpanderRow::builder().title(name).show_enable_switch(true).enable_expansion(c.is_some()).build();
-        let sp = spin_row("Width", Some("In columns (a tile spans this many; sliders always fill the row)"), 1.0, 5.0, 1.0, 0, c.map(|x| x.1 as f64).unwrap_or(1.0), move |v| save(id, None, Some(v as i64)));
+        let sp = combo_row("Size", Some("XS compact, S one column, M two, L three, XL the full row"), &["XS", "S", "M", "L", "XL"], c.and_then(|x| SZ.iter().position(|s| *s == x.1)).unwrap_or(1) as u32, move |i| save(id, None, Some(SZ[i as usize])));
         row.add_row(&sp); row.connect_enable_expansion_notify(move |r| save(id, Some(r.enables_expansion()), None)); rows.push(w(&row));
     }
     let set = move |k: &'static str, v: serde_json::Value| { let mut c = json_file(&app_file())["cc"].clone(); if !c.is_object() { c = serde_json::json!({}); } c[k] = v; json_set(&app_file(), "cc", c); toast("Saved"); };
@@ -119,7 +118,7 @@ fn cc_groups() -> Vec<adw::PreferencesGroup> {
     let st = switch_row("System stats", Some("Battery, CPU and memory line"), cc["stats"].as_bool().unwrap_or(true), move |v| set("stats", serde_json::json!(v)));
     let nt = switch_row("Notification list", None, cc["notifications"].as_bool().unwrap_or(true), move |v| set("notifications", serde_json::json!(v)));
     let rr: Vec<&gtk::Widget> = rows.iter().collect();
-    vec![group("Control center size", Some("Applies the next time the panel opens"), &[&w(&wid), &w(&cols), &dens, &w(&st), &w(&nt)]), group("Control center widgets", Some("Switch a tile on or off and set how many columns it spans"), &rr)]
+    vec![group("Control center size", Some("Applies the next time the panel opens"), &[&w(&wid), &w(&cols), &dens, &w(&st), &w(&nt)]), group("Control center widgets", Some("Switch a widget on or off and pick its size. You can also right-click a widget in the panel itself to resize, move or remove it"), &rr)]
 }
 
 pub fn notify_page() -> gtk::Widget {

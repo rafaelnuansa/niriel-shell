@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.0
+- Material themes: 12 ready palettes with previews (light/dark aware) and "Follow the wallpaper" (Material You via matugen, five palette styles); the accent updates when the wallpaper changes.
+- Control center: right-click any widget to resize (XS, S, M, L, XL), move or remove it; "+ Add widget" button in the panel; sizes also in Settings.
+
 ## 2.1.0
 - Bar popups have modes: dropdown, floating, offcanvas, floating offcanvas, centered (Niriel > Top bar > Popup mode, with previews).
 - New merged **Resources** bar widget (CPU, memory, temperature, disk) with choosable items and three looks.
