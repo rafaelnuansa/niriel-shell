@@ -7,7 +7,7 @@
 <header class="hero"><img class="logo" src="logo.svg" alt="Niriel logo"><h1>Niri Shell with Rust</h1>
 <p>A light, good-looking desktop for the niri compositor. Bar, launcher, notifications, dock, lock screen and a settings app that feels like System Settings. Every change autosaves to plain config files.</p>
 <a class="btn" href="#install">Install</a><a class="btn o" href="docs.html">Read the docs</a><a class="btn o" href="https://github.com/rafaelnuansa/niriel-shell/releases/latest">Latest release</a></header>
-<img class="shot" src="screenshots/desktop.jpg" alt="Niriel desktop">
+<img class="shot" data-zoom src="screenshots/desktop.jpg" alt="Niriel desktop">
 <section id="features"><h2>What you get</h2><p class="sub">Small native programs, no daemons you did not ask for.</p><div class="grid">
 <div class="card"><h3>Settings app</h3><p>Network, Bluetooth, sound, power, wallpaper, shortcuts and more. Search, autosave and a reset button on every value.</p></div>
 <div class="card"><h3>Top bar</h3><p>GTK4 bar with tray, workspaces, battery gauge, drag-and-drop edit mode and its own Resources panel with kill-app.</p></div>
@@ -16,14 +16,14 @@
 <div class="card"><h3>Lock &amp; login</h3><p>hyprlock and SDDM themes that match the desktop.</p></div>
 <div class="card"><h3>Light on resources</h3><p>Event-driven refresh, small release binaries, thumbnails instead of full images.</p></div></div></section>
 <section id="screens"><h2>Screenshots</h2><p class="sub">Captured on a real laptop.</p><div class="gal">
-<figure><img src="screenshots/overview.png" alt=""><figcaption>Overview</figcaption></figure>
-<figure><img src="screenshots/launcher.jpg" alt=""><figcaption>Launcher</figcaption></figure>
-<figure><img src="screenshots/wallpaper-sheet.jpg" alt=""><figcaption>Wallpaper bottom sheet</figcaption></figure>
-<figure><img src="screenshots/resources.jpg" alt=""><figcaption>Resources panel</figcaption></figure>
-<figure><img src="screenshots/shortcuts.png" alt=""><figcaption>Editable shortcuts</figcaption></figure>
-<figure><img src="screenshots/power.png" alt=""><figcaption>Power and charge limit</figcaption></figure>
-<figure><img src="screenshots/about.png" alt=""><figcaption>About</figcaption></figure>
-<figure><img src="screenshots/lock.png" alt=""><figcaption>Lock screen</figcaption></figure></div></section>
+<figure><img data-zoom loading="lazy" src="screenshots/overview.png" alt=""><figcaption>Overview</figcaption></figure>
+<figure><img data-zoom loading="lazy" src="screenshots/launcher.jpg" alt=""><figcaption>Launcher</figcaption></figure>
+<figure><img data-zoom loading="lazy" src="screenshots/wallpaper-sheet.jpg" alt=""><figcaption>Wallpaper bottom sheet</figcaption></figure>
+<figure><img data-zoom loading="lazy" src="screenshots/resources.jpg" alt=""><figcaption>Resources panel</figcaption></figure>
+<figure><img data-zoom loading="lazy" src="screenshots/shortcuts.png" alt=""><figcaption>Editable shortcuts</figcaption></figure>
+<figure><img data-zoom loading="lazy" src="screenshots/power.png" alt=""><figcaption>Power and charge limit</figcaption></figure>
+<figure><img data-zoom loading="lazy" src="screenshots/about.png" alt=""><figcaption>About</figcaption></figure>
+<figure><img data-zoom loading="lazy" src="screenshots/lock.png" alt=""><figcaption>Lock screen</figcaption></figure></div></section>
 <section id="install"><h2>Install</h2><p class="sub">Arch, Debian/Ubuntu, Fedora and openSUSE are detected automatically. You choose Full or Minimal.</p>
 <pre><code>curl -fsSL https://raw.githubusercontent.com/rafaelnuansa/niriel-shell/main/install.sh | bash</code></pre>
 <p>or clone and run it yourself:</p>
@@ -32,4 +32,13 @@
 ./install.sh --full     # no questions about the profile
 ./install.sh --uninstall</code></pre>
 <p>The installer backs up any config it replaces and remembers every file it wrote, so uninstalling is clean. <a href="docs.html#install">More about installing →</a></p></section>
-</div><footer>Made in Indonesia by Rafael Nuansa Ramadhon · <a href="https://github.com/rafaelnuansa/niriel-shell">Source on GitHub</a></footer></body></html>
+</div><footer>Made in Indonesia by Rafael Nuansa Ramadhon · <a href="https://github.com/rafaelnuansa/niriel-shell">Source on GitHub</a></footer><div id="lb" role="dialog" aria-label="Screenshot viewer"><button class="x" aria-label="Close">×</button><button class="p" aria-label="Previous">‹</button><img alt=""><p></p><button class="n" aria-label="Next">›</button></div>
+<script>
+const imgs=[...document.querySelectorAll('img[data-zoom]')],lb=document.getElementById('lb'),big=lb.querySelector('img'),cap=lb.querySelector('p');let i=0;
+function show(n){i=(n+imgs.length)%imgs.length;const m=imgs[i];big.src=m.src;big.alt=m.alt;cap.textContent=(m.closest('figure')?.querySelector('figcaption')?.textContent||m.alt)+'  ·  '+(i+1)+' / '+imgs.length;lb.classList.add('on');document.body.style.overflow='hidden'}
+function hide(){lb.classList.remove('on');document.body.style.overflow=''}
+imgs.forEach((m,n)=>m.addEventListener('click',()=>show(n)));
+lb.querySelector('.x').onclick=hide;lb.querySelector('.p').onclick=e=>{e.stopPropagation();show(i-1)};lb.querySelector('.n').onclick=e=>{e.stopPropagation();show(i+1)};
+lb.addEventListener('click',e=>{if(e.target!==big)hide()});
+addEventListener('keydown',e=>{if(!lb.classList.contains('on'))return;if(e.key==='Escape')hide();if(e.key==='ArrowLeft')show(i-1);if(e.key==='ArrowRight')show(i+1)});
+</script></body></html>

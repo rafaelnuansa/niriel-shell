@@ -21,3 +21,15 @@ footer{border-top:1px solid var(--line);color:var(--dim);text-align:center;paddi
 .doc h2{margin-top:40px;padding-top:8px;border-top:1px solid var(--line)}.doc h2:first-child{border:0;margin-top:0}.doc h3{margin-top:28px}
 table{border-collapse:collapse;width:100%;font-size:15px}td,th{border:1px solid var(--line);padding:8px 12px;text-align:left}th{background:var(--card)}
 @media(max-width:800px){.doc{grid-template-columns:1fr}.side{position:static;flex-direction:row;flex-wrap:wrap;gap:14px}nav{gap:14px}}
+/* gallery: equal tiles, click opens a full-screen viewer */
+.gal{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
+.gal figure{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;transition:transform .2s,border-color .2s}
+.gal figure:hover{transform:translateY(-3px);border-color:var(--acc)}
+.gal img{aspect-ratio:16/10;object-fit:cover;object-position:top;border:0;border-radius:0;display:block;cursor:zoom-in}
+.gal figcaption{padding:10px 12px;margin:0}
+.shot{cursor:zoom-in}
+#lb{position:fixed;inset:0;z-index:99;display:none;align-items:center;justify-content:center;flex-direction:column;gap:12px;background:#05050bee;backdrop-filter:blur(6px)}
+#lb.on{display:flex}#lb img{max-width:92vw;max-height:84vh;border-radius:12px;box-shadow:0 30px 100px #000}
+#lb p{margin:0;color:var(--dim)}
+#lb button{position:absolute;background:#ffffff14;border:0;color:#fff;font-size:26px;width:46px;height:46px;border-radius:50%;cursor:pointer}#lb button:hover{background:#ffffff30}
+#lb .x{top:18px;right:18px}#lb .p{left:18px;top:50%}#lb .n{right:18px;top:50%}
