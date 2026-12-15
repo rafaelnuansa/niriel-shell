@@ -1,0 +1,74 @@
+//! Date & time + language, icons & cursor, lock screen & idle.
+use crate::util::*;
+use adw::prelude::*;
+use gtk::prelude::*;
+use gtk4 as gtk;
+use libadwaita as adw;
+
+fn gset(schema: &str, key: &str, v: &str) { run(&["gsettings", "set", schema, key, v]); }
+fn gget(key: &str) -> String { run(&["gsettings", "get", "org.gnome.desktop.interface", key]).trim_matches('\'').to_string() }
+fn changed() { toast("Changed · press Apply to keep"); }
+
+// ---------- Date, time & language ----------
+pub fn datetime_page() -> gtk::Widget {
+    let cur_tz = run(&["timedatectl", "show", "-p", "Timezone", "--value"]);
+    let tz = adw::EntryRow::builder().title("Time zone, e.g. Asia/Jakarta").text(&cur_tz).show_apply_button(true).build();
+    tz.connect_apply(|e| { let v = e.text().to_string(); let ok = run(&["timedatectl", "list-timezones"]).lines().any(|l| l == v);
+        if !ok { toast("Unknown time zone. Format: Region/City"); return; } toast(if run_ok(&["timedatectl", "set-timezone", &v]) { "Time zone changed" } else { "Not allowed: authentication was cancelled" }); });
+    let ntp = switch_row("Set the time automatically", Some("Keep the clock in sync over the internet"), run(&["timedatectl", "show", "-p", "NTP", "--value"]) == "yes", |on| { if !run_ok(&["timedatectl", "set-ntp", if on { "true" } else { "false" }]) { toast("Not allowed: authentication was cancelled"); } });
+    let now = run(&["date", "+%A, %d %B %Y · %H:%M"]);
+    let clock_note = ar("Bar clock format", Some("Dates and 24-hour time are in Top bar → Widget options")); 
+    // language: generated locales; a few common ones can be generated on demand
+    let cur = run(&["sh", "-c", "localectl status | sed -n 's/.*LANG=\\([^ ]*\\).*/\\1/p' | head -1"]);
+    let have: Vec<String> = run(&["locale", "-a"]).lines().filter(|l| l.contains("utf8") && !l.starts_with("C")).map(String::from).collect();
+    let labels: Vec<&str> = have.iter().map(|s| s.as_str()).collect();
+    let lang = combo_row("Language", Some("Applies after you log in again"), &labels, have.iter().position(|l| *l == cur.replace("UTF-8", "utf8")).unwrap_or(0) as u32, {
+        let have = have.clone(); move |i| { let l = have[i as usize].replace("utf8", "UTF-8"); toast(if run_ok(&["localectl", "set-locale", &format!("LANG={l}")]) { "Language set · log in again to use it" } else { "Not allowed: authentication was cancelled" }); } });
+    let add = |title: &'static str, loc: &'static str| w(&action_row(title, Some(&format!("{loc} UTF-8 · needs administrator rights")), "Add", move || {
+        let cmd = format!("grep -q '^{loc}.UTF-8' /etc/locale.gen || sed -i 's/^#\\s*{loc}.UTF-8/{loc}.UTF-8/' /etc/locale.gen; locale-gen");
+        toast("Generating, please wait…"); spawn(&["pkexec", "sh", "-c", &cmd]); }));
+    page(&[group("Date and time", Some(&now), &[&w(&tz), &w(&ntp), &w(&clock_note)]), group("Language and region", None, &[&w(&lang)]),
+        group("Add a language", Some("Generates the locale, then pick it above (reopen this page)"), &[&add("Indonesian", "id_ID"), &add("English (UK)", "en_GB"), &add("Japanese", "ja_JP"), &add("German", "de_DE"), &add("Arabic", "ar_SA")])])
+}
+
+// ---------- Icons & cursor ----------
+fn themes(cursor: bool) -> Vec<String> {
+    let h = home(); let mut v: Vec<String> = vec![];
+    for d in ["/usr/share/icons".to_string(), format!("{h}/.local/share/icons"), format!("{h}/.icons")] { if let Ok(rd) = std::fs::read_dir(d) { for e in rd.flatten() { let p = e.path();
+        let ok = if cursor { p.join("cursors").is_dir() } else { p.join("index.theme").exists() && !p.join("cursors").is_dir() || p.join("index.theme").exists() && p.join("16x16").exists() || p.join("scalable").exists() || p.join("symbolic").exists() };
+        if ok { if let Some(n) = p.file_name().and_then(|n| n.to_str()) { if !["hicolor", "locolor", "default"].contains(&n) && !v.contains(&n.to_string()) { v.push(n.to_string()); } } } } } }
+    v.sort_by_key(|s| s.to_lowercase()); v
+}
+pub fn icons_page() -> gtk::Widget {
+    let (icons, curs) = (themes(false), themes(true));
+    let (ci, cc) = (gget("icon-theme"), gget("cursor-theme"));
+    let ic = { let l: Vec<&str> = icons.iter().map(|s| s.as_str()).collect(); let ic2 = icons.clone();
+        combo_row("Icon theme", Some("Icons in apps, the launcher and file manager"), &l, icons.iter().position(|x| *x == ci).unwrap_or(0) as u32, move |i| { gset("org.gnome.desktop.interface", "icon-theme", &format!("'{}'", ic2[i as usize])); changed(); }) };
+    let cu = { let l: Vec<&str> = curs.iter().map(|s| s.as_str()).collect(); let c2 = curs.clone();
+        combo_row("Cursor theme", Some("Takes effect in apps you open afterwards"), &l, curs.iter().position(|x| *x == cc).unwrap_or(0) as u32, move |i| { let n = &c2[i as usize]; gset("org.gnome.desktop.interface", "cursor-theme", &format!("'{n}'")); line_set(&["cursor"], "xcursor-theme", Some(&format!("\"{n}\"")), true); changed(); }) };
+    let sz = spin_row("Cursor size", None, 16.0, 64.0, 2.0, 0, gget("cursor-size").parse().unwrap_or(24.0), |v| { gset("org.gnome.desktop.interface", "cursor-size", &(v as i64).to_string()); line_set(&["cursor"], "xcursor-size", Some(&(v as i64).to_string()), true); changed(); });
+    let tip = ar("More icons", Some("Install a theme (for example papirus-icon-theme or a Material 3 pack) and it shows up here"));
+    page(&[group("Icons", None, &[&w(&ic), &w(&tip)]), group("Cursor", None, &[&w(&cu), &w(&sz)])])
+}
+
+// ---------- Lock screen & idle ----------
+fn wallpaper() -> String { re(r#"spawn-at-startup "swaybg" "-i" "([^"]+)""#).captures(&read()).map(|m| m[1].to_string()).unwrap_or_default() }
+/// swaylock follows the theme: colours from scheme + accent, optionally the wallpaper behind.
+pub fn lock_write() {
+    let st = json_file(&app_file()); let light = st["scheme"].as_str() == Some("light"); let acc = st["accent"].as_str().unwrap_or("#6750a4").to_string(); let accl = if light { acc.clone() } else { mix(&acc, "#ffffff", 0.6) };
+    let (bg, fg) = if light { ("fef7ff", "1d1b20") } else { ("141218", "e6e0e9") }; let h = |c: &str| c.trim_start_matches('#').to_string();
+    let img = if st["lock_wallpaper"].as_bool().unwrap_or(true) && !wallpaper().is_empty() { format!("image={}\nscaling=fill\n", wallpaper()) } else { String::new() };
+    let t = format!("{img}color={bg}\nindicator-radius=90\nindicator-thickness=8\nring-color={}\ninside-color={bg}cc\nline-color=00000000\nseparator-color=00000000\nkey-hl-color={}\nbs-hl-color=f2b8b5\nring-ver-color={}\ninside-ver-color={bg}cc\nring-wrong-color=f2b8b5\ninside-wrong-color={bg}cc\ntext-color={fg}\ntext-ver-color={fg}\ntext-wrong-color={fg}\nfont=Maple Mono\nshow-failed-attempts\n", h(&accl), h(&mix(&accl, "#ffffff", 0.35)), h(&accl));
+    let dir = format!("{}/.config/swaylock", home()); let _ = std::fs::create_dir_all(&dir); write_file(&format!("{dir}/config"), &t);
+}
+fn idle_get(k: &str, d: f64) -> f64 { json_file(&app_file())["idle"][k].as_f64().unwrap_or(d) }
+fn idle_set(k: &'static str, v: f64) { let mut j = json_file(&app_file()); j["idle"][k] = serde_json::json!(v as i64); json_set(&app_file(), "idle", j["idle"].clone()); }
+fn restart_idle() { run(&["pkill", "-x", "swayidle"]); spawn(&["niri-idle"]); }
+pub fn lock_page() -> gtk::Widget {
+    let mins = |title: &'static str, sub: &'static str, key: &'static str, d: f64| w(&spin_row(title, Some(sub), 0.0, 120.0, 1.0, 0, idle_get(key, d), move |v| { idle_set(key, v); restart_idle(); changed(); }));
+    let wall = switch_row("Show the wallpaper", Some("Off = plain theme colour"), json_file(&app_file())["lock_wallpaper"].as_bool().unwrap_or(true), |on| { json_set(&app_file(), "lock_wallpaper", serde_json::json!(on)); lock_write(); changed(); });
+    lock_write();
+    page(&[group("When idle", Some("Minutes of no activity, 0 = never"), &[&mins("Lock the screen", "Ask for your password", "lock", 5.0), &mins("Turn the screen off", "Saves battery, wakes on any key", "screen_off", 10.0), &mins("Suspend", "Sleep the whole computer", "suspend", 0.0)]),
+        group("Lock screen", Some("Colours follow the theme and accent"), &[&w(&wall), &w(&action_row("Lock now", Some("See how it looks"), "Lock", || spawn(&["swaylock", "-f"])))]),
+        group("Idle service", None, &[&w(&action_row("Restart idle service", Some("If locking or sleeping does not trigger"), "Restart", || { restart_idle(); toast("Idle service restarted"); }))])])
+}

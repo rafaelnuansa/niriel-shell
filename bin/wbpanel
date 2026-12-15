@@ -7,32 +7,34 @@ from gi.repository import Gtk, Gdk, GLib, GtkLayerShell as LS
 
 BAT = "/sys/class/power_supply/BAT0"
 CSS_T = """
-* { font-family: "@@FONT@@", "JetBrainsMono Nerd Font"; font-size: 13px; color: #e6e0e9; text-shadow: none; box-shadow: none; -gtk-icon-shadow: none; }
+* { font-family: "@@FONT@@", "JetBrainsMono Nerd Font"; font-size: 13px; color: @@FG@@; text-shadow: none; box-shadow: none; -gtk-icon-shadow: none; }
 window { background: transparent; }
-#card { background: rgba(43,41,48,@@ALPHA@@); border-radius: @@R@@px; padding: 18px; }
-.title { font-size: 15px; font-weight: bold; color: #ffffff; }
-.sub { color: #cac4d0; font-size: 12px; }
-.big { font-size: 34px; font-weight: bold; color: #ffffff; }
-button { background: #36343b; border: none; border-radius: @@RB@@px; padding: 8px 14px; min-height: 0; min-width: 0; }
-button:hover { background: #413e47; }
-button.on { background: @@ONBG@@; color: #ffffff; }
+#card { background: @@SURF@@; border-radius: @@R@@px; border: 1px solid @@LINE@@; padding: 18px; }
+.title { font-size: 15px; font-weight: bold; }
+.sub { color: @@FG2@@; font-size: 12px; }
+.big { font-size: 34px; font-weight: bold; }
+button { background: @@TINT@@; border: none; border-radius: @@RB@@px; padding: 8px 14px; min-height: 0; min-width: 0; }
+button:hover { background: @@TINTH@@; }
+button.on { background: @@ONBG@@; }
 button.on label { color: #ffffff; }
 button.flat { background: transparent; border-radius: @@RF@@px; padding: 8px 10px; }
-button.flat:hover { background: #36343b; }
+button.flat:hover { background: @@TINT@@; }
 button.flat.on { background: @@ONBG2@@; }
-button.danger label { color: #f2b8b5; }
-scale trough { background: #4a4458; border-radius: 8px; min-height: 10px; border: none; }
+button.danger label { color: #d93025; }
+scale trough { background: @@TROUGH@@; border-radius: 8px; min-height: 10px; border: none; }
 scale highlight { background: @@ACC@@; border-radius: 8px; border: none; }
 scale slider { background: #ffffff; border-radius: 12px; min-width: 20px; min-height: 20px; margin: -6px; border: none; }
-calendar { background: transparent; color: #ffffff; border: none; padding: 4px; }
-calendar:selected { background: @@ACC@@; color: #1d1b20; border-radius: @@RB@@px; }
-calendar:indeterminate { color: #7d7a85; }
-calendar.header, calendar.button { color: #ffffff; background: transparent; border: none; }
+calendar { background: transparent; border: none; padding: 4px; }
+calendar:selected { background: @@ACC@@; color: @@ONACC@@; border-radius: @@RB@@px; }
+calendar:indeterminate { color: @@FG2@@; }
+calendar.header, calendar.button { background: transparent; border: none; }
 calendar.highlight { color: @@ACC@@; font-weight: bold; }
-separator { background: #36343b; min-height: 1px; }
+separator { background: @@TINT@@; min-height: 1px; }
 button.tile { padding: 22px 18px; border-radius: @@RT@@px; }
 button.tile.on { background: @@ONBG@@; }
-.glyph { font-size: 34px; color: #ffffff; }
+button.tile.on .glyph, button.tile.on label { color: #ffffff; }
+.glyph { font-size: 34px; }
+.dtitle { font-size: 17px; font-weight: bold; }
 """
 
 HOME = os.path.expanduser("~")
@@ -40,21 +42,28 @@ def mix(a, b, t):  # blend hex colours a->b by t
     pa, pb = [[int(h[i:i + 2], 16) for i in (1, 3, 5)] for h in (a, b)]
     return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(pa, pb))
 
-def make_css():
+def make_css(which_panel=""):
     """Popups follow the niri compositor: corner radius, gaps and accent come from config.kdl; glass opacity and font from their own settings."""
     import re
     kdl = open(f"{HOME}/.config/niri/config.kdl").read() if os.path.exists(f"{HOME}/.config/niri/config.kdl") else ""
     g = lambda pat, d: (re.search(pat, kdl, re.M) or [None, d])[1]
     radius, gaps = int(g(r"geometry-corner-radius (\d+)", 12)), int(g(r"^[ \t]*gaps (\d+)", 12))
-    ring = re.search(r"focus-ring \{.*?active-color \"(#[0-9a-fA-F]{6})", kdl, re.S); acc = ring[1] if ring else "#d0bcff"
+    try: st = json.load(open(f"{HOME}/.config/nirisettings/settings.json"))
+    except (OSError, ValueError): st = {}
+    light = st.get("scheme") == "light"; base = st.get("accent", "#6750a4"); acc = base if light else mix(base, "#ffffff", 0.6)
     cfg = {}
     try: cfg = json.load(open(f"{HOME}/.config/wbpanel/config.json"))
     except (OSError, ValueError): pass
     if not cfg.get("follow_niri", True): radius, gaps = cfg.get("radius", 14), 12
     gtk = open(f"{HOME}/.config/gtk-3.0/settings.ini").read() if os.path.exists(f"{HOME}/.config/gtk-3.0/settings.ini") else ""
     font = (re.search(r"gtk-font-name=(.+?)(?: \d+)?$", gtk, re.M) or [None, "Maple Mono"])[1]
-    t = {"FONT": font, "ALPHA": str(cfg.get("opacity", 0.88)), "R": radius * 2, "RB": round(radius * 1.5), "RF": round(radius * 1.2), "RT": round(radius * 1.8),
-         "ACC": acc, "ONBG": mix(acc, "#1c1b20", 0.6), "ONBG2": mix(acc, "#2b2930", 0.65)}
+    a = cfg.get("opacity", 0.88)
+    pal = ({"FG": "#1d1b20", "FG2": "#49454f", "SURF": f"rgba(254,247,255,{a})", "LINE": "rgba(0,0,0,.10)", "TINT": "rgba(0,0,0,.06)", "TINTH": "rgba(0,0,0,.10)", "TROUGH": "rgba(0,0,0,.14)", "ONBG": base, "ONBG2": mix(base, "#ffffff", 0.7), "ONACC": "#ffffff"} if light else
+           {"FG": "#e6e0e9", "FG2": "#cac4d0", "SURF": f"rgba(20,18,24,{a})", "LINE": "rgba(255,255,255,.08)", "TINT": "rgba(255,255,255,.08)", "TINTH": "rgba(255,255,255,.13)", "TROUGH": "rgba(255,255,255,.14)", "ONBG": mix(base, "#1c1b20", 0.2), "ONBG2": mix(base, "#2b2930", 0.5), "ONACC": "#1d1b20"})
+    # the Win+P card copies the launcher's corner radius so the two feel like one family
+    fz = open(f"{HOME}/.config/fuzzel/fuzzel.ini").read() if os.path.exists(f"{HOME}/.config/fuzzel/fuzzel.ini") else ""
+    lr = int((re.search(r"^radius=(\d+)", fz, re.M) or [None, 18])[1])
+    t = {"FONT": font, "R": lr if which_panel == "display" else 24, "RB": round(radius * 1.5), "RF": round(radius * 1.2), "RT": round(lr * 1.1 if which_panel == "display" else radius * 1.8), "ACC": acc, **pal}
     css = CSS_T
     for k, v in t.items(): css = css.replace(f"@@{k}@@", str(v))
     return css.encode(), gaps
@@ -142,13 +151,13 @@ def power(close):
 def display(close):
     try: cur = open(os.path.expanduser("~/.local/state/displaymode")).read().strip()
     except OSError: cur = "extend"
-    tiles = [("laptop", "\U000F0322", "Only laptop"), ("mirror", "\U000F037A", "Duplicate"), ("extend", "\U000F0E51", "Extend"), ("external", "\U000F0379", "Only external")]
-    def tile(mode, glyph, title):
+    tiles = [("laptop", "\U000F0322", "Only laptop", "Built-in screen"), ("mirror", "\U000F037A", "Duplicate", "Same picture on both"), ("extend", "\U000F0E51", "Extend", "Extra desktop space"), ("external", "\U000F0379", "Only external", "Laptop screen off")]
+    def tile(mode, glyph, title, sub):
         b = Gtk.Button(); c = b.get_style_context(); c.add_class("tile")
         if mode == cur: c.add_class("on")
-        v = box(label(glyph, "glyph", 0.5), label(title, None, 0.5), spacing=8); b.add(v)
+        b.add(box(label(glyph, "glyph", 0.5), label(title, "dtitle", 0.5), label(sub, "sub", 0.5), spacing=6))
         b.connect("clicked", lambda _b: (spawn("displaymode", "apply", mode), close())); return b
-    return box(label("Display mode", "title"), label("Choose how to use your screens", "sub"), hbox(*[tile(*t) for t in tiles], spacing=10, homog=True), spacing=14)
+    return box(label("Display", "dtitle", 0.5), hbox(*[tile(*t) for t in tiles], spacing=12, homog=True), label("Esc to close", "sub", 0.5), spacing=16)
 
 def main():
     which = sys.argv[1] if len(sys.argv) > 1 else "power"
@@ -160,7 +169,7 @@ def main():
         if old and "wbpanel" in open(f"/proc/{old}/cmdline").read(): os.kill(old, signal.SIGTERM); open(pidf, "w").close(); return  # cmdline check: never signal a recycled pid
     except (OSError, ValueError): pass
     open(pidf, "w").write(str(os.getpid()))
-    css, gaps = make_css()
+    css, gaps = make_css(which)
     prov = Gtk.CssProvider(); prov.load_from_data(css)
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_USER)
     # transparent full-screen layer under the card: a click anywhere outside closes the panel
@@ -169,7 +178,7 @@ def main():
     LS.set_exclusive_zone(catcher, -1)
     catcher.add_events(Gdk.EventMask.BUTTON_PRESS_MASK); catcher.connect("button-press-event", lambda *_: Gtk.main_quit())
     catcher.connect("realize", lambda w: None); catcher.show_all()
-    win = Gtk.Window(); LS.init_for_window(win); LS.set_namespace(win, "wbpanel"); LS.set_layer(win, LS.Layer.OVERLAY); LS.set_keyboard_mode(win, LS.KeyboardMode.ON_DEMAND)
+    win = Gtk.Window(); LS.init_for_window(win); LS.set_namespace(win, "wbpanel-display" if which == "display" else "wbpanel"); LS.set_layer(win, LS.Layer.OVERLAY); LS.set_keyboard_mode(win, LS.KeyboardMode.ON_DEMAND)
     if which != "display": LS.set_anchor(win, LS.Edge.TOP, True); LS.set_margin(win, LS.Edge.TOP, max(2, gaps // 2))
     if which not in ("clock", "display"): LS.set_anchor(win, LS.Edge.RIGHT, True); LS.set_margin(win, LS.Edge.RIGHT, gaps)
     for w in (catcher, win):

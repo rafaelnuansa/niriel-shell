@@ -222,6 +222,8 @@ fn main() {
         parts.push(b);
     }
     root.pack_start(&parts[0], false, false, 0); root.set_center_widget(Some(&parts[1])); root.pack_end(&parts[2], false, false, 0);
+    // app_paintable stops GTK from drawing the window's CSS background; do it here so the bar's colour/opacity/radius apply
+    win.connect_draw(|w, cr| { let ctx = w.style_context(); let (aw, ah) = (w.allocated_width() as f64, w.allocated_height() as f64); gtk::render_background(&ctx, cr, 0.0, 0.0, aw, ah); gtk::render_frame(&ctx, cr, 0.0, 0.0, aw, ah); glib::Propagation::Proceed });
     win.add(&root); win.show_all();
     gtk::main();
 }

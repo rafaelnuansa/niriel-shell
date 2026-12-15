@@ -1,6 +1,6 @@
 //! Niri Rust: a GTK4/libadwaita app that edits ~/.config/niri/config.kdl (niri live-reloads it).
 //! Every change is validated with `niri validate` and rolled back if invalid. usage: nirisettings [page]
-mod util; mod pages1; mod pages2; mod pages3; mod pages4;
+mod util; mod pages1; mod pages2; mod pages3; mod pages4; mod pages5;
 use gtk4 as gtk; use gtk::prelude::*; use libadwaita as adw; use adw::prelude::*;
 use util::*;
 
@@ -70,7 +70,7 @@ const PAGES: &[(&str, &str, &str, Build)] = &[
     ("bar", "Top bar", "view-list-symbolic", pages3::bar_page), ("launcher", "App launcher", "system-search-symbolic", pages1::launcher_page),
     ("fonts", "Fonts", "font-x-generic-symbolic", pages1::fonts_page), ("behavior", "Behavior", "preferences-system-symbolic", pages1::behavior_page),
     ("startup", "Startup apps", "system-run-symbolic", pages1::startup_page), ("shortcuts", "Shortcuts", "input-keyboard-symbolic", pages1::shortcuts_page),
-    ("system", "System", "emblem-system-symbolic", pages1::system_page), ("about", "About", "help-about-symbolic", pages1::about_page)];
+    ("datetime", "Date & language", "preferences-system-time-symbolic", pages5::datetime_page), ("icons", "Icons & cursor", "applications-graphics-symbolic", pages5::icons_page), ("lock", "Lock & screensaver", "system-lock-screen-symbolic", pages5::lock_page), ("system", "System", "emblem-system-symbolic", pages1::system_page), ("about", "About", "help-about-symbolic", pages1::about_page)];
 
 fn collect_rows(w: &gtk::Widget, page: &str, idx: usize, out: &mut Vec<(String, String, usize)>) {
     if let Some(r) = w.downcast_ref::<adw::PreferencesRow>() { let t = r.title().to_string(); if !t.is_empty() { let sub = w.downcast_ref::<adw::ActionRow>().and_then(|a| a.subtitle()).map(|s| s.to_string()).unwrap_or_default(); out.push((t, sub, idx)); } }
@@ -80,6 +80,7 @@ fn collect_rows(w: &gtk::Widget, page: &str, idx: usize, out: &mut Vec<(String, 
 fn main() {
     if std::env::var_os("GSK_RENDERER").is_none() { std::env::set_var("GSK_RENDERER", "cairo"); } // software renderer: ~3x less memory for a settings window
     let start = std::env::args().nth(1).unwrap_or("appearance".into());
+    if start == "--apply-theme" { adw::init().expect("libadwaita"); pages1::apply_theme(); return; } // for scripts: re-push scheme + accent to every surface
     let app = adw::Application::builder().application_id("local.nirisettings").flags(gtk::gio::ApplicationFlags::NON_UNIQUE).build();
     app.connect_activate(move |app| {
         apply_scheme(json_file(&app_file())["scheme"].as_str() == Some("light"));

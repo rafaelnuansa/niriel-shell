@@ -275,7 +275,7 @@ spawn-at-startup "rsnotify"
 spawn-at-startup "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1"
 spawn-at-startup "swaybg" "-i" "/home/rafael/Pictures/Wallpapers/133762379_p0.jpg" "-m" "fill"
 spawn-sh-at-startup "wl-paste --watch cliphist store"
-spawn-sh-at-startup "swayidle -w timeout 300 swaylock timeout 600 'niri msg action power-off-monitors' before-sleep swaylock"
+spawn-at-startup "niri-idle"
 
 // To run a shell command (with variables, pipes, etc.), use spawn-sh-at-startup:
 // spawn-sh-at-startup "qs -c ~/source/qs/MyAwesomeShell"
@@ -669,7 +669,7 @@ window-rule {
     }
 }
 layer-rule {
-    match namespace="^launcher$"
+    match namespace="^(launcher|wbpanel-display)$"
     geometry-corner-radius 18
 }
 layer-rule {
@@ -677,7 +677,7 @@ layer-rule {
     geometry-corner-radius 18
 }
 layer-rule {
-    match namespace="^controlcenter$"
+    match namespace="^(controlcenter|wbpanel)$"
     geometry-corner-radius 24
 }
 // <<< nirisettings glass

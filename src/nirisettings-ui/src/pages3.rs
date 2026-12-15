@@ -126,6 +126,60 @@ impl Editor {
     fn rebuild(self: &Rc<Self>) { while let Some(c) = self.root.first_child() { self.root.remove(&c); } for (i, (_, t)) in SECS.iter().enumerate() { self.root.append(&self.column(i, t)); } }
 }
 
+// ----- bar theme: scheme (dark/light) + style, written as one managed block at the end of style.css -----
+pub const BAR_STYLES: [(&str, &str); 4] = [("glass", "Glass"), ("solid", "Solid"), ("floating", "Floating"), ("minimal", "Minimal")];
+pub fn bar_alpha() -> f64 { json_file(&app_file())["bar_alpha"].as_f64().or_else(|| re(r"window#waybar \{ background: rgba\(\d+,\d+,\d+,([\d.]+)").captures(&rd(&bar_css())).and_then(|m| m[1].parse().ok())).unwrap_or(0.43) }
+pub fn bar_theme_write() {
+    let st = json_file(&app_file()); let light = st["scheme"].as_str() == Some("light"); let style = st["bar_style"].as_str().unwrap_or("glass").to_string(); let a = bar_alpha();
+    let acc = accent(); let accl = if light { acc.clone() } else { mix(&acc, "#ffffff", 0.6) };
+    let (c, fg, dim, rgb, hi) = if light { ("254,247,255", "#1d1b20", "#49454f", "0,0,0", "#ece6f0") } else { ("20,18,24", "#e6e0e9", "#cac4d0", "255,255,255", "#2b2930") };
+    let (bg, border, radius) = match style.as_str() { "solid" => (format!("rgba({c},0.96)"), format!("border-bottom: 1px solid rgba({rgb},.10);"), 0), "floating" => (format!("rgba({c},{a})"), format!("border: 1px solid rgba({rgb},.12);"), 18),
+        "minimal" => ("transparent".to_string(), "border: none;".to_string(), 0), _ => (format!("rgba({c},{a})"), format!("border-bottom: 1px solid rgba({rgb},.10);"), 0) };
+    let shadow = if light { "none".to_string() } else if style == "minimal" { "0 1px 3px rgba(0,0,0,.95)".into() } else { "0 1px 2px rgba(0,0,0,.9)".into() };
+    let mut b = format!("@define-color on-surface {fg};\n@define-color on-variant {dim};\n@define-color container-hi {hi};\n@define-color primary {accl};\n* {{ text-shadow: {shadow}; }}\n\
+window#waybar {{ background: {bg}; color: {fg}; {border} border-radius: {radius}px; }}\n#window, #network, #cpu, #memory, #custom-battery, #clock, #custom-notify, #temperature, #idle_inhibitor {{ color: {fg}; }}\n#clock {{ text-shadow: {shadow}; }}\n\
+#workspaces button {{ color: {dim}; }}\n#workspaces button:hover {{ color: {fg}; }}\n#workspaces button.active, #workspaces button.focused {{ color: {accl}; }}\n#custom-sep {{ background: rgba({rgb},.3); }}\ntooltip label {{ color: {fg}; }}\n");
+    if light { b += "#custom-battery.charging { color: #2e7d32; }\n#custom-battery.low { color: #c2185b; }\n#custom-battery.critical { color: #b3261e; }\n#custom-power { color: #b3261e; }\n#pulseaudio, #bluetooth.connected, #custom-distro { color: @primary; }\n#backlight { color: #8e4585; }\n"; }
+    let css = re(r"(?s)/\* theme-begin \*/.*?/\* theme-end \*/\n?").replace(&rd(&bar_css()), "").into_owned();
+    write_file(&bar_css(), &format!("{}\n\n/* theme-begin */\n{b}/* theme-end */\n", css.trim_end_matches('\n'))); restart_bar();
+}
+// ----- per-widget options and click actions, stored in config.jsonc -----
+fn mod_span(t: &str, m: &str) -> Option<(usize, usize)> {
+    let st = re(&format!(r#"(?m)^[ \t]*"{}": \{{"#, esc(m))).find(t)?; let b = t.as_bytes(); let (mut d, mut i) = (0i32, st.end() - 1);
+    while i < b.len() { match b[i] { b'{' => d += 1, b'}' => d -= 1, _ => {} } if d == 0 { break; } i += 1; } Some((st.start(), (i + 1).min(t.len())))
+}
+fn cfg_get(module: &str, key: &str) -> Option<String> { let t = rd(&bar_cfg()); let (s, e) = mod_span(&t, module)?; re(&format!(r#""{}": "((?:[^"\\]|\\.)*)""#, esc(key))).captures(&t[s..e]).map(|m| m[1].to_string()) }
+fn cfg_set(module: &str, key: &str, val: &str) {
+    let mut t = rd(&bar_cfg()); let v = serde_json::to_string(val).unwrap();
+    match mod_span(&t, module) {
+        Some((s, e)) => { let seg = t[s..e].to_string(); let r = re(&format!(r#""{}": "(?:[^"\\]|\\.)*""#, esc(key)));
+            let new = if r.is_match(&seg) { r.replace(&seg, |_: &regex::Captures| format!("\"{key}\": {v}")).into_owned() } else { seg.replacen('{', &format!("{{ \"{key}\": {v},"), 1) }; t = format!("{}{}{}", &t[..s], new, &t[e..]); }
+        None => { let i = t.rfind('}').unwrap_or(t.len()); t = format!("{},\n  \"{module}\": {{ \"{key}\": {v} }}\n{}", t[..i].trim_end().trim_end_matches(','), &t[i..]); }
+    }
+    write_file(&bar_cfg(), &t); restart_bar(); toast("Changed · press Apply to keep");
+}
+fn option_groups() -> Vec<adw::PreferencesGroup> {
+    let sty = json_file(&app_file())["bar_style"].as_str().unwrap_or("glass").to_string();
+    let style = combo_row("Bar style", Some("Floating also needs the margins below, they are set for you"), &BAR_STYLES.map(|s| s.1), BAR_STYLES.iter().position(|s| s.0 == sty).unwrap_or(0) as u32, |i| {
+        let old = json_file(&app_file())["bar_style"].as_str().unwrap_or("glass").to_string(); let new = BAR_STYLES[i as usize].0;
+        json_set(&app_file(), "bar_style", serde_json::json!(new));
+        if new == "floating" { margin_write([6, 10, 0, 10]); } else if old == "floating" { margin_write([0, 0, 0, 0]); }
+        bar_theme_write(); crate::pages1::glass_refresh(); toast("Changed · press Apply to keep"); });
+    let clocks: [(&str, &str); 4] = [("Mon 15 Dec  13:09", "{:%a %d %b  %H:%M}"), ("13:09", "{:%H:%M}"), ("13:09:42", "{:%H:%M:%S}"), ("15 Dec 2026", "{:%d %b %Y}")];
+    let cur = cfg_get("clock", "format").unwrap_or_default(); let clock = combo_row("Clock shows", Some("The 24-hour switch above also applies"), &clocks.map(|c| c.0), clocks.iter().position(|c| c.1 == cur).unwrap_or(0) as u32, move |i| cfg_set("clock", "format", clocks[i as usize].1));
+    let cpus: [(&str, &str); 3] = [("45%", "{usage}%"), ("CPU 45%", "CPU {usage}%"), ("Icon and 45%", "\u{F0EE0} {usage}%")]; let cc = cfg_get("cpu", "format").unwrap_or_default();
+    let cpu = combo_row("CPU shows", None, &cpus.map(|c| c.0), cpus.iter().position(|c| c.1 == cc).unwrap_or(0) as u32, move |i| cfg_set("cpu", "format", cpus[i as usize].1));
+    let mems: [(&str, &str); 3] = [("45%", "{percentage}%"), ("RAM 45%", "RAM {percentage}%"), ("Icon and 45%", "\u{F035B} {percentage}%")]; let mc = cfg_get("memory", "format").unwrap_or_default();
+    let mem = combo_row("Memory shows", None, &mems.map(|c| c.0), mems.iter().position(|c| c.1 == mc).unwrap_or(0) as u32, move |i| cfg_set("memory", "format", mems[i as usize].1));
+    // click actions: what a click on a widget opens
+    let acts: [(&str, &str); 6] = [("Default dropdown", ""), ("Control center", "rsnotify toggle"), ("Niri Rust settings", "nirisettings"), ("App launcher", "launcher"), ("Power menu", "powermenu"), ("Nothing", "true")];
+    let defaults = [("clock", "Clock", "wbmenu clock"), ("pulseaudio", "Volume", "wbmenu volume"), ("network", "Wi-Fi", "wbmenu network"), ("custom/battery", "Battery", "wbmenu battery"), ("bluetooth", "Bluetooth", "blueman-manager"), ("custom/power", "Power button", "wbmenu power"), ("custom/distro", "Logo button", "launcher")];
+    let mut rows: Vec<gtk::Widget> = vec![];
+    for (m, title, def) in defaults { let cur = cfg_get(m, "on-click").unwrap_or_default(); let idx = if cur == def || cur.is_empty() { 0 } else { acts.iter().position(|a| a.1 == cur).unwrap_or(0) };
+        rows.push(w(&combo_row(title, Some(&format!("Click opens: {def}")), &acts.map(|a| a.0), idx as u32, move |i| cfg_set(m, "on-click", if i == 0 { def } else { acts[i as usize].1 })))); }
+    vec![group("Style", Some("Light and dark follow Appearance"), &[&w(&style)]), group("Widget options", None, &[&w(&clock), &w(&cpu), &w(&mem)]), group("Click actions", Some("What each widget opens when you click it"), &rows.iter().collect::<Vec<_>>())]
+}
+
 pub fn bar_page() -> gtk::Widget {
     let cfg0 = rd(&bar_cfg()); let h0 = bar_height() as f64;
     let look = group("Bar", Some("Transparency and blur are under Glass"), &[
@@ -153,7 +207,7 @@ pub fn bar_page() -> gtk::Widget {
     let root = gtk::Box::builder().spacing(12).homogeneous(true).margin_top(4).build(); let ed = Rc::new(Editor { lay: RefCell::new(bar_layout()), root: root.clone() }); ed.rebuild();
     let wg = adw::PreferencesGroup::builder().title("Widgets").description("Drag a widget to move it or change its order. Use Add for more widgets, spacers and separators, and × to remove one.").build(); wg.add(&root);
     let restart = group("Bar", None, &[&w(&action_row("Restart bar", Some("Use this if the bar looks wrong"), "Restart", || { restart_bar(); toast("Bar restarted"); }))]);
-    page(&[look, g_pad, g_mar, dots, wg, restart])
+    let mut groups = option_groups(); groups.extend([look, g_pad, g_mar, dots, wg, restart]); page(&groups)
 }
 fn adw_spin(title: &str, sub: &str, lo: f64, hi: f64, v: f64, f: impl Fn(f64) + 'static) -> adw::SpinRow {
     let r = adw::SpinRow::with_range(lo, hi, 1.0); r.set_title(title); r.set_subtitle(sub); r.set_value(v); r.connect_value_notify(move |x| f(x.value())); r

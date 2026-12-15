@@ -20,7 +20,8 @@ pub fn apply_theme() {
     let css = bar_css(); let t = rd(&css);
     if !t.is_empty() { let t = re(r"(@define-color primary )#[0-9a-fA-F]{6}").replace(&t, |c: &regex::Captures| format!("{}{}", &c[1], accl)).into_owned();
         let t = re(r"(/\* ws: [^*]*color=)#[0-9a-fA-F]{6}").replace(&t, |c: &regex::Captures| format!("{}{}", &c[1], accl)).into_owned();
-        let t = re(r"(#workspaces button\.active, #workspaces button\.focused \{ color: )#[0-9a-fA-F]{6}").replace(&t, |c: &regex::Captures| format!("{}{}", &c[1], accl)).into_owned(); write_file(&css, &t); pages3::restart_bar(); }
+        let t = re(r"(#workspaces button\.active, #workspaces button\.focused \{ color: )#[0-9a-fA-F]{6}").replace(&t, |c: &regex::Captures| format!("{}{}", &c[1], accl)).into_owned(); write_file(&css, &t); }
+    pages3::bar_theme_write(); glass_refresh(); crate::pages5::lock_write();
     if json_file(&app_file())["term_sync"].as_bool().unwrap_or(true) { terminal_theme(light, &acc, &accl); }
 }
 fn terminal_theme(light: bool, acc: &str, accl: &str) {
@@ -110,14 +111,16 @@ fn glass_read() -> Vec<i64> {
     if let Some(m) = re(r"// glass: ([^\n]*)").captures(&read()) { for kv in m[1].split_whitespace() { if let Some((k, v)) = kv.split_once('=') { if let (Some(i), Ok(n)) = (GKEYS.iter().position(|x| *x == k), v.parse()) { d[i] = n; } } } }
     d
 }
+pub fn glass_refresh() { glass_write(&glass_read()); }
 fn glass_write(d: &[i64]) {
     let (passes, offset) = (1 + (d[5] + 1) / 3, ((1.0 + d[5] as f64 * 0.6) * 10.0).round() / 10.0);
     let mut body = format!("{GB}\n// glass: {}\nblur {{\n    passes {passes}\n    offset {offset}\n    noise {:.2}\n    saturation {:.2}\n}}\n", GKEYS.iter().zip(d).map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" "), d[6] as f64 / 100.0, d[7] as f64 / 100.0);
-    let ns: Vec<&str> = [(0, "waybar"), (1, "launcher"), (2, "wbpanel"), (3, "notifications|controlcenter")].iter().filter(|(i, _)| d[*i] != 0).map(|(_, n)| *n).collect();
+    let ns: Vec<&str> = [(0, "waybar"), (1, "launcher"), (2, "wbpanel|wbpanel-display"), (3, "notifications|controlcenter")].iter().filter(|(i, _)| d[*i] != 0).map(|(_, n)| *n).collect();
     if !ns.is_empty() { body += &format!("layer-rule {{\n    match namespace=\"^({})$\"\n    background-effect {{\n        blur true\n    }}\n}}\n", ns.join("|")); }
     // niri blurs the whole rectangle of a layer surface: tell it the corner radius so rounded cards don't get square blurred corners
     let rad = ini_get(&format!("{}/.config/fuzzel/fuzzel.ini", home()), "border", "radius", "18");
-    body += &format!("layer-rule {{\n    match namespace=\"^launcher$\"\n    geometry-corner-radius {rad}\n}}\nlayer-rule {{\n    match namespace=\"^notifications$\"\n    geometry-corner-radius 18\n}}\nlayer-rule {{\n    match namespace=\"^controlcenter$\"\n    geometry-corner-radius 24\n}}\n");
+    body += &format!("layer-rule {{\n    match namespace=\"^(launcher|wbpanel-display)$\"\n    geometry-corner-radius {rad}\n}}\nlayer-rule {{\n    match namespace=\"^notifications$\"\n    geometry-corner-radius 18\n}}\nlayer-rule {{\n    match namespace=\"^(controlcenter|wbpanel)$\"\n    geometry-corner-radius 24\n}}\n");
+    if json_file(&app_file())["bar_style"].as_str() == Some("floating") { body += "layer-rule {\n    match namespace=\"^waybar$\"\n    geometry-corner-radius 18\n}\n"; }
     if d[4] != 0 { body += "window-rule {\n    background-effect {\n        blur true\n    }\n}\n"; }
     body += &format!("{GE}\n");
     edit(move |t| { let r = re(&format!(r"(?s){}.*?{}\n?", esc(GB), esc(GE))); format!("{}\n\n{}", r.replace(t, "").trim_end_matches('\n'), body) });
@@ -127,8 +130,7 @@ pub fn glass_page() -> gtk::Widget {
     let upd = { let d = d.clone(); move |i: usize, v: i64| { if !ready() { return; } d.borrow_mut()[i] = v; let d = d.clone(); later("glass", 500, move || glass_write(&d.borrow())); } };
     let sw = |title: &str, sub: Option<&str>, i: usize| { let u = upd.clone(); w(&switch_row(title, sub, d.borrow()[i] != 0, move |on| u(i, on as i64))) };
     let sp = |title: &str, sub: &str, lo: f64, hi: f64, st: f64, i: usize| { let u = upd.clone(); let r = adw::SpinRow::with_range(lo, hi, st); r.set_title(title); r.set_subtitle(sub); r.set_value(d.borrow()[i] as f64); r.connect_value_notify(move |x| u(i, x.value() as i64)); w(&r) };
-    let bar_re = r"(window#waybar \{ background: rgba\(20,18,24,)([\d.]+)";
-    let bar_a = re(bar_re).captures(&rd(&bar_css())).and_then(|m| m[2].parse::<f64>().ok()).map(|a| (a * 100.0).round()).unwrap_or(55.0);
+    let bar_a = (pages3::bar_alpha() * 100.0).round();
     let fz = format!("{}/.config/fuzzel/fuzzel_theme.ini", home()); let mako = format!("{}/.config/mako/config", home()); let wbp = format!("{}/.config/wbpanel/config.json", home());
     let fz_bg = ini_get(&fz, "colors", "background", "1e1e1ed9"); let fz_a = (i64::from_str_radix(fz_bg.get(6..8).unwrap_or("ff"), 16).unwrap_or(255) as f64 / 2.55).round();
     let mk_a = (json_file(&wbp)["notif_opacity"].as_f64().unwrap_or(0.9) * 100.0).round();
@@ -138,7 +140,7 @@ pub fn glass_page() -> gtk::Widget {
         group("Frosted glass", Some("Blur the wallpaper and windows behind see-through surfaces. Only visible when opacity is below 100."), &[&sp("Blur strength", "Higher = frostier, a bit heavier on the GPU", 1.0, 10.0, 1.0, 5), &sp("Grain", "Fine noise that makes the glass look real, in %", 0.0, 10.0, 1.0, 6), &sp("Colour boost", "Saturation of what shows through, in %", 100.0, 200.0, 10.0, 7)]),
         group("Where to use it", None, &[&sw("Top bar", None, 0), &sw("App launcher", None, 1), &sw("Popups", Some("Wi-Fi, volume, calendar and other panels"), 2), &sw("Notifications", None, 3), &sw("Windows", Some("Blur behind transparent windows such as the terminal"), 4)]),
         group("Opacity", Some("100 = solid, lower = more see-through"), &[
-            &w(&scale_row("Top bar", None, 20.0, 100.0, 5.0, bar_a, move |v| { let r = re(bar_re); write_file(&bar_css(), &rep(&rd(&bar_css()), &r, |m| format!("{}{}", &m[1], v / 100.0))); toast("Changed · press Apply to keep"); })),
+            &w(&scale_row("Top bar", None, 20.0, 100.0, 5.0, bar_a, move |v| { json_set(&app_file(), "bar_alpha", serde_json::json!(v / 100.0)); pages3::bar_theme_write(); toast("Changed · press Apply to keep"); })),
             &w(&scale_row("App launcher", None, 20.0, 100.0, 5.0, fz_a, move |v| { let b = ini_get(&fz2, "colors", "background", "1e1e1ed9"); ini_set(&fz2, "colors", "background", &format!("{}{:02x}", &b[..6], (v * 2.55).round() as u8)); toast("Changed · press Apply to keep"); })),
             &w(&scale_row("Popups", None, 20.0, 100.0, 5.0, pop_a, move |v| { json_set(&wbp2, "opacity", serde_json::json!(v / 100.0)); toast("Changed · press Apply to keep"); })),
             &w(&scale_row("Notifications", None, 20.0, 100.0, 5.0, mk_a, move |v| { json_set(&wbp3, "notif_opacity", serde_json::json!(v / 100.0)); toast("Changed · press Apply to keep"); }))])])
