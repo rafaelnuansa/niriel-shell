@@ -344,6 +344,10 @@ def display(close):
         b.connect("clicked", lambda _b: (spawn("displaymode", "apply", mode), close())); return b
     return box(label("Display", "dtitle", 0.5), hbox(*[tile(*t) for t in tiles], spacing=12, homog=True), label("Esc to close", "sub", 0.5), spacing=16)
 
+def bar_bottom():
+    try: return '"position": "bottom"' in open(f"{HOME}/.config/waybar/config.jsonc").read()
+    except OSError: return False
+
 def open_anim(win, which, gaps):
     """Fade (and a short slide for top-anchored panels) on open. Follows niri's animations setting: off, and slowdown."""
     import re, time
@@ -355,7 +359,7 @@ def open_anim(win, which, gaps):
     def tick():
         t = min(1.0, (time.time() - t0) / dur); e = 1 - (1 - t) ** 3
         win.set_opacity(e)
-        if top: LS.set_margin(win, LS.Edge.TOP, int(m0 - 16 * (1 - e)))
+        if top: LS.set_margin(win, LS.Edge.BOTTOM if bar_bottom() else LS.Edge.TOP, int(m0 - 16 * (1 - e)))
         return t < 1.0
     GLib.timeout_add(16, tick)
 
@@ -379,7 +383,7 @@ def main():
     catcher.add_events(Gdk.EventMask.BUTTON_PRESS_MASK); catcher.connect("button-press-event", lambda *_: Gtk.main_quit())
     catcher.connect("realize", lambda w: None); catcher.show_all()
     win = Gtk.Window(); LS.init_for_window(win); LS.set_namespace(win, "wbpanel-display" if which in ("display", "power") else "wbpanel"); LS.set_layer(win, LS.Layer.OVERLAY); LS.set_keyboard_mode(win, LS.KeyboardMode.ON_DEMAND)
-    if which not in ("display", "power"): LS.set_anchor(win, LS.Edge.TOP, True); LS.set_margin(win, LS.Edge.TOP, max(2, gaps // 2))
+    if which not in ("display", "power"): edge = LS.Edge.BOTTOM if bar_bottom() else LS.Edge.TOP; LS.set_anchor(win, edge, True); LS.set_margin(win, edge, max(2, gaps // 2))
     if which == "iconpick": LS.set_anchor(win, LS.Edge.LEFT, True); LS.set_margin(win, LS.Edge.LEFT, gaps)
     elif which not in ("clock", "display", "power"): LS.set_anchor(win, LS.Edge.RIGHT, True); LS.set_margin(win, LS.Edge.RIGHT, gaps)
     for w in (catcher, win):

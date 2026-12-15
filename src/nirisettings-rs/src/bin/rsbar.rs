@@ -46,6 +46,11 @@ fn set_classes(w: &impl IsA<gtk::Widget>, classes: &[String], prev: &mut Vec<Str
 const ADDABLE: &[(&str, &str)] = &[("custom/distro", "App launcher"), ("niri/workspaces", "Workspaces"), ("niri/window", "Window title"), ("clock", "Clock"), ("custom/display", "Display"), ("tray", "System tray"), ("bluetooth", "Bluetooth"), ("pulseaudio", "Volume"), ("backlight", "Brightness"),
     ("network", "Wi-Fi"), ("cpu", "CPU usage"), ("memory", "Memory usage"), ("temperature", "Temperature"), ("idle_inhibitor", "Keep awake"), ("custom/battery", "Battery"), ("custom/notify", "Control center"), ("custom/power", "Power button"),
     ("custom/media", "Now playing"), ("custom/disk", "Disk usage"), ("custom/netspeed", "Network speed"), ("custom/nightlight", "Night light"), ("custom/screenshot", "Screenshot"), ("custom/colorpicker", "Colour picker")];
+fn bar_bottom() -> bool { std::fs::read_to_string(cfg_path()).map(|t| t.contains("\"position\": \"bottom\"")).unwrap_or(false) }
+fn set_bar_position(pos: &str) {
+    let t = std::fs::read_to_string(cfg_path()).unwrap_or_default(); let (a, b) = (if pos == "bottom" { "top" } else { "bottom" }, pos);
+    let _ = std::fs::write(cfg_path(), t.replacen(&format!("\"position\": \"{a}\""), &format!("\"position\": \"{b}\""), 1)); spawn("bar-run");
+}
 fn edit_marker() -> String { format!("{}/.cache/niri-rust/bar-edit", home()) }
 fn cfg_path() -> String { format!("{}/.config/waybar/config.jsonc", home()) }
 fn secs() -> [&'static str; 3] { ["left", "center", "right"] }
@@ -80,6 +85,11 @@ fn edit_toolbar() -> gtk::Box {
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0); bar.set_widget_name("editbar");
     let mk = |t: &str| { let eb = gtk::EventBox::new(); eb.add(&gtk::Label::new(Some(t))); eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK); eb };
     let title = gtk::Label::new(Some("Editing")); bar.pack_start(&title, false, false, 0);
+    let grip = mk("⠿ Bar"); grip.set_tooltip_text(Some("Drag the bar up or down to move it to the top or the bottom of the screen"));
+    grip.add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::BUTTON_RELEASE_MASK | gdk::EventMask::BUTTON1_MOTION_MASK);
+    grip.connect_button_press_event(|_, _| glib::Propagation::Stop);
+    grip.connect_button_release_event(|g, e| { let h = g.display().monitor(0).map(|m| m.geometry().height()).unwrap_or(1080) as f64; set_bar_position(if e.root().1 > h / 2.0 { "bottom" } else { "top" }); glib::Propagation::Stop });
+    bar.pack_start(&grip, false, false, 0);
     let (add, done) = (mk("+ Add"), mk("✓ Done")); add.connect_button_press_event(|eb, _| { add_menu(eb); glib::Propagation::Stop });
     done.connect_button_press_event(|_, _| { let _ = std::fs::remove_file(edit_marker()); spawn("bar-run"); glib::Propagation::Stop });
     bar.pack_start(&add, false, false, 0); bar.pack_start(&done, false, false, 0); bar
@@ -177,7 +187,7 @@ fn show_tray_menu(anchor: &gtk::EventBox, key: String, entries: Vec<traymenu::En
     let catcher = gtk::Window::new(gtk::WindowType::Toplevel); catcher.init_layer_shell(); catcher.set_namespace("wbpanel-catcher"); catcher.set_layer(gtk_layer_shell::Layer::Overlay);
     for e in [gtk_layer_shell::Edge::Top, gtk_layer_shell::Edge::Bottom, gtk_layer_shell::Edge::Left, gtk_layer_shell::Edge::Right] { catcher.set_anchor(e, true); } catcher.set_exclusive_zone(-1);
     let win = gtk::Window::new(gtk::WindowType::Toplevel); win.init_layer_shell(); win.set_namespace("wbpanel"); win.set_layer(gtk_layer_shell::Layer::Overlay); win.set_keyboard_mode(gtk_layer_shell::KeyboardMode::OnDemand);
-    win.set_anchor(gtk_layer_shell::Edge::Top, true); win.set_anchor(gtk_layer_shell::Edge::Left, true); win.set_layer_shell_margin(gtk_layer_shell::Edge::Top, bar_h + 4);
+    let edge = if bar_bottom() { gtk_layer_shell::Edge::Bottom } else { gtk_layer_shell::Edge::Top }; win.set_anchor(edge, true); win.set_anchor(gtk_layer_shell::Edge::Left, true); win.set_layer_shell_margin(edge, bar_h + 4);
     for w in [&catcher, &win] { if let Some(v) = gtk::prelude::WidgetExt::screen(w).and_then(|s| s.rgba_visual()) { w.set_visual(Some(&v)); } w.set_app_paintable(true); }
     let card = gtk::Box::new(gtk::Orientation::Vertical, 0); card.set_widget_name("tmenu"); card.set_size_request(230, -1); win.add(&card);
     let close = { let (c, w, css, scr) = (catcher.clone(), win.clone(), css.clone(), scr.clone()); move || { gtk::StyleContext::remove_provider_for_screen(&scr, &css); w.close(); c.close(); } };
@@ -406,7 +416,7 @@ fn main() {
       gtk::StyleContext::add_provider_for_screen(&gdk::Screen::default().unwrap(), &p, gtk::STYLE_PROVIDER_PRIORITY_USER + 1); }
     let win = gtk::Window::new(gtk::WindowType::Toplevel); win.set_widget_name("waybar"); win.set_decorated(false);
     win.init_layer_shell(); win.set_namespace("waybar"); win.set_layer(gtk_layer_shell::Layer::Top);
-    for e in [gtk_layer_shell::Edge::Top, gtk_layer_shell::Edge::Left, gtk_layer_shell::Edge::Right] { win.set_anchor(e, true); }
+    for e in [if bar_bottom() { gtk_layer_shell::Edge::Bottom } else { gtk_layer_shell::Edge::Top }, gtk_layer_shell::Edge::Left, gtk_layer_shell::Edge::Right] { win.set_anchor(e, true); }
     win.auto_exclusive_zone_enable();
     if let Some(v) = gtk::prelude::WidgetExt::screen(&win).and_then(|s| s.rgba_visual()) { win.set_visual(Some(&v)); } win.set_app_paintable(true);
     for (e, k) in [(gtk_layer_shell::Edge::Top, "margin-top"), (gtk_layer_shell::Edge::Right, "margin-right"), (gtk_layer_shell::Edge::Bottom, "margin-bottom"), (gtk_layer_shell::Edge::Left, "margin-left")] { win.set_layer_shell_margin(e, cfg[k].as_i64().unwrap_or(0) as i32); }
@@ -416,9 +426,17 @@ fn main() {
     for sec in ["left", "center", "right"] {
         let b = gtk::Box::new(gtk::Orientation::Horizontal, sp); b.set_valign(gtk::Align::Fill);
         if edit && sec == "left" { b.pack_start(&edit_toolbar(), false, false, 0); }
+        if edit { b.set_size_request(60, -1); let tg = [gtk::TargetEntry::new("text/plain", gtk::TargetFlags::SAME_APP, 0)]; b.drag_dest_set(gtk::DestDefaults::ALL, &tg, gdk::DragAction::MOVE); let si = secs().iter().position(|x| *x == sec).unwrap_or(2);
+            b.connect_drag_data_received(move |_, _, _, _, sel, _, _| { let Some(d) = sel.text().map(|t| t.to_string()) else { return }; edit_layout(move |l| { for s in l.iter_mut() { s.retain(|x| *x != d); } l[si].push(d); }); }); }
         for m in cfg[format!("modules-{sec}")].as_array().cloned().unwrap_or_default() { if let Some(w) = m.as_str().and_then(|id| build(id, &cfg).map(|w| (id, w))) { let (id, w) = w;
-            if edit { let eb = gtk::EventBox::new(); eb.add(&w); eb.set_above_child(true); eb.set_tooltip_text(Some(id)); eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
-                let id = id.to_string(); eb.connect_button_press_event(move |eb, _| { edit_menu(eb, id.clone()); glib::Propagation::Stop }); let o = gtk::Box::new(gtk::Orientation::Horizontal, 0); o.style_context().add_class("editing"); o.pack_start(&eb, false, false, 0); b.pack_start(&o, false, false, 0); }
+            if edit { let eb = gtk::EventBox::new(); eb.add(&w); eb.set_above_child(true); eb.set_tooltip_text(Some(id)); eb.add_events(gdk::EventMask::BUTTON_RELEASE_MASK);
+                let id = id.to_string(); let tg = [gtk::TargetEntry::new("text/plain", gtk::TargetFlags::SAME_APP, 0)];
+                eb.drag_source_set(gdk::ModifierType::BUTTON1_MASK, &tg, gdk::DragAction::MOVE); eb.drag_dest_set(gtk::DestDefaults::ALL, &tg, gdk::DragAction::MOVE);
+                { let id = id.clone(); eb.connect_drag_data_get(move |_, _, sel, _, _| { sel.set_text(&id); }); }
+                { let me = id.clone(); eb.connect_drag_data_received(move |eb, _, x, _, sel, _, _| { let Some(dragged) = sel.text().map(|t| t.to_string()) else { return }; if dragged == me { return; } let after = x > eb.allocated_width() / 2; let me = me.clone();
+                    edit_layout(move |l| { for sec in l.iter_mut() { sec.retain(|x| *x != dragged); } for sec in l.iter_mut() { if let Some(p) = sec.iter().position(|x| *x == me) { sec.insert(if after { p + 1 } else { p }, dragged.clone()); break; } } }); }); }
+                eb.connect_button_release_event(move |eb, e| { if e.button() == 1 { edit_menu(eb, id.clone()); } glib::Propagation::Stop });
+                let o = gtk::Box::new(gtk::Orientation::Horizontal, 0); o.style_context().add_class("editing"); o.pack_start(&eb, false, false, 0); b.pack_start(&o, false, false, 0); }
             else { b.pack_start(&w, false, false, 0); } } }
         parts.push(b);
     }

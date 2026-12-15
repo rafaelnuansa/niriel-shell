@@ -53,7 +53,7 @@ fn bar_height() -> i64 { re(r#""height": (\d+)"#).captures(&rd(&bar_cfg())).and_
 fn ws_css(d: &Ws) -> String {
     let (s, sa, g, c) = (d.size, d.sa.max(1), d.gap, &d.color); let h = g as f64 / 2.0; let mm = ((bar_height() - s) / 2).max(0);
     let tr = match d.anim.as_str() { "none" => "none", "bouncy" => "all .4s cubic-bezier(.34,1.56,.64,1)", _ => "all .25s ease" };
-    let base = format!("#workspaces button {{ background: transparent; color: #cac4d0; border: none; border-radius: 999px; margin: 0 {h}px; padding: 0 {h}px; min-height: 0; min-width: 0; transition: {tr}; box-shadow: none; font-size: {s}px; }}\n#workspaces button:hover {{ background: transparent; color: #ffffff; }}\n");
+    let base = format!("#workspaces button {{ background: transparent; color: #cac4d0; border: none; border-radius: 999px; margin: 0 {h}px; padding: 0 {h}px; min-height: 0; min-width: 0; transition: {tr}; box-shadow: none; font-size: {s}px; }}\n#workspaces button:hover {{ background: transparent; color: #ffffff; }}\n#workspaces button label {{ font-size: inherit; }}\n");
     let extra = match d.style.as_str() {
         "pill" => format!("#workspaces button {{ font-size: 1px; padding: 0 {}px; margin: {mm}px {h}px; background: rgba(230,224,233,.4); }}\n#workspaces button.active, #workspaces button.focused {{ padding: 0 {}px; background: {c}; }}\n", s / 2, (sa as f64 * 1.5) as i64),
         "numbers" => format!("#workspaces button {{ font-size: {}px; padding: 0 {}px; margin: 3px {h}px; }}\n#workspaces button.active, #workspaces button.focused {{ background: {c}; color: #1d1b20; font-weight: bold; font-size: {}px; }}\n", s + 2, s - 2, sa + 2),

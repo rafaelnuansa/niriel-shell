@@ -59,5 +59,6 @@ tooltip label { color: @on-surface; }
 /* ws: style=dots size=10 gap=4 anim=smooth color=#d0bcff */
 #workspaces button { background: transparent; color: #cac4d0; border: none; border-radius: 999px; margin: 0 2.0px; padding: 0 2.0px; min-height: 0; min-width: 0; transition: all .25s ease; box-shadow: none; font-size: 10px; }
 #workspaces button:hover { background: transparent; color: #ffffff; }
+#workspaces button label { font-size: inherit; }
 #workspaces button.active, #workspaces button.focused { color: #d0bcff; }
 /* ws-end */
