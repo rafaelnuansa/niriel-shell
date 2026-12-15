@@ -24,6 +24,10 @@ Settings pages: Overview (dashboard), Appearance, Layout, Glass, Wallpaper, Mous
 
 Everything **saves as you change it** (no Apply/Cancel). Every setting has a small reset arrow that appears when it differs from the shipped default. Search groups results by menu. Shortcuts can be re-recorded or added from the Shortcuts page. Power has a battery **charge limit**.
 
+## What's new in 2.1
+
+Popup modes (dropdown, floating, offcanvas, floating offcanvas, centered), a merged Resources bar widget, active-effect styles, a configurable control center (tiles, sliders, widths, size), centre notification positions. See [CHANGELOG.md](CHANGELOG.md).
+
 ## Screenshots
 
 ![Desktop](docs/screenshots/desktop.jpg)

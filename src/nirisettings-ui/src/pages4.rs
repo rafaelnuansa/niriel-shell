@@ -90,13 +90,46 @@ pub fn bluetooth_page() -> gtk::Widget {
 }
 
 // ---------- Notifications (rsnotify reads these keys from wbpanel/config.json) ----------
+/// Control center: which tiles and sliders show, how wide each is, panel width and density (rsnotify reads "cc" from settings.json on every open)
+fn cc_groups() -> Vec<adw::PreferencesGroup> {
+    let f = app_file(); let cc = json_file(&f)["cc"].clone();
+    const ALL: &[(&str, &str)] = &[("wifi", "Wi-Fi"), ("bluetooth", "Bluetooth"), ("dnd", "Do not disturb"), ("airplane", "Airplane mode"), ("night", "Night light"), ("dark", "Dark mode"), ("caffeine", "Keep awake"), ("profile", "Performance mode"),
+        ("screenshot", "Screenshot"), ("colorpicker", "Colour picker"), ("lock", "Lock"), ("settings", "Settings"), ("power", "Power"), ("volume", "Volume slider"), ("brightness", "Brightness slider"), ("mic", "Microphone slider"), ("media", "Now playing")];
+    let cur: Vec<(String, i64)> = cc["items"].as_array().map(|a| a.iter().filter_map(|x| Some((x["id"].as_str()?.to_string(), x["span"].as_i64().unwrap_or(1)))).collect())
+        .unwrap_or_else(|| ["wifi", "bluetooth", "dnd", "volume", "brightness"].iter().map(|s| (s.to_string(), 1)).collect());
+    let save = |id: &'static str, on: Option<bool>, span: Option<i64>| {
+        let mut l: Vec<(String, i64)> = json_file(&app_file())["cc"]["items"].as_array().map(|a| a.iter().filter_map(|x| Some((x["id"].as_str()?.to_string(), x["span"].as_i64().unwrap_or(1)))).collect())
+            .unwrap_or_else(|| ["wifi", "bluetooth", "dnd", "volume", "brightness"].iter().map(|s| (s.to_string(), 1)).collect());
+        if let Some(false) = on { l.retain(|x| x.0 != id); } else if !l.iter().any(|x| x.0 == id) { l.push((id.to_string(), span.unwrap_or(1))); }
+        if let Some(sp) = span { if let Some(x) = l.iter_mut().find(|x| x.0 == id) { x.1 = sp; } }
+        l.sort_by_key(|x| ALL.iter().position(|a| a.0 == x.0)); // the panel follows this order
+        let mut c = json_file(&app_file())["cc"].clone(); if !c.is_object() { c = serde_json::json!({}); }
+        c["items"] = serde_json::json!(l.iter().map(|x| serde_json::json!({"id": x.0, "span": x.1})).collect::<Vec<_>>()); json_set(&app_file(), "cc", c); toast("Saved"); };
+    let mut rows: Vec<gtk::Widget> = vec![];
+    for (id, name) in ALL.iter().copied() {
+        let c = cur.iter().find(|x| x.0 == id); let row = adw::ExpanderRow::builder().title(name).show_enable_switch(true).enable_expansion(c.is_some()).build();
+        let sp = spin_row("Width", Some("In columns (a tile spans this many; sliders always fill the row)"), 1.0, 5.0, 1.0, 0, c.map(|x| x.1 as f64).unwrap_or(1.0), move |v| save(id, None, Some(v as i64)));
+        row.add_row(&sp); row.connect_enable_expansion_notify(move |r| save(id, Some(r.enables_expansion()), None)); rows.push(w(&row));
+    }
+    let set = move |k: &'static str, v: serde_json::Value| { let mut c = json_file(&app_file())["cc"].clone(); if !c.is_object() { c = serde_json::json!({}); } c[k] = v; json_set(&app_file(), "cc", c); toast("Saved"); };
+    let dn = ["compact", "regular", "large"]; let dcur = cc["density"].as_str().unwrap_or("regular");
+    let dens = crate::previews::style_picker("Tile size", &["Compact", "Regular", "Large"], dn.iter().position(|x| *x == dcur).unwrap_or(1), crate::previews::cc_density, move |i| set("density", serde_json::json!(dn[i])));
+    let wid = spin_row("Panel width", Some("In pixels"), 300.0, 640.0, 10.0, 0, cc["width"].as_f64().unwrap_or(380.0), move |v| set("width", serde_json::json!(v as i64)));
+    let cols = spin_row("Columns", Some("Tiles per row"), 2.0, 5.0, 1.0, 0, cc["cols"].as_f64().unwrap_or(3.0), move |v| set("cols", serde_json::json!(v as i64)));
+    let st = switch_row("System stats", Some("Battery, CPU and memory line"), cc["stats"].as_bool().unwrap_or(true), move |v| set("stats", serde_json::json!(v)));
+    let nt = switch_row("Notification list", None, cc["notifications"].as_bool().unwrap_or(true), move |v| set("notifications", serde_json::json!(v)));
+    let rr: Vec<&gtk::Widget> = rows.iter().collect();
+    vec![group("Control center size", Some("Applies the next time the panel opens"), &[&w(&wid), &w(&cols), &dens, &w(&st), &w(&nt)]), group("Control center widgets", Some("Switch a tile on or off and set how many columns it spans"), &rr)]
+}
+
 pub fn notify_page() -> gtk::Widget {
     let f = format!("{}/.config/wbpanel/config.json", home()); let j = json_file(&f);
-    let pos = ["top-right", "top-left", "bottom-right", "bottom-left"]; let cur = j["notif_pos"].as_str().unwrap_or("top-right");
+    let pos = ["top-right", "top-center", "top-left", "bottom-right", "bottom-center", "bottom-left"]; let cur = j["notif_pos"].as_str().unwrap_or("top-right");
     let (f1, f2, f3) = (f.clone(), f.clone(), f.clone());
-    let place = combo_row("Position", Some("Where popups appear"), &["Top right", "Top left", "Bottom right", "Bottom left"], pos.iter().position(|p| *p == cur).unwrap_or(0) as u32, move |i| { json_set(&f1, "notif_pos", serde_json::json!(pos[i as usize])); toast("Saved"); spawn(&["notify-send", "-a", "Niriel", "Position changed", "Notifications will appear here"]); });
+    let place = crate::previews::style_picker("Position", &["Top right", "Top center", "Top left", "Bottom right", "Bottom center", "Bottom left"], pos.iter().position(|p| *p == cur).unwrap_or(0), crate::previews::notify_pos, move |i| { json_set(&f1, "notif_pos", serde_json::json!(pos[i])); toast("Saved"); spawn(&["notify-send", "-a", "Niriel", "Position changed", "Notifications will appear here"]); });
     let secs = spin_row("Show for", Some("Seconds before a popup goes away (urgent ones stay)"), 2.0, 30.0, 1.0, 0, j["notif_timeout"].as_f64().unwrap_or(6.0), move |v| { json_set(&f2, "notif_timeout", serde_json::json!(v)); toast("Saved"); });
     let op = scale_row("Opacity", Some("100 = solid, lower = more see-through"), 20.0, 100.0, 5.0, (j["notif_opacity"].as_f64().unwrap_or(0.9) * 100.0).round(), move |v| { json_set(&f3, "notif_opacity", serde_json::json!(v / 100.0)); toast("Saved"); });
-    page(&[group("Popups", None, &[&w(&place), &w(&secs), &w(&op), &w(&action_row("Send a test", None, "Send", || spawn(&["notify-send", "-a", "Niriel", "Hello", "This is how a notification looks"])))]),
-        group("Control center", Some("Opens from the bell in the top bar, or with Super+N"), &[&w(&action_row("Open control center", None, "Open", || spawn(&["rsnotify", "toggle"])))])])
+    let mut gs = vec![group("Position", Some("Where notification popups appear"), &[&place]), group("Popups", None, &[&w(&secs), &w(&op), &w(&action_row("Send a test", None, "Send", || spawn(&["notify-send", "-a", "Niriel", "Hello", "This is how a notification looks"])))]),
+        group("Control center", Some("Opens from the bell in the top bar, or with Super+N"), &[&w(&action_row("Open control center", None, "Open", || spawn(&["rsnotify", "toggle"])))])];
+    gs.extend(cc_groups()); page(&gs)
 }

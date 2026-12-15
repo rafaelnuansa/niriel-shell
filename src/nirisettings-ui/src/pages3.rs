@@ -252,7 +252,7 @@ fn option_groups() -> Vec<adw::PreferencesGroup> {
     let edit = action_row("Edit the bar on the bar", Some("Click a widget on the bar to move, remove or re-icon it. Use + Add and Done on the bar"), "Start", move || { let _ = std::fs::create_dir_all(std::path::Path::new(&marker).parent().unwrap()); let _ = std::fs::write(&marker, "1"); restart_bar(); });
     let mut v = vec![group("Edit mode", None, &[&w(&edit)])]; v.extend(bar_font_groups());
     let (wl, wh) = widget_look_pickers(); let pop = popup_group();
-    v.extend([icon_group(), tray_group(), group("Style", Some("Light and dark follow Appearance. Floating also needs the margins, they are set for you"), &[&style]), group("Widget look", Some("How each widget on the bar is drawn"), &[&wl]), group("Hover effect", Some("What a widget does when the pointer is over it"), &[&wh, &w(&wrad())]), pop, group("Widget options", None, &[&w(&clock), &w(&cpu), &w(&mem), &batt, &w(&bsign), &w(&btint), &w(&dsz)]), group("Click actions", Some("What each widget opens when you click it"), &rows.iter().collect::<Vec<_>>())]); v
+    v.extend([icon_group(), tray_group(), group("Style", Some("Light and dark follow Appearance. Floating also needs the margins, they are set for you"), &[&style]), group("Widget look", Some("How each widget on the bar is drawn"), &[&wl]), group("Hover effect", Some("What a widget does when the pointer is over it"), &[&wh, &w(&wrad())])]); v.extend(pop); v.extend([group("Widget options", None, &[&w(&clock), &w(&cpu), &w(&mem), &batt, &w(&bsign), &w(&btint), &w(&dsz)]), group("Click actions", Some("What each widget opens when you click it"), &rows.iter().collect::<Vec<_>>())]); v
 }
 
 pub fn bar_page() -> gtk::Widget {
@@ -320,10 +320,28 @@ fn widget_look_pickers() -> (gtk::Widget, gtk::Widget) {
 }
 fn wrad() -> adw::SpinRow { spin_row("Widget corner roundness", Some("In pixels, for Chips and Outlined"), 0.0, 20.0, 1.0, 0, json_file(&app_file())["widget_radius"].as_f64().unwrap_or(10.0), |v| { json_set(&app_file(), "widget_radius", serde_json::json!(v as i64)); wl_write(); }) }
 // ----- dropdown (popup) style, read by wbpanel every time a popup opens -----
-fn popup_group() -> adw::PreferencesGroup {
+fn popup_group() -> Vec<adw::PreferencesGroup> {
     let st = json_file(&app_file()); let pk = ["soft", "sharp", "round", "glass", "outline"];
     let pick = crate::previews::style_picker("Dropdown style", &["Soft", "Sharp", "Rounded", "Glass", "Outline"], pk.iter().position(|x| Some(*x) == st["popup_style"].as_str()).unwrap_or(0), crate::previews::popup, move |i| { json_set(&app_file(), "popup_style", serde_json::json!(pk[i])); toast("Saved, applies the next time a dropdown opens"); });
     let rad = spin_row("Corner radius", Some("0 = the style decides"), 0.0, 40.0, 1.0, 0, st["popup_radius"].as_f64().unwrap_or(0.0), |v| { json_set(&app_file(), "popup_radius", serde_json::json!(v as i64)); toast("Saved"); });
     let op = scale_row("Opacity", Some("Lower shows more of what is behind"), 30.0, 100.0, 5.0, (st["popup_opacity"].as_f64().unwrap_or(0.88) * 100.0).round(), |v| { json_set(&app_file(), "popup_opacity", serde_json::json!(v / 100.0)); toast("Saved"); });
-    group("Dropdown style", Some("The popups of the clock, volume, Wi-Fi, battery and power buttons"), &[&pick, &w(&rad), &w(&op)])
+    let md = ["dropdown", "floating", "offcanvas", "float-offcanvas", "center"];
+    let mode = crate::previews::style_picker("Popup mode", &["Dropdown", "Floating", "Offcanvas", "Floating offcanvas", "Centered"], md.iter().position(|x| Some(*x) == st["popup_mode"].as_str()).unwrap_or(0), crate::previews::popup_mode, move |i| { json_set(&app_file(), "popup_mode", serde_json::json!(md[i])); toast("Saved"); });
+    let ae = ["fill", "soft", "outline", "underline", "glow", "none"];
+    let act = crate::previews::style_picker("Active effect", &["Filled", "Soft", "Outline", "Underline", "Glow", "None"], ae.iter().position(|x| Some(*x) == st["active_effect"].as_str()).unwrap_or(0), crate::previews::active_effect, move |i| { json_set(&app_file(), "active_effect", serde_json::json!(ae[i])); restart_bar(); toast("Saved"); });
+    let its = st["resources_items"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect::<Vec<_>>()).unwrap_or_else(|| vec!["cpu".into(), "memory".into()]);
+    let mut rows: Vec<gtk::Widget> = vec![];
+    for (id, name) in [("cpu", "CPU"), ("memory", "Memory"), ("temp", "Temperature"), ("disk", "Disk")] {
+        let on = its.contains(&id.to_string());
+        rows.push(w(&switch_row(name, None, on, move |v| { let mut l: Vec<String> = json_file(&app_file())["resources_items"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_else(|| vec!["cpu".into(), "memory".into()]); l.retain(|x| x != id); if v { l.push(id.into()); }
+            let order = ["cpu", "memory", "temp", "disk"]; l.sort_by_key(|x| order.iter().position(|o| o == x)); json_set(&app_file(), "resources_items", serde_json::json!(l)); restart_bar(); })));
+    }
+    let rs = ["icons", "labels", "compact"];
+    let rst = crate::previews::style_picker("Resources look", &["Icons", "Labels", "Compact"], rs.iter().position(|x| Some(*x) == st["resources_style"].as_str()).unwrap_or(0), crate::previews::resources_look, move |i| { json_set(&app_file(), "resources_style", serde_json::json!(rs[i])); restart_bar(); });
+    let rr: Vec<&gtk::Widget> = rows.iter().collect();
+    let res = group("Resources widget", Some("Add \"Resources\" to the bar (Bar layout) to merge these into one chip; clicking it opens the details"), &rr); res.add(&rst);
+    let gm = group("Popup mode", Some("Where the clock, volume, Wi-Fi, battery and resources popups open"), &[&mode]);
+    let ga = group("Active effect", Some("How a bar widget looks while its popup is open"), &[&act]);
+    let main = group("Dropdown style", Some("The popups of the clock, volume, Wi-Fi, battery and power buttons"), &[&pick, &w(&rad), &w(&op)]);
+    vec![main, gm, ga, res]
 }

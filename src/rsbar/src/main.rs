@@ -47,7 +47,7 @@ fn set_classes(w: &impl IsA<gtk::Widget>, classes: &[String], prev: &mut Vec<Str
 // ---------- bar layout (edit mode) ----------
 const ADDABLE: &[(&str, &str)] = &[("custom/distro", "App launcher"), ("niri/workspaces", "Workspaces"), ("niri/window", "Window title"), ("clock", "Clock"), ("custom/display", "Display"), ("tray", "System tray"), ("bluetooth", "Bluetooth"),
     ("network", "Wi-Fi"), ("cpu", "CPU usage"), ("memory", "Memory usage"), ("temperature", "Temperature"), ("custom/battery", "Battery"), ("custom/notify", "Control center"), ("custom/power", "Power"), ("pulseaudio", "Volume"), ("backlight", "Brightness"),
-    ("custom/media", "Now playing"), ("custom/disk", "Disk usage"), ("custom/netspeed", "Network speed"), ("custom/nightlight", "Night light"), ("custom/screenshot", "Screenshot"), ("custom/colorpicker", "Colour picker")];
+    ("custom/resources", "Resources (CPU, memory, temperature, disk)"), ("custom/media", "Now playing"), ("custom/disk", "Disk usage"), ("custom/netspeed", "Network speed"), ("custom/nightlight", "Night light"), ("custom/screenshot", "Screenshot"), ("custom/colorpicker", "Colour picker")];
 fn bar_bottom() -> bool { std::fs::read_to_string(cfg_path()).map(|t| t.contains("\"position\": \"bottom\"")).unwrap_or(false) }
 fn set_bar_position(pos: &str) {
     let t = std::fs::read_to_string(cfg_path()).unwrap_or_default(); let (a, b) = (if pos == "bottom" { "top" } else { "bottom" }, pos);
@@ -112,21 +112,27 @@ fn draw_battery(w: &gtk::DrawingArea, cr: &gtk::cairo::Context, height: i32, (pc
     cr.save().ok(); cr.rectangle(0.0, 0.0, 2.2 + fw, 100.0); cr.clip(); cr.set_source_rgb(0.08, 0.07, 0.09); cr.move_to(tx, ty); let _ = cr.show_text(&t); cr.restore().ok();
     cr.save().ok(); cr.rectangle(2.2 + fw, 0.0, 100.0, 100.0); cr.clip(); cr.set_source_rgb(cr_, cg, cb); cr.move_to(tx, ty); let _ = cr.show_text(&t); cr.restore().ok();
 }
-/// Mark the module "active" while the popup it opened (wbpanel / control center) is still on screen.
+thread_local! { static ACTIVE: RefCell<Option<glib::WeakRef<gtk::Widget>>> = RefCell::new(None); static GEN: Cell<u64> = Cell::new(0); }
+fn clear_active() { if let Some(w) = ACTIVE.with(|a| a.borrow_mut().take()).and_then(|w| w.upgrade()) { w.remove_css_class("active"); } }
+/// Mark the module "active" while the popup it opened (wbpanel / control center) is still on screen. Only one module is ever active:
+/// opening another popup moves the mark, and a stale timer of an older click can no longer bring it back.
 fn track_open(w: &gtk::Widget, cmd: &str) {
     let uid = std::fs::metadata("/proc/self").map(|m| std::os::unix::fs::MetadataExt::uid(&m)).unwrap_or(1000);
     let marker = if cmd.contains("rsnotify") { Some(format!("/run/user/{uid}/rsnotify.open")) } else { None };
     if marker.is_none() && !(cmd.starts_with("wbpanel") || cmd.starts_with("wbmenu")) { return; }
-    let (w, pid) = (w.clone(), format!("/run/user/{uid}/wbpanel.pid"));
+    let pid = format!("/run/user/{uid}/wbpanel.pid");
     let was_open = marker.as_ref().map(|m| std::path::Path::new(m).exists()).unwrap_or(false);
-    let was_panel = std::fs::read_to_string(&pid).ok().and_then(|p| p.trim().parse::<u32>().ok()).map(|p| std::path::Path::new(&format!("/proc/{p}")).exists()).unwrap_or(false);
-    if was_open || was_panel { w.remove_css_class("active"); return; } // this click closes it
-    let mut ticks = 0;
+    let was_panel = std::fs::read_to_string(&pid).ok().and_then(|p| p.split_whitespace().next().and_then(|x| x.parse::<u32>().ok())).map(|p| std::path::Path::new(&format!("/proc/{p}")).exists()).unwrap_or(false);
+    let same = ACTIVE.with(|a| a.borrow().as_ref().and_then(|x| x.upgrade()).map(|x| &x == w).unwrap_or(false));
+    clear_active(); let gen = GEN.with(|g| { g.set(g.get() + 1); g.get() });
+    if (was_open || was_panel) && same { return; } // clicking the active module again closes its popup
+    ACTIVE.with(|a| *a.borrow_mut() = Some(w.downgrade())); let (w, mut ticks) = (w.clone(), 0);
     glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
+        if GEN.with(|g| g.get()) != gen { return glib::ControlFlow::Break; } // a newer click took over
         ticks += 1;
-        let alive = match &marker { Some(m) => std::path::Path::new(m).exists(), None => std::fs::read_to_string(&pid).ok().and_then(|p| p.trim().parse::<u32>().ok()).map(|p| std::fs::read_to_string(format!("/proc/{p}/cmdline")).map(|c| c.contains("wbpanel")).unwrap_or(false)).unwrap_or(false) };
+        let alive = match &marker { Some(m) => std::path::Path::new(m).exists(), None => std::fs::read_to_string(&pid).ok().and_then(|p| p.split_whitespace().next().and_then(|x| x.parse::<u32>().ok())).map(|p| std::fs::read_to_string(format!("/proc/{p}/cmdline")).map(|c| c.contains("wbpanel")).unwrap_or(false)).unwrap_or(false) };
         if ticks == 1 || alive { w.add_css_class("active"); }
-        if ticks > 8 && !alive { w.remove_css_class("active"); return glib::ControlFlow::Break; }
+        if ticks > 8 && !alive { w.remove_css_class("active"); clear_active(); return glib::ControlFlow::Break; }
         glib::ControlFlow::Continue
     });
 }
@@ -312,6 +318,18 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
             every(if f.contains("%S") { 1 } else { 5 }, move || { if let Ok(n) = glib::DateTime::now_local() { if let Ok(s) = n.format(&f) { put(&l, &s); } if !tf.is_empty() { if let Ok(t) = n.format(&tf) { eb2.set_tooltip_text(Some(&t)); } } } });
             Some(eb.upcast())
         }
+        "custom/resources" => { // CPU, memory, temperature and disk in one widget; which ones, and how, is chosen in Niriel > Top bar
+            let mut conf = conf.clone(); if !conf.is_object() { conf = serde_json::json!({}); } if conf.get("on-click").is_none() { conf["on-click"] = serde_json::json!("wbpanel resources"); }
+            let (eb, l) = module_box(id, &conf); let items: Vec<String> = setting("resources_items").as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_else(|| vec!["cpu".into(), "memory".into()]);
+            let style = setting("resources_style").as_str().unwrap_or("icons").to_string(); let mut prev = (0u64, 0u64); let eb2 = eb.clone();
+            every(3, move || {
+                let parts: Vec<String> = items.iter().filter_map(|it| { let (icon, name, v) = match it.as_str() {
+                    "cpu" => ("\u{F0EE0}", "CPU", format!("{:.0}%", cpu_pct(&mut prev))), "memory" => ("\u{F035B}", "RAM", format!("{:.0}%", mem_pct().0)),
+                    "temp" => ("\u{F050F}", "Temp", std::fs::read_to_string("/sys/class/thermal/thermal_zone0/temp").ok().and_then(|s| s.trim().parse::<f64>().ok()).map(|t| format!("{:.0}°", t / 1000.0))?),
+                    "disk" => ("\u{F02CA}", "Disk", sh("df --output=pcent / | tail -1").trim().to_string()), _ => return None };
+                    Some(match style.as_str() { "labels" => format!("{name} {v}"), "compact" => v, _ => format!("{icon} {v}") }) }).collect();
+                put(&l, &parts.join(if style == "compact" { " · " } else { "  " })); eb2.set_tooltip_text(Some("Resources: click for details"));
+            }); Some(eb.upcast()) }
         "cpu" => { let (eb, l) = module_box(id, &conf); let f = fmt("format", "{usage}%"); let mut prev = (0u64, 0u64);
             every(conf.get("interval").and_then(|v| v.as_u64()).unwrap_or(5) as u32, move || { put(&l, &f.replace("{usage}", &format!("{:.0}", cpu_pct(&mut prev)))); }); Some(eb.upcast()) }
         "memory" => { let (eb, l) = module_box(id, &conf); let f = fmt("format", "{percentage}%"); let eb2 = eb.clone();
@@ -426,10 +444,15 @@ fn main() {
     let css = gtk::CssProvider::new(); css.load_from_path(format!("{}/.config/waybar/style.css", home()));
     gtk::style_context_add_provider_for_display(&display(), &css, gtk::STYLE_PROVIDER_PRIORITY_USER);
     { let acc = setting("accent").as_str().unwrap_or("#6750a4").to_string(); let dsz = setting("distro_size").as_i64().unwrap_or(16);
+      // what a module looks like while its popup is open (Niriel > Top bar > Active effect)
+      let active_css = match setting("active_effect").as_str().unwrap_or("fill") {
+          "outline" => format!("box.active {{ box-shadow: inset 0 0 0 1.5px {acc}; border-radius: 12px; }}"), "underline" => format!("box.active {{ box-shadow: inset 0 -2px {acc}; }}"),
+          "glow" => format!("box.active {{ box-shadow: 0 0 10px 1px {acc}; border-radius: 12px; }}"), "soft" => format!("box.active {{ background: alpha({acc}, 0.28); border-radius: 12px; }}"), "none" => String::new(),
+          _ => format!("box.active {{ background: {acc}; border-radius: 12px; }} box.active label, box.active image {{ color: #ffffff; }}") };
       let p = gtk::CssProvider::new(); p.load_from_data(&format!("#tray {{ background: rgba(128,128,128,0.14); border-radius: 14px; padding: 2px 6px; }} #tray .trayicon {{ padding: 2px 4px; border-radius: 10px; transition: background 150ms; }} #tray .trayicon:hover {{ background: rgba(128,128,128,0.3); }}
         window#waybar {{ padding: 0; }} /* GTK3 ignored the old window padding in style.css; GTK4 would honour it and leave an empty strip */ #custom-distro label {{ font-size: {dsz}px; }} box.editing {{ border: 1px dashed {acc}; border-radius: 8px; margin: 3px 1px; }} box.editing:hover {{ background: alpha({acc}, 0.25); }}
         #editbar {{ background: {acc}; border-radius: 12px; padding: 0 4px; margin: 3px 6px 3px 0; }} #editbar label {{ color: #ffffff; font-weight: bold; padding: 0 6px; }}
-        box.active {{ background: {acc}; border-radius: 12px; }} box.active label, box.active image {{ color: #ffffff; }}"));
+        {active_css}"));
       gtk::style_context_add_provider_for_display(&display(), &p, gtk::STYLE_PROVIDER_PRIORITY_USER + 1); }
     let win = gtk::Window::new(); win.set_widget_name("waybar"); win.set_decorated(false);
     win.init_layer_shell(); win.set_namespace(Some("waybar")); win.set_layer(Layer::Top);

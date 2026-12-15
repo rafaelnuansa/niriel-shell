@@ -91,11 +91,13 @@ pub fn layout_page() -> gtk::Widget {
     let widths = [("One third", "0.33333"), ("Half", "0.5"), ("Two thirds", "0.66667"), ("Full width", "1.0")];
     let cur = re(r"default-column-width \{[ \t]*proportion ([\d.]+)").captures(&read()).and_then(|c| c[1].parse::<f64>().ok());
     let idx = widths.iter().position(|w| cur.map(|c| (w.1.parse::<f64>().unwrap() - c).abs() < 0.01).unwrap_or(false)).unwrap_or(1) as u32;
-    let dw = combo_row("New window width", Some("How wide a window opens"), &widths.iter().map(|w| w.0).collect::<Vec<_>>(), idx, move |i| { let p = widths[i as usize].1; edit(|t| rep(t, &re(r"default-column-width \{[^}]*\}"), |_| format!("default-column-width {{ proportion {p}; }}"))); });
+    let dw = crate::previews::style_picker("New window width", &widths.iter().map(|w| w.0).collect::<Vec<_>>(), idx as usize, crate::previews::win_width, move |i| { let p = widths[i].1; edit(|t| rep(t, &re(r"default-column-width \{[^}]*\}"), |_| format!("default-column-width {{ proportion {p}; }}"))); });
+    let cf_opts = ["never", "always", "on-overflow"]; let cf_cur = line_get(&["layout"], "center-focused-column").1.trim_matches('"').to_string();
+    let cf = crate::previews::style_picker("Center the focused window", &["Never", "Always", "When it doesn't fit"], cf_opts.iter().position(|o| *o == cf_cur).unwrap_or(0), crate::previews::center_focus, move |i| { line_set(&["layout"], "center-focused-column", Some(&format!("\"{}\"", cf_opts[i])), true); });
     let m0 = line_get(&["layout", "struts"], "left").1.parse::<f64>().unwrap_or(0.0);
     let margin = spin_row("Outer margin", Some("Extra space around all windows, in pixels"), 0.0, 100.0, 1.0, 0, m0, |v| { for k in ["left", "right", "top", "bottom"] { line_set(&["layout", "struts"], k, Some(&(v as i64).to_string()), true); } });
     page(&[
-        group("Windows", None, &[&w(&dw), &line_combo("Center the focused window", Some("Keep the active column in the middle"), L, "center-focused-column", &["never", "always", "on-overflow"], &["Never", "Always", "When it doesn't fit"]),
+        group("New window width", Some("How wide a window opens"), &[&dw]), group("Focused window", Some("Keep the active column in the middle"), &[&cf]), group("Windows", None, &[
             &line_switch("Center a single window", Some("A lone window sits in the middle of the screen"), L, "always-center-single-column", None),
             &line_switch("Empty workspace above the first", None, L, "empty-workspace-above-first", None)]),
         group("Spacing", None, &[&w(&margin), &line_spin("Focus ring width", Some("In pixels"), &["layout", "focus-ring"], "width", 0.0, 12.0, 1.0, 2.0, 0), &line_spin("Border width", Some("In pixels"), &["layout", "border"], "width", 0.0, 12.0, 1.0, 4.0, 0)]),

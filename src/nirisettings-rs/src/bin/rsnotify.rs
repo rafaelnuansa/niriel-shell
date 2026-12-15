@@ -84,6 +84,7 @@ fn font_family() -> String {
 }
 fn settings() -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(format!("{}/.config/nirisettings/settings.json", home())).unwrap_or_default()).unwrap_or_default() }
 fn wbpanel() -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(format!("{}/.config/wbpanel/config.json", home())).unwrap_or_default()).unwrap_or_default() }
+fn toast_center() -> bool { wbpanel()["notif_pos"].as_str().unwrap_or("").ends_with("center") }
 fn toast_pos() -> (bool, bool) { let p = wbpanel()["notif_pos"].as_str().unwrap_or("top-right").to_string(); (p.starts_with("top"), p.ends_with("right")) } // (top, right)
 fn mix(hex: &str, with: &str, t: f64) -> String {
     let p = |h: &str| { let h = h.trim_start_matches('#'); [0, 2, 4].map(|i| u8::from_str_radix(h.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0) as f64) };
@@ -95,8 +96,8 @@ fn opacity() -> f64 { wbpanel()["notif_opacity"].as_f64().unwrap_or(0.9) }
 struct Ui {
     conn: Connection, hist: RefCell<Vec<N>>, toasts: RefCell<Vec<(u32, gtk::Window)>>, dnd: Cell<bool>, open: Cell<bool>,
     panel: gtk::Window, catcher: gtk::Window, list: gtk::Box, empty: gtk::Label, count: gtk::Label,
-    wifi: gtk::Button, bt: gtk::Button, dnd_btn: gtk::Button, vol: gtk::Scale, bri: gtk::Scale, syncing: Cell<bool>,
-    clock: gtk::Label, date: gtk::Label, stats: gtk::Label, cpu: RefCell<(u64, u64)>,
+    syncing: Cell<bool>, clock: gtk::Label, date: gtk::Label, stats: gtk::Label, cpu: RefCell<(u64, u64)>,
+    root: gtk::Box, cc: gtk::Box, nh: gtk::Box, sw: gtk::ScrolledWindow, width: Cell<i32>, updaters: RefCell<Vec<Rc<dyn Fn()>>>,
 }
 
 fn card(ui: &Rc<Ui>, n: &N, in_panel: bool) -> gtk::Widget {
@@ -131,7 +132,7 @@ fn remove_toast(ui: &Rc<Ui>, id: u32) {
 fn show_toast(ui: &Rc<Ui>, n: &N) {
     if ui.dnd.get() || ui.open.get() { return; }
     load_css(); remove_toast(ui, n.id);
-    let (top, right) = toast_pos(); let w = layer("notifications"); w.set_anchor(if top { Edge::Top } else { Edge::Bottom }, true); w.set_anchor(if right { Edge::Right } else { Edge::Left }, true); w.set_layer_shell_margin(if right { Edge::Right } else { Edge::Left }, GAP);
+    let (top, right) = toast_pos(); let w = layer("notifications"); w.set_anchor(if top { Edge::Top } else { Edge::Bottom }, true); if !toast_center() { w.set_anchor(if right { Edge::Right } else { Edge::Left }, true); w.set_layer_shell_margin(if right { Edge::Right } else { Edge::Left }, GAP); }
     let c = card(ui, n, false); c.set_widget_name("toast"); c.set_size_request(W - 20, -1); w.add(&c); w.show_all();
     { let ui2 = ui.clone(); w.connect_size_allocate(move |_, _| { let u = ui2.clone(); glib::idle_add_local_once(move || relayout(&u)); }); }
     ui.toasts.borrow_mut().push((n.id, w)); relayout(ui);
@@ -145,12 +146,7 @@ fn on_notify(ui: &Rc<Ui>, n: N) {
 
 fn set_tile(b: &gtk::Button, on: bool) { let c = b.style_context(); if on { c.add_class("on") } else { c.remove_class("on") } }
 fn refresh(ui: &Rc<Ui>) {
-    ui.syncing.set(true);
-    set_tile(&ui.wifi, sh("nmcli -t -f WIFI g").trim() == "enabled"); set_tile(&ui.bt, sh("bluetoothctl show").contains("Powered: yes")); set_tile(&ui.dnd_btn, ui.dnd.get());
-    if let Ok(v) = sh("pamixer --get-volume").parse::<f64>() { ui.vol.set_value(v); }
-    let (mx, now) = (sh("brightnessctl -c backlight max").parse::<f64>(), sh("brightnessctl -c backlight get").parse::<f64>());
-    if let (Ok(mx), Ok(now)) = (mx, now) { ui.bri.set_value(now * 100.0 / mx); } else { ui.bri.set_sensitive(false); }
-    ui.syncing.set(false); tick(ui);
+    ui.syncing.set(true); let ups: Vec<Rc<dyn Fn()>> = ui.updaters.borrow().clone(); for u in ups { u(); } ui.syncing.set(false); tick(ui);
 }
 fn tick(ui: &Rc<Ui>) {
     let now = gtk::glib::DateTime::now_local().ok();
@@ -159,7 +155,7 @@ fn tick(ui: &Rc<Ui>) {
     ui.stats.set_markup(&icons::markup(&format!("{bat} CPU {:.0}%    \u{F035B} RAM {:.0}%", cpu_pct(&mut ui.cpu.borrow_mut()), mem_pct())));
 }
 fn slide(ui: &Rc<Ui>, open: bool) {
-    let (from, to) = if open { (HIDDEN, GAP) } else { (GAP, HIDDEN) }; let t0 = Instant::now(); let ui = ui.clone();
+    let hid = -(ui.width.get() - 30); let (from, to) = if open { (hid, GAP) } else { (GAP, hid) }; let t0 = Instant::now(); let ui = ui.clone();
     glib::timeout_add_local(Duration::from_millis(16), move || {
         let k = (t0.elapsed().as_secs_f64() / 0.22).min(1.0); let e = 1.0 - (1.0 - k).powi(3);
         ui.panel.set_layer_shell_margin(Edge::Right, from + ((to - from) as f64 * e) as i32);
@@ -174,13 +170,78 @@ fn toggle(ui: &Rc<Ui>) {
     if ui.open.get() { ui.open.set(false); let _ = std::fs::remove_file(&mark); slide(ui, false); return; }
     let _ = std::fs::write(&mark, "1");
     ui.open.set(true); let ids: Vec<u32> = ui.toasts.borrow().iter().map(|t| t.0).collect(); for id in ids { remove_toast(ui, id); }
-    refresh(ui); render_list(ui); ui.panel.set_layer_shell_margin(Edge::Right, HIDDEN); ui.catcher.show_all(); ui.panel.show_all();
+    build_cc(ui); refresh(ui); render_list(ui); ui.panel.set_layer_shell_margin(Edge::Right, -(ui.width.get() - 30)); ui.catcher.show_all(); ui.panel.show_all();
     { let u = ui.clone(); glib::timeout_add_local_once(Duration::from_millis(120), move || if u.open.get() { slide(&u, true) }); } // let the surface map at its hidden position first
     let u = ui.clone(); glib::timeout_add_local(Duration::from_secs(2), move || { if !u.open.get() { return glib::ControlFlow::Break; } tick(&u); glib::ControlFlow::Continue });
 }
 
-fn tile(glyph: &str, label: &str) -> gtk::Button {
-    let b = gtk::Button::new(); b.style_context().add_class("tile"); let bx = gtk::Box::new(gtk::Orientation::Vertical, 4);
+/// every tile the control center can show: (id, glyph, label, is it a switch?)
+pub const TILES: &[(&str, &str, &str, bool)] = &[("wifi", "\u{F05A9}", "Wi-Fi", true), ("bluetooth", "\u{F00AF}", "Bluetooth", true), ("dnd", "\u{F009B}", "Do not disturb", true), ("airplane", "\u{F001D}", "Airplane mode", true),
+    ("night", "\u{F0594}", "Night light", true), ("dark", "\u{F050E}", "Dark mode", true), ("caffeine", "\u{F0176}", "Keep awake", true), ("profile", "\u{F04C5}", "Performance", true),
+    ("screenshot", "\u{F0100}", "Screenshot", false), ("colorpicker", "\u{F0208}", "Colour picker", false), ("lock", "\u{F033E}", "Lock", false), ("settings", "\u{F0493}", "Settings", false), ("power", "\u{F0425}", "Power", false)];
+fn tile_on(ui: &Ui, id: &str) -> bool { match id {
+    "wifi" => sh("nmcli -t -f WIFI g").trim() == "enabled", "airplane" => sh("nmcli -t -f WIFI g").trim() == "disabled", "bluetooth" => sh("bluetoothctl show").contains("Powered: yes"), "dnd" => ui.dnd.get(),
+    "night" => !sh("pgrep -x wlsunset").is_empty(), "dark" => settings()["scheme"].as_str() != Some("light"), "caffeine" => !sh("pgrep -f niriel-caffeine").is_empty(), "profile" => sh("powerprofilesctl get") == "performance", _ => false } }
+fn tile_click(ui: &Rc<Ui>, id: &str, on: bool) { match id {
+    "wifi" => spawn(&format!("nmcli radio wifi {}", if on { "off" } else { "on" })), "airplane" => spawn(if on { "nmcli radio wifi on; bluetoothctl power on" } else { "nmcli radio wifi off; bluetoothctl power off" }),
+    "bluetooth" => spawn(&format!("bluetoothctl power {}", if on { "off" } else { "on" })), "dnd" => ui.dnd.set(!on),
+    "night" => spawn("pgrep -x wlsunset >/dev/null && pkill -x wlsunset || setsid wlsunset -t 4000 -T 4001 >/dev/null 2>&1 &"),
+    "dark" => { let p = format!("{}/.config/nirisettings/settings.json", home()); let mut j = settings(); j["scheme"] = serde_json::json!(if on { "light" } else { "dark" }); let _ = std::fs::write(p, j.to_string()); spawn("nirisettings --apply-theme"); }
+    "caffeine" => spawn(if on { "pkill -f niriel-caffeine" } else { "systemd-inhibit --what=idle --who=niriel-caffeine --why=Caffeine sleep infinity" }),
+    "profile" => spawn(&format!("powerprofilesctl set {}", if on { "balanced" } else { "performance" })),
+    "screenshot" => { toggle(ui); spawn("sleep 0.4; niri msg action screenshot"); } "colorpicker" => { toggle(ui); spawn("sleep 0.3; hyprpicker -a"); } "lock" => { toggle(ui); spawn("hyprlock"); }
+    "settings" => { toggle(ui); spawn("nirisettings"); } "power" => { toggle(ui); spawn("powermenu"); } _ => {} } }
+/// Rebuilds the configurable part of the panel from settings.json ("cc": width, columns, density, items) every time it opens, so Niriel's changes show up at once.
+fn build_cc(ui: &Rc<Ui>) {
+    let cfg = settings()["cc"].clone(); let width = cfg["width"].as_i64().unwrap_or(W as i64).clamp(300, 640) as i32; ui.width.set(width); ui.panel.set_size_request(width, -1);
+    let sc = ui.root.style_context(); for c in ["d-compact", "d-large"] { sc.remove_class(c); } match cfg["density"].as_str() { Some("compact") => sc.add_class("d-compact"), Some("large") => sc.add_class("d-large"), _ => {} }
+    ui.stats.set_visible(cfg["stats"].as_bool().unwrap_or(true)); let notes = cfg["notifications"].as_bool().unwrap_or(true); ui.nh.set_visible(notes); ui.sw.set_visible(notes);
+    for c in ui.cc.children() { ui.cc.remove(&c); } ui.updaters.borrow_mut().clear();
+    let cols = cfg["cols"].as_i64().unwrap_or(3).clamp(2, 5) as i32;
+    let items: Vec<(String, i32)> = cfg["items"].as_array().map(|a| a.iter().filter_map(|x| Some((x["id"].as_str()?.to_string(), x["span"].as_i64().unwrap_or(1).clamp(1, 5) as i32))).collect()).unwrap_or_else(|| ["wifi", "bluetooth", "dnd", "volume", "brightness"].iter().map(|s| (s.to_string(), 1)).collect());
+    let mut grid: Option<(gtk::Grid, i32, i32)> = None; // consecutive tiles share one grid
+    for (id, span) in items {
+        if let Some(t) = TILES.iter().find(|t| t.0 == id) {
+            let g = grid.get_or_insert_with(|| { let g = gtk::Grid::new(); g.set_column_spacing(10); g.set_row_spacing(10); g.set_column_homogeneous(true); (g, 0, 0) });
+            let sp = span.min(cols); if g.1 + sp > cols { g.1 = 0; g.2 += 1; }
+            let b = tile(t.1, t.2, sp > 1); g.0.attach(&b, g.1, g.2, sp, 1); g.1 += sp; if g.1 >= cols { g.1 = 0; g.2 += 1; }
+            let (u, tid, sw) = (ui.clone(), t.0, t.3);
+            if sw { set_tile(&b, tile_on(ui, tid)); let b2 = b.clone(); ui.updaters.borrow_mut().push(Rc::new({ let (u2, b3) = (ui.clone(), b.clone()); move || set_tile(&b3, tile_on(&u2, tid)) })); b.connect_clicked(move |b| { let on = b.style_context().has_class("on"); tile_click(&u, tid, on); set_tile(b, !on);
+                let (u3, b4) = (u.clone(), b2.clone()); glib::timeout_add_local_once(Duration::from_millis(900), move || set_tile(&b4, tile_on(&u3, tid))); }); }
+            else { b.connect_clicked(move |_| tile_click(&u, tid, false)); }
+            continue;
+        }
+        if let Some((g, _, _)) = grid.take() { ui.cc.pack_start(&g, false, false, 0); }
+        match id.as_str() {
+            "volume" | "brightness" | "mic" => {
+                let (glyph, get, set): (&str, &'static str, &'static str) = match id.as_str() { "volume" => ("\u{F057E}", "pamixer --get-volume", "pamixer --set-volume"), "mic" => ("\u{F036C}", "pamixer --default-source --get-volume", "pamixer --default-source --set-volume"), _ => ("\u{F00E0}", "", "") };
+                let (row, sc) = slider(glyph);
+                if id == "brightness" {
+                    ui.updaters.borrow_mut().push(Rc::new({ let sc = sc.clone(); move || { let (mx, now) = (sh("brightnessctl -c backlight max").parse::<f64>(), sh("brightnessctl -c backlight get").parse::<f64>()); if let (Ok(mx), Ok(now)) = (mx, now) { sc.set_value(now * 100.0 / mx); } else { sc.set_sensitive(false); } } }));
+                    let u = ui.clone(); debounced(&sc, move || u.syncing.get(), |v| spawn(&format!("brightnessctl -c backlight set {}%", v.max(5))));
+                } else {
+                    ui.updaters.borrow_mut().push(Rc::new({ let sc = sc.clone(); move || { if let Ok(v) = sh(get).parse::<f64>() { sc.set_value(v); } } }));
+                    let u = ui.clone(); debounced(&sc, move || u.syncing.get(), move |v| spawn(&format!("{set} {v}")));
+                }
+                ui.cc.pack_start(&row, false, false, 0);
+            }
+            "media" => {
+                let card = gtk::Box::new(gtk::Orientation::Horizontal, 10); card.style_context().add_class("slider-row"); let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                let (t, a) = (gtk::Label::new(None), gtk::Label::new(None)); t.set_xalign(0.0); a.set_xalign(0.0); t.set_ellipsize(gtk::pango::EllipsizeMode::End); a.set_ellipsize(gtk::pango::EllipsizeMode::End); t.style_context().add_class("nsum"); a.style_context().add_class("nmeta"); col.pack_start(&t, false, false, 0); col.pack_start(&a, false, false, 0);
+                card.pack_start(&col, true, true, 0);
+                for (g, cmd) in [("\u{F04AE}", "playerctl previous"), ("\u{F040A}", "playerctl play-pause"), ("\u{F04AD}", "playerctl next")] { let b = gtk::Button::new(); let l = gtk::Label::new(None); l.set_markup(&icons::markup(g)); b.add(&l); b.set_can_focus(false); b.connect_clicked(move |_| spawn(cmd)); card.pack_start(&b, false, false, 0); }
+                card.set_no_show_all(true); let c2 = card.clone();
+                ui.updaters.borrow_mut().push(Rc::new(move || { let m = sh("playerctl metadata --format '{{title}}|{{artist}}' 2>/dev/null"); let (ti, ar) = m.split_once('|').unwrap_or(("", "")); t.set_text(ti); a.set_text(ar); if ti.is_empty() { c2.hide() } else { c2.show_all() } }));
+                ui.cc.pack_start(&card, false, false, 0);
+            }
+            _ => {}
+        }
+    }
+    if let Some((g, _, _)) = grid.take() { ui.cc.pack_start(&g, false, false, 0); }
+    ui.cc.show_all();
+}
+fn tile(glyph: &str, label: &str, wide: bool) -> gtk::Button {
+    let b = gtk::Button::new(); b.style_context().add_class("tile"); let bx = gtk::Box::new(if wide { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical }, if wide { 10 } else { 4 }); if wide { bx.set_halign(gtk::Align::Start); }
     let g = gtk::Label::new(None); g.set_markup(&icons::markup(glyph)); g.style_context().add_class("glyph"); let l = gtk::Label::new(Some(label)); bx.pack_start(&g, false, false, 0); bx.pack_start(&l, false, false, 0); b.add(&bx); b
 }
 fn slider(glyph: &str) -> (gtk::Box, gtk::Scale) {
@@ -207,7 +268,7 @@ fn css() -> String {
       .nsum {{ font-weight: bold; }} .nmeta {{ color: {dim}; font-size: 11px; }} .nbody {{ color: {sub}; }} \
       .clock {{ font-size: 34px; font-weight: bold; }} .date {{ color: {sub}; }} .section {{ font-weight: bold; font-size: 14px; }} .stats {{ color: {sub}; font-size: 12px; }} \
       button {{ background: transparent; border: none; border-radius: 14px; padding: 4px 8px; min-height: 0; min-width: 0; }} button:hover {{ background: {hover}; }} \
-      .tile {{ background: {tint}; border-radius: 18px; padding: 12px 8px; }} .tile.on {{ background: {acc}; }} .tile.on label {{ color: #ffffff; }} .glyph {{ font-size: 18px; }} \
+      .tile {{ background: {tint}; border-radius: 18px; padding: 12px 8px; }} #panel.d-compact .tile {{ padding: 7px 6px; border-radius: 14px; }} #panel.d-large .tile {{ padding: 20px 10px; border-radius: 22px; }} #panel.d-compact .slider-row {{ padding: 6px 12px; }} #panel.d-large .slider-row {{ padding: 16px 16px; }} .tile.on {{ background: {acc}; }} .tile.on label {{ color: #ffffff; }} .glyph {{ font-size: 18px; }} \
       scale trough {{ background: {trough}; border-radius: 8px; min-height: 10px; border: none; }} scale highlight {{ background: {accl}; border-radius: 8px; border: none; }} \
       scale slider {{ background: {}; border-radius: 12px; min-width: 20px; min-height: 20px; margin: -6px; border: none; }} \
       .slider-row {{ background: {tint}; border-radius: 18px; padding: 10px 14px; }} .empty {{ color: {dim}; padding: 24px; }} \
@@ -253,9 +314,7 @@ fn run_daemon() {
     head.pack_start(&hv, true, true, 0); head.pack_end(&pow_b, false, false, 0); head.pack_end(&set_b, false, false, 0); root.pack_start(&head, false, false, 0);
     let stats = gtk::Label::new(None); stats.set_xalign(0.0); stats.style_context().add_class("stats"); root.pack_start(&stats, false, false, 0);
 
-    let tiles = gtk::Box::new(gtk::Orientation::Horizontal, 10); tiles.set_homogeneous(true);
-    let (wifi, bt, dnd_btn) = (tile("󰖩", "Wi-Fi"), tile("󰂯", "Bluetooth"), tile("󰂛", "Do not disturb")); for t in [&wifi, &bt, &dnd_btn] { tiles.pack_start(t, true, true, 0); } root.pack_start(&tiles, false, false, 0);
-    let (vrow, vol) = slider("󰕾"); let (brow, bri) = slider("󰃠"); root.pack_start(&vrow, false, false, 0); root.pack_start(&brow, false, false, 0);
+    let cc = gtk::Box::new(gtk::Orientation::Vertical, 12); root.pack_start(&cc, false, false, 0);
 
     let nh = gtk::Box::new(gtk::Orientation::Horizontal, 8); let ttl = gtk::Label::new(Some("Notifications")); ttl.style_context().add_class("section"); let count = gtk::Label::new(None); count.style_context().add_class("nmeta");
     let clear = gtk::Button::with_label("Clear all"); nh.pack_start(&ttl, false, false, 0); nh.pack_start(&count, false, false, 0); nh.pack_end(&clear, false, false, 0); root.pack_start(&nh, false, false, 0);
@@ -264,18 +323,13 @@ fn run_daemon() {
     let sw = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build(); sw.add(&inner); root.pack_start(&sw, true, true, 0);
 
     let ui = Rc::new(Ui { conn, hist: Default::default(), toasts: Default::default(), dnd: Cell::new(false), open: Cell::new(false), panel: panel.clone(), catcher: catcher.clone(), list, empty, count,
-        wifi: wifi.clone(), bt: bt.clone(), dnd_btn: dnd_btn.clone(), vol: vol.clone(), bri: bri.clone(), syncing: Cell::new(false), clock, date, stats, cpu: RefCell::new((0, 0)) });
+        syncing: Cell::new(false), clock, date, stats, cpu: RefCell::new((0, 0)), root: root.clone(), cc, nh, sw, width: Cell::new(W), updaters: Default::default() });
 
     { let u = ui.clone(); catcher.connect_button_press_event(move |_, _| { if u.open.get() { toggle(&u); } glib::Propagation::Stop }); }
     { let u = ui.clone(); panel.connect_key_press_event(move |_, e| { if e.keyval() == gdk::keys::constants::Escape && u.open.get() { toggle(&u); } glib::Propagation::Proceed }); }
-    { let u = ui.clone(); wifi.connect_clicked(move |b| { let on = !b.style_context().has_class("on"); set_tile(b, on); spawn(&format!("nmcli radio wifi {}", if on { "on" } else { "off" })); let _ = &u; }); }
-    { bt.connect_clicked(move |b| { let on = !b.style_context().has_class("on"); set_tile(b, on); spawn(&format!("bluetoothctl power {}", if on { "on" } else { "off" })); }); }
-    { let u = ui.clone(); dnd_btn.connect_clicked(move |b| { u.dnd.set(!u.dnd.get()); set_tile(b, u.dnd.get()); }); }
     { let u = ui.clone(); set_b.connect_clicked(move |_| { toggle(&u); spawn("nirisettings"); }); }
     { let u = ui.clone(); pow_b.connect_clicked(move |_| { toggle(&u); spawn("powermenu"); }); }
     { let u = ui.clone(); clear.connect_clicked(move |_| { let ids: Vec<u32> = u.hist.borrow().iter().map(|n| n.id).collect(); u.hist.borrow_mut().clear(); for id in ids { emit(&u.conn, "NotificationClosed", &(id, 2)); } render_list(&u); }); }
-    { let u = ui.clone(); debounced(&vol, { let u = u.clone(); move || u.syncing.get() }, |v| spawn(&format!("pamixer --set-volume {v}"))); }
-    { let u = ui.clone(); debounced(&bri, move || u.syncing.get(), |v| spawn(&format!("brightnessctl -c backlight set {}%", v.max(5)))); }
 
     let _ = icon_image("", 32); // load the icon theme now: doing it on the first open made the panel appear ~1s late
     glib::timeout_add_local(Duration::from_millis(200), move || {

@@ -163,3 +163,53 @@ pub fn lock_field(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, _ac: &RGBA)
     rr(cr, 0.0, 0.0, w, h, 8.0); fill(cr, fg, 0.07); let (fw, fh) = (92.0, 24.0); rr(cr, (w - fw) / 2.0, (h - fh) / 2.0, fw, fh, [fh / 2.0, 7.0, 2.0][i]); fill(cr, fg, 0.3);
     for k in 0..4 { cr.arc((w - fw) / 2.0 + 14.0 + k as f64 * 8.0, h / 2.0, 2.0, 0.0, TAU); fill(cr, fg, 0.8); }
 }
+
+/// Notification position: six places on the screen
+pub fn notify_pos(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
+    rr(cr, 0.0, 0.0, w, h, 8.0); fill(cr, fg, 0.07); rr(cr, 0.0, 0.0, w, 6.0, 0.0); fill(cr, fg, 0.2);
+    let (cw, ch) = (46.0, 17.0); let x = match i % 3 { 0 => w - cw - 8.0, 1 => (w - cw) / 2.0, _ => 8.0 }; let y = if i < 3 { 12.0 } else { h - ch - 8.0 };
+    rr(cr, x, y, cw, ch, 5.0); fill(cr, ac, 0.9); rr(cr, x + 6.0, y + 5.0, 22.0, 3.0, 1.5); fill(cr, fg, 0.9); rr(cr, x + 6.0, y + 10.0, 32.0, 2.5, 1.2); fill(cr, fg, 0.5);
+}
+/// Popup mode of the bar dropdowns: dropdown, floating, offcanvas, floating offcanvas, centered
+pub fn popup_mode(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
+    rr(cr, 0.0, 0.0, w, h, 8.0); fill(cr, fg, 0.07); cr.rectangle(0.0, 0.0, w, 7.0); fill(cr, fg, 0.22);
+    match i { 0 => { rr(cr, w - 58.0, 7.0, 50.0, 40.0, 5.0); fill(cr, ac, 0.75); }
+        1 => { rr(cr, w - 62.0, 14.0, 50.0, 40.0, 9.0); fill(cr, ac, 0.75); }
+        2 => { cr.rectangle(w - 46.0, 7.0, 46.0, h - 7.0); fill(cr, ac, 0.75); }
+        3 => { rr(cr, w - 54.0, 13.0, 46.0, h - 21.0, 9.0); fill(cr, ac, 0.75); }
+        _ => { rr(cr, w / 2.0 - 26.0, h / 2.0 - 16.0, 52.0, 40.0, 8.0); fill(cr, ac, 0.75); } }
+}
+/// What a bar widget looks like while its popup is open
+pub fn active_effect(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
+    rr(cr, 0.0, 0.0, w, h, 8.0); fill(cr, fg, 0.07); let (cy, ww, hh) = (h / 2.0, 30.0, 20.0);
+    for k in 0..3 { let x = 14.0 + k as f64 * 38.0; let on = k == 1;
+        if on { match i { 0 => { rr(cr, x, cy - hh / 2.0, ww, hh, 9.0); fill(cr, ac, 1.0); } 1 => { rr(cr, x, cy - hh / 2.0, ww, hh, 9.0); fill(cr, ac, 0.3); }
+            2 => { rr(cr, x + 0.75, cy - hh / 2.0 + 0.75, ww - 1.5, hh - 1.5, 9.0); cr.set_line_width(1.5); cr.set_source_rgba(ac.red() as f64, ac.green() as f64, ac.blue() as f64, 1.0); let _ = cr.stroke(); }
+            3 => { rr(cr, x, cy + hh / 2.0 - 2.0, ww, 2.0, 1.0); fill(cr, ac, 1.0); } 4 => { for g in (1..5).rev() { rr(cr, x - g as f64 * 1.5, cy - hh / 2.0 - g as f64 * 1.5, ww + g as f64 * 3.0, hh + g as f64 * 3.0, 10.0); fill(cr, ac, 0.07); } } _ => {} } }
+        rr(cr, x + 8.0, cy - 2.0, ww - 16.0, 4.0, 2.0); fill(cr, fg, if on && i == 0 { 0.0 } else { 0.7 }); if on && i == 0 { rr(cr, x + 8.0, cy - 2.0, ww - 16.0, 4.0, 2.0); cr.set_source_rgb(1.0, 1.0, 1.0); let _ = cr.fill(); } }
+}
+/// Width a new window opens with: one third, half, two thirds, full
+pub fn win_width(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
+    rr(cr, 0.0, 0.0, w, h, 8.0); fill(cr, fg, 0.07); let f = [0.3333, 0.5, 0.6667, 1.0][i]; let (iw, ih) = (w - 16.0, h - 16.0);
+    rr(cr, 8.0, 8.0, iw * f, ih, 4.0); fill(cr, ac, 0.7); rr(cr, 8.0, 8.0, iw * f, 6.0, 3.0); fill(cr, fg, 0.3);
+}
+/// Where the focused column sits: never centred, always, only when it does not fit
+pub fn center_focus(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
+    rr(cr, 0.0, 0.0, w, h, 8.0); fill(cr, fg, 0.07); let cw = 40.0; let xs: [f64; 3] = match i { 0 => [10.0, 54.0, 98.0], 1 => [(w - cw) / 2.0 - 44.0, (w - cw) / 2.0, (w - cw) / 2.0 + 44.0], _ => [14.0, 58.0, 102.0] };
+    for (k, x) in xs.iter().enumerate() { rr(cr, *x, 10.0, cw, h - 20.0, 4.0); if k == 1 { fill(cr, ac, 0.8); } else { fill(cr, fg, 0.22); } }
+    cr.rectangle(w / 2.0 - 0.5, 4.0, 1.0, h - 8.0); fill(cr, fg, 0.25);
+}
+/// Control center density: compact, regular, large tiles
+pub fn cc_density(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
+    rr(cr, 0.0, 0.0, w, h, 8.0); fill(cr, fg, 0.07); let th = [12.0, 18.0, 26.0][i]; let gap = 5.0; let tw = (w - 24.0 - 2.0 * gap) / 3.0;
+    let rows = ((h - 16.0 + gap) / (th + gap)).floor().min(3.0) as usize;
+    for r in 0..rows { for c in 0..3 { rr(cr, 12.0 + c as f64 * (tw + gap), 8.0 + r as f64 * (th + gap), tw, th, th / 3.0); if r == 0 && c == 0 { fill(cr, ac, 0.9); } else { fill(cr, fg, 0.24); } } }
+}
+
+/// Look of the merged resources chip
+pub fn resources_look(cr: &Context, w: f64, h: f64, i: usize, fg: &RGBA, ac: &RGBA) {
+    rr(cr, 0.0, 0.0, w, h, 8.0); fill(cr, fg, 0.07); rr(cr, 12.0, h / 2.0 - 11.0, w - 24.0, 22.0, 11.0); fill(cr, fg, 0.12);
+    let n = 3; for k in 0..n { let x = 22.0 + k as f64 * ((w - 44.0) / n as f64);
+        if i != 2 { rr(cr, x, h / 2.0 - 4.0, 8.0, 8.0, 4.0); fill(cr, ac, 0.9); }
+        let off = if i == 2 { 0.0 } else { 12.0 }; rr(cr, x + off, h / 2.0 - 2.0, if i == 1 { 22.0 } else { 14.0 }, 4.0, 2.0); fill(cr, fg, 0.7); }
+}
