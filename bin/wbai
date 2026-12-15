@@ -108,6 +108,6 @@ if __name__ == "__main__":
             if not r and not p.get("today"): continue  # nothing used and no limit: keep it off the bar
             pct = f"{r * 100:.0f}%" if r else short(p["today"])  # no limit set: fall back to tokens
             parts.append({"percent": pct, "both": f"{short(p['today'])} {pct}" if r else pct}.get(fmt, short(p["today"])))
-        icon = "\U000F06A9"
-        print(icon if fmt == "icon" else f"{icon} " + "  ".join(parts) if parts else icon)
+        icon = "\U000F06A9\u2002"
+        print(icon.strip() if fmt == "icon" else icon + "  ".join(parts) if parts else icon.strip())
         print("crit" if worst >= 0.9 else "warn" if worst >= 0.75 else "")

@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.6.1
+- Bar: wider gap between the AI and Resources icons and their text; the active effect now uses the Widget corner roundness setting and keeps its look while hovered, so Widget look, Hover effect and Active effect belong together.
+
 ## 2.6.0
 - Calendar styles with previews: Round, Square, Outline, Underline, Cards.
 - AI usage on the bar shows the percentage by default; "AI usage shows" in Top bar > Widget options picks percent, tokens, both or icon only; each provider can be hidden from the bar; providers with no usage and no limit stay off the bar.

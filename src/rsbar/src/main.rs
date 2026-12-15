@@ -333,7 +333,7 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
                     "cpu" => ("\u{F0EE0}", "CPU", format!("{:.0}%", cpu_pct(&mut prev))), "memory" => ("\u{F035B}", "RAM", format!("{:.0}%", mem_pct().0)),
                     "temp" => ("\u{F050F}", "Temp", std::fs::read_to_string("/sys/class/thermal/thermal_zone0/temp").ok().and_then(|s| s.trim().parse::<f64>().ok()).map(|t| format!("{:.0}°", t / 1000.0))?),
                     "disk" => ("\u{F02CA}", "Disk", sh("df --output=pcent / | tail -1").trim().to_string()), _ => return None };
-                    Some(match style.as_str() { "labels" => format!("{name} {v}"), "compact" => v, _ => format!("{icon} {v}") }) }).collect();
+                    Some(match style.as_str() { "labels" => format!("{name} {v}"), "compact" => v, _ => format!("{icon}\u{2002}{v}") }) }).collect();
                 put(&l, &parts.join(if style == "compact" { " · " } else { "  " })); eb2.set_tooltip_text(Some("Resources: click for details"));
             }); Some(eb.upcast()) }
         "cpu" => { let (eb, l) = module_box(id, &conf); let f = fmt("format", "{usage}%"); let mut prev = (0u64, 0u64);
@@ -451,10 +451,12 @@ fn main() {
     gtk::style_context_add_provider_for_display(&display(), &css, gtk::STYLE_PROVIDER_PRIORITY_USER);
     { let acc = setting("accent").as_str().unwrap_or("#6750a4").to_string(); let dsz = setting("distro_size").as_i64().unwrap_or(16);
       // what a module looks like while its popup is open (Niriel > Top bar > Active effect)
+      // same corner radius and the same selector weight as the Widget look / Hover settings, so "active" is part of the same set and also wins over hover
+      let rad = setting("widget_radius").as_i64().unwrap_or(10); let sel = "box.mod.active, box.mod.active:hover";
       let active_css = match setting("active_effect").as_str().unwrap_or("fill") {
-          "outline" => format!("box.active {{ box-shadow: inset 0 0 0 1.5px {acc}; border-radius: 12px; }}"), "underline" => format!("box.active {{ box-shadow: inset 0 -2px {acc}; }}"),
-          "glow" => format!("box.active {{ box-shadow: 0 0 10px 1px {acc}; border-radius: 12px; }}"), "soft" => format!("box.active {{ background: alpha({acc}, 0.28); border-radius: 12px; }}"), "none" => String::new(),
-          _ => format!("box.active {{ background: {acc}; border-radius: 12px; }} box.active label, box.active image {{ color: #ffffff; }}") };
+          "outline" => format!("{sel} {{ box-shadow: inset 0 0 0 1.5px {acc}; border-radius: {rad}px; }}"), "underline" => format!("{sel} {{ box-shadow: inset 0 -2px {acc}; }}"),
+          "glow" => format!("{sel} {{ box-shadow: 0 0 10px 1px {acc}; border-radius: {rad}px; }}"), "soft" => format!("{sel} {{ background: alpha({acc}, 0.28); border-radius: {rad}px; }}"), "none" => String::new(),
+          _ => format!("{sel} {{ background: {acc}; border-radius: {rad}px; }} box.mod.active label, box.mod.active image {{ color: #ffffff; }}") };
       let p = gtk::CssProvider::new(); p.load_from_data(&format!("#tray {{ background: rgba(128,128,128,0.14); border-radius: 14px; padding: 2px 6px; }} #tray .trayicon {{ padding: 2px 4px; border-radius: 10px; transition: background 150ms; }} #tray .trayicon:hover {{ background: rgba(128,128,128,0.3); }}
         window#waybar {{ padding: 0; }} /* GTK3 ignored the old window padding in style.css; GTK4 would honour it and leave an empty strip */ #custom-distro label {{ font-size: {dsz}px; }} box.editing {{ border: 1px dashed {acc}; border-radius: 8px; margin: 3px 1px; }} box.editing:hover {{ background: alpha({acc}, 0.25); }}
         #editbar {{ background: {acc}; border-radius: 12px; padding: 0 4px; margin: 3px 6px 3px 0; }} #editbar label {{ color: #ffffff; font-weight: bold; padding: 0 6px; }}
