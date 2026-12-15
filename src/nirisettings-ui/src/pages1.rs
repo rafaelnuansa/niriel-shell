@@ -303,10 +303,23 @@ pub fn system_page() -> gtk::Widget {
 }
 
 // ---------- About ----------
+/// logo of the running distribution: the os-release LOGO icon name, then common file locations, then a generic icon
+fn distro_logo(osr: &str, size: i32) -> Option<gtk::Image> {
+    let get = |k: &str| re(&format!(r#"(?m)^{k}="?([^"\n]*)"?"#)).captures(osr).map(|m| m[1].to_string()).unwrap_or_default();
+    let (logo, id) = (get("LOGO"), get("ID")); let theme = gtk::IconTheme::for_display(&gtk::gdk::Display::default()?);
+    for n in [logo.clone(), format!("distributor-logo-{id}"), format!("{id}-logo"), id.clone(), "distributor-logo".into()] { if !n.is_empty() && theme.has_icon(&n) { let i = gtk::Image::from_icon_name(&n); i.set_pixel_size(size); return Some(i); } }
+    for f in [format!("/usr/share/icons/{logo}.svg"), format!("/usr/share/pixmaps/{logo}.svg"), format!("/usr/share/pixmaps/{logo}.png"), format!("/usr/share/pixmaps/{id}-logo.svg"), format!("/usr/share/pixmaps/{id}.svg")] {
+        if !logo.is_empty() && std::path::Path::new(&f).exists() { let i = gtk::Image::from_file(&f); i.set_pixel_size(size); return Some(i); } }
+    None
+}
 pub fn about_page() -> gtk::Widget {
     let osr = rd("/etc/os-release"); let pretty = re(r#"(?m)^PRETTY_NAME="?([^"\n]*)"?"#).captures(&osr).map(|m| m[1].to_string()).unwrap_or("?".into());
     let hero = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).halign(gtk::Align::Center).margin_top(24).margin_bottom(8).build();
-    let img = gtk::Image::from_icon_name("preferences-system-symbolic"); img.set_pixel_size(72); hero.append(&img);
+    // Niriel's logo next to the logo of the distribution it runs on
+    let logos = gtk::Box::builder().spacing(18).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+    let mine = gtk::Image::from_icon_name("niriel"); mine.set_pixel_size(88); logos.append(&mine);
+    if let Some(d) = distro_logo(&osr, 88) { logos.append(&gtk::Label::builder().label("+").css_classes(["title-1", "dim-label"]).build()); logos.append(&d); }
+    hero.append(&logos);
     let t = gtk::Label::new(Some("Niriel")); t.add_css_class("hero"); hero.append(&t); let v = gtk::Label::new(Some("Version 2.0 · native Rust")); v.add_css_class("dim-label"); hero.append(&v);
     let hb = adw::PreferencesGroup::new(); hb.add(&hero);
     let ab = group("", None, &[&w(&ar("Created by", Some("Rafael Nuansa Ramadhon"))), &w(&ar("From", Some("Indonesia 🇮🇩"))), &w(&ar("What it is", Some("A friendly control panel for the niri compositor, the top bar and the desktop around it. Everything you change is saved in plain config files, so nothing is locked in.")))]);
@@ -314,7 +327,7 @@ pub fn about_page() -> gtk::Widget {
         &w(&ar("GTK / libadwaita", Some(&format!("{}.{} / {}.{}", gtk::major_version(), gtk::minor_version(), adw::major_version(), adw::minor_version()))))]);
     let cpu = rd("/proc/cpuinfo"); let model = re(r"(?m)^model name\s*:\s*(.*)$").captures(&cpu).map(|m| m[1].trim().to_string()).unwrap_or("?".into()); let threads = cpu.matches("processor\t").count();
     let mem_gb = re(r"MemTotal:\s+(\d+)").captures(&rd("/proc/meminfo")).and_then(|m| m[1].parse::<f64>().ok()).unwrap_or(0.0) / 1048576.0;
-    let gpu = run(&["sh", "-c", "lspci 2>/dev/null | grep -iE 'vga|3d|display' | sed 's/^[^:]*: //; s/ (rev.*//' | head -2"]).replace('\n', " · ");
+    let gpu = run(&["sh", "-c", "lspci 2>/dev/null | grep -iE 'vga|3d|display' | sed -E 's/^[0-9a-f:.]+ [^:]*: //; s/ [(]rev.*//' | head -2"]).replace('\n', " · ");
     let dmi = |f: &str| rd(&format!("/sys/devices/virtual/dmi/id/{f}")).trim().to_string(); let host = format!("{} {}", dmi("sys_vendor"), dmi("product_name"));
     let disk = run(&["sh", "-c", "df -h --output=used,size,pcent / | tail -1"]); let d: Vec<&str> = disk.split_whitespace().collect();
     let up = rd("/proc/uptime").split_whitespace().next().and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0) as u64;

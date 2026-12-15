@@ -425,7 +425,7 @@ fn main() {
     gtk::style_context_add_provider_for_display(&display(), &css, gtk::STYLE_PROVIDER_PRIORITY_USER);
     { let acc = setting("accent").as_str().unwrap_or("#6750a4").to_string(); let dsz = setting("distro_size").as_i64().unwrap_or(16);
       let p = gtk::CssProvider::new(); p.load_from_data(&format!("#tray {{ background: rgba(128,128,128,0.14); border-radius: 14px; padding: 2px 6px; }} #tray .trayicon {{ padding: 2px 4px; border-radius: 10px; transition: background 150ms; }} #tray .trayicon:hover {{ background: rgba(128,128,128,0.3); }}
-        #custom-distro label {{ font-size: {dsz}px; }} box.editing {{ border: 1px dashed {acc}; border-radius: 8px; margin: 3px 1px; }} box.editing:hover {{ background: alpha({acc}, 0.25); }}
+        window#waybar {{ padding: 0; }} /* GTK3 ignored the old window padding in style.css; GTK4 would honour it and leave an empty strip */ #custom-distro label {{ font-size: {dsz}px; }} box.editing {{ border: 1px dashed {acc}; border-radius: 8px; margin: 3px 1px; }} box.editing:hover {{ background: alpha({acc}, 0.25); }}
         #editbar {{ background: {acc}; border-radius: 12px; padding: 0 4px; margin: 3px 6px 3px 0; }} #editbar label {{ color: #ffffff; font-weight: bold; padding: 0 6px; }}
         box.active {{ background: {acc}; border-radius: 12px; }} box.active label, box.active image {{ color: #ffffff; }}"));
       gtk::style_context_add_provider_for_display(&display(), &p, gtk::STYLE_PROVIDER_PRIORITY_USER + 1); }

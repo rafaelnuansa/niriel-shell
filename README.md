@@ -48,7 +48,17 @@ Everything **saves as you change it** (no Apply/Cancel). Every setting has a sma
 | **Lock & screensaver** | **Niriel settings** |
 | ![Lock](docs/screenshots/lock.png) | ![Niriel settings](docs/screenshots/niriel.png) |
 
-Install: `./install.sh` (copies configs, builds the Rust tools). `nirisettings --apply-theme` re-applies the theme from scripts.
+Website and docs: https://rafaelnuansa.github.io/niriel-shell/
+
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rafaelnuansa/niriel-shell/main/install.sh | bash
+```
+
+Or `./install.sh` from a clone: a menu offers **Full**, **Minimal** or **Uninstall** (`--full`, `--minimal`, `--uninstall`, `--dry-run`, `--yes`, `--no-deps`). Arch (CachyOS, EndeavourOS, Manjaro), Debian/Ubuntu, Fedora and openSUSE are detected from `/etc/os-release`. Only Arch has been tested on a real machine. The installer backs up configs it replaces and records what it wrote, so `--uninstall` removes exactly that.
+
+Other: `nirisettings --apply-theme` re-applies the theme from scripts.
 
 ## Light on resources
 
