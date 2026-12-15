@@ -162,7 +162,7 @@ fn main() {
             if q.is_empty() { if let Some(r) = side.selected_row() { stack.set_visible_child_name(&r.widget_name()); } return; }
             if index.borrow().is_empty() { let mut idx = index.borrow_mut();
                 for (i, p) in PAGES.iter().enumerate() { if matches!(p.0, "wallpaper" | "overview") { continue;  }
-                    if built.borrow_mut().insert(p.0) { stack.add_named(&build_page(p), Some(p.0)); } if let Some(pg) = stack.child_by_name(p.0) { collect_rows(&pg, p.1, i, &mut idx); } } }
+                    match stack.child_by_name(p.0) { Some(pg) => collect_rows(&pg, p.1, i, &mut idx), None => { let pg = (p.3)(); collect_rows(&pg, p.1, i, &mut idx); } } } } // pages not opened yet are built only to read their rows, then freed
             while let Some(c) = results.first_child() { results.remove(&c); }
             // one group per menu, titled with its sidebar section and page
             let open = |side: &gtk::ListBox, search: &gtk::SearchEntry, i: usize| { let (side, search) = (side.clone(), search.clone()); move |_: &adw::ActionRow| { search.set_text(""); side.select_row(side.row_at_index(i as i32).as_ref()); } };

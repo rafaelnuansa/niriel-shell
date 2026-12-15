@@ -26,6 +26,18 @@ Everything **saves as you change it** (no Apply/Cancel). Every setting has a sma
 
 ## Screenshots
 
+![Desktop](docs/screenshots/desktop.jpg)
+
+| App launcher | Wallpaper bottom sheet (`Super+Shift+W`) |
+|---|---|
+| ![Launcher](docs/screenshots/launcher.jpg) | ![Wallpaper sheet](docs/screenshots/wallpaper-sheet.jpg) |
+| **Control center** | **Resources dropdown** |
+| ![Control center](docs/screenshots/control-center.jpg) | ![Resources](docs/screenshots/resources.jpg) |
+
+![Niriel on the desktop](docs/screenshots/desktop-settings.jpg)
+
+### Settings
+
 | Overview | Appearance |
 |---|---|
 | ![Overview](docs/screenshots/overview.png) | ![Appearance](docs/screenshots/appearance.png) |
@@ -37,5 +49,9 @@ Everything **saves as you change it** (no Apply/Cancel). Every setting has a sma
 | ![Lock](docs/screenshots/lock.png) | ![Niriel settings](docs/screenshots/niriel.png) |
 
 Install: `./install.sh` (copies configs, builds the Rust tools). `nirisettings --apply-theme` re-applies the theme from scripts.
+
+## Light on resources
+
+The bar listens to one `niri msg event-stream` instead of polling niri every second, reads brightness from sysfs, and the clock only ticks per second when its format shows seconds. Notification polling, volume, Wi-Fi and Bluetooth checks are throttled, and the Overview refreshes only while it is on screen. Release builds use `lto`, one codegen unit and `panic = "abort"`.
 
 By Rafael Nuansa Ramadhon, Indonesia.

@@ -157,6 +157,20 @@ fn module_box(id: &str, conf: &Value) -> (gtk::EventBox, gtk::Label) {
     (eb, lbl)
 }
 
+/// One `niri msg event-stream` listener for the whole bar: modules refresh when niri reports a change instead of polling it every second.
+static NIRI_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn on_niri(mut f: impl FnMut() + 'static) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| { std::thread::spawn(|| loop {
+        if let Ok(mut c) = Command::new("niri").args(["msg", "--json", "event-stream"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() {
+            if let Some(o) = c.stdout.take() { for _ in std::io::BufRead::lines(std::io::BufReader::new(o)) { NIRI_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed); } }
+            let _ = c.wait();
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2)); // niri restarted or not up yet
+    }); });
+    f(); let mut seen = NIRI_GEN.load(std::sync::atomic::Ordering::Relaxed);
+    glib::timeout_add_local(std::time::Duration::from_millis(250), move || { let g = NIRI_GEN.load(std::sync::atomic::Ordering::Relaxed); if g != seen { seen = g; f(); } glib::ControlFlow::Continue });
+}
 fn every(sec: u32, mut f: impl FnMut() + 'static) { f(); glib::timeout_add_seconds_local(sec, move || { f(); glib::ControlFlow::Continue }); }
 
 fn cpu_pct(prev: &mut (u64, u64)) -> f64 {
@@ -305,7 +319,7 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
         "clock" => {
             let (eb, l) = module_box(id, &conf); let f = fmt("format", "{:%H:%M}"); let f = f.trim_start_matches("{:").trim_end_matches('}').to_string();
             let tf = fmt("tooltip-format", ""); let tf = tf.trim_start_matches("{:").trim_end_matches('}').to_string(); let eb2 = eb.clone();
-            every(1, move || { if let Ok(n) = glib::DateTime::now_local() { if let Ok(s) = n.format(&f) { put(&l, &s); } if !tf.is_empty() { if let Ok(t) = n.format(&tf) { eb2.set_tooltip_text(Some(&t)); } } } });
+            every(if f.contains("%S") { 1 } else { 5 }, move || { if let Ok(n) = glib::DateTime::now_local() { if let Ok(s) = n.format(&f) { put(&l, &s); } if !tf.is_empty() { if let Ok(t) = n.format(&tf) { eb2.set_tooltip_text(Some(&t)); } } } });
             Some(eb.upcast())
         }
         "cpu" => {
@@ -327,8 +341,8 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
             let (eb, l) = module_box(id, &conf);
             let icons: Vec<String> = conf.pointer("/format-icons/default").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
             let muted_fmt = fmt("format-muted", ""); let eb2 = eb.clone(); let mut prev = vec![];
-            every(2, move || {
-                let v: usize = sh("pamixer --get-volume").parse().unwrap_or(0); let mute = sh("pamixer --get-mute") == "true";
+            every(3, move || {
+                let h = sh("pamixer --get-volume-human"); let mute = h == "muted"; let v: usize = if mute { sh("pamixer --get-volume") } else { h.clone() }.trim_end_matches('%').parse().unwrap_or(0);
                 let txt = if mute { muted_fmt.clone() } else if icons.is_empty() { format!("{v}%") } else { icons[(v * icons.len() / 101).min(icons.len() - 1)].clone() };
                 put(&l, &txt); set_classes(&eb2, &if mute { vec!["muted".to_string()] } else { vec![] }, &mut prev); eb2.set_tooltip_text(Some(&format!("{v}%")));
             });
@@ -336,7 +350,7 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
         }
         "network" => {
             let (eb, l) = module_box(id, &conf); let eb2 = eb.clone(); let (wf, ef, df) = (fmt("format-wifi", "").split(' ').next().unwrap_or("").to_string(), fmt("format-ethernet", "").split(' ').next().unwrap_or("").to_string(), fmt("format-disconnected", ""));
-            every(5, move || {
+            every(8, move || {
                 let dev = sh("nmcli -t -f TYPE,STATE device");
                 if dev.contains("wifi:connected") { put(&l, &wf); eb2.set_tooltip_text(Some(&sh("nmcli -t -f ACTIVE,SSID dev wifi | grep '^yes' | head -1 | cut -d: -f2"))); }
                 else if dev.contains("ethernet:connected") { put(&l, &ef); } else { put(&l, &df); }
@@ -345,7 +359,7 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
         }
         "bluetooth" => {
             let (eb, l) = module_box(id, &conf); let (on_f, off_f, con_f) = (fmt("format", ""), fmt("format-off", ""), fmt("format-connected", ""));
-            every(5, move || {
+            every(8, move || {
                 let on = sh("bluetoothctl show").contains("Powered: yes"); let n = sh("bluetoothctl devices Connected").lines().filter(|l| !l.trim().is_empty()).count();
                 put(&l, &if on && n > 0 { con_f.replace("{num_connections}", &n.to_string()) } else if on { on_f.clone() } else { off_f.clone() });
             });
@@ -353,7 +367,8 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
         }
         "backlight" => {
             let (eb, l) = module_box(id, &conf); let f = fmt("format", "{percent}%");
-            every(2, move || { let (a, m): (f64, f64) = (sh("brightnessctl -c backlight get").parse().unwrap_or(0.0), sh("brightnessctl -c backlight max").parse().unwrap_or(1.0)); put(&l, &f.replace("{percent}", &format!("{:.0}", a * 100.0 / m))); });
+            every(3, move || { let dir = std::fs::read_dir("/sys/class/backlight").ok().and_then(|d| d.flatten().next()).map(|e| e.path().to_string_lossy().to_string()).unwrap_or_default(); // sysfs: no process per refresh
+                let rd = |f: &str| std::fs::read_to_string(format!("{dir}/{f}")).ok().and_then(|t| t.trim().parse::<f64>().ok()); let (a, m) = (rd("brightness").unwrap_or(0.0), rd("max_brightness").unwrap_or(1.0)); put(&l, &f.replace("{percent}", &format!("{:.0}", a * 100.0 / m))); });
             Some(eb.upcast())
         }
         "niri/workspaces" => {
@@ -361,7 +376,7 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
             let f = conf.get("format").and_then(|v| v.as_str()).unwrap_or("{index}").to_string();
             let icon = |k: &str| conf.pointer(&format!("/format-icons/{k}")).and_then(|v| v.as_str()).unwrap_or("").to_string();
             let (ia, id_) = (icon("active"), icon("default")); let bx2 = bx.clone();
-            every(1, move || {
+            on_niri(move || {
                 let wss = niri_json("workspaces"); let Some(arr) = wss.as_array() else { return };
                 let out = arr.iter().filter_map(|w| w["output"].as_str()).min().unwrap_or("").to_string();
                 let mut list: Vec<&Value> = arr.iter().filter(|w| w["output"].as_str().unwrap_or("") == out).collect(); list.sort_by_key(|w| w["idx"].as_i64().unwrap_or(0));
@@ -388,7 +403,7 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
         }
         "niri/window" => {
             let (eb, l) = module_box(id, &conf); let mx = conf.get("max-length").and_then(|v| v.as_u64()).unwrap_or(60) as usize;
-            every(1, move || { let t = niri_json("focused-window")["title"].as_str().unwrap_or("").to_string(); put(&l, &if t.chars().count() > mx { format!("{}…", t.chars().take(mx).collect::<String>()) } else { t }); });
+            on_niri(move || { let t = niri_json("focused-window")["title"].as_str().unwrap_or("").to_string(); put(&l, &if t.chars().count() > mx { format!("{}…", t.chars().take(mx).collect::<String>()) } else { t }); });
             Some(eb.upcast())
         }
         b if b.starts_with("custom/") => {  // waybar "custom" modules: exec + interval, optional JSON {text,class,tooltip}

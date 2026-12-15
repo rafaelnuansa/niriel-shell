@@ -117,7 +117,7 @@ pub fn overview_page() -> gtk::Widget {
         let (mt, ma) = (meminfo("MemTotal"), meminfo("MemAvailable")); mem.set(1.0 - ma / mt.max(1.0), &format!("{:.0}%", (1.0 - ma / mt.max(1.0)) * 100.0), &format!("{} of {}", gib(mt - ma), gib(mt)));
         if n.get() % 5 == 0 { let d = run(&["df", "-B1", "--output=used,size", "/"]); let v: Vec<f64> = d.lines().last().unwrap_or("").split_whitespace().filter_map(|x| x.parse().ok()).collect();
             if v.len() == 2 { disk.set(v[0] / v[1], &format!("{:.0}%", v[0] / v[1] * 100.0), &format!("{} of {}", gib(v[0]), gib(v[1]))); } }
-        let vv = run(&["pamixer", "--get-volume"]).parse::<f64>().unwrap_or(0.0); vol.set(vv / 100.0, &format!("{vv:.0}%"), if run_ok(&["pamixer", "--get-mute"]) { "muted" } else { "output" });
+        let hv = run(&["pamixer", "--get-volume-human"]); let muted = hv == "muted"; let vv = if muted { run(&["pamixer", "--get-volume"]) } else { hv }.trim_end_matches('%').parse::<f64>().unwrap_or(0.0); vol.set(vv / 100.0, &format!("{vv:.0}%"), if muted { "muted" } else { "output" });
         if let (Some(g), Some((c, ch))) = (&bat, battery()) { g.set(c / 100.0, &format!("{c:.0}%"), if ch { "charging" } else { "on battery" }); }
         l_up.set_label(&uptime());
         if let Some(d) = gtk::glib::DateTime::now_local().ok().and_then(|d| d.format("%A, %-d %B  ·  %H:%M").ok()) { greet_when.set_label(&d); }

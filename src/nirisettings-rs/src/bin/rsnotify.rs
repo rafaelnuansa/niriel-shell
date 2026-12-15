@@ -278,7 +278,7 @@ fn run_daemon() {
     { let u = ui.clone(); debounced(&bri, move || u.syncing.get(), |v| spawn(&format!("brightnessctl -c backlight set {}%", v.max(5)))); }
 
     let _ = icon_image("", 32); // load the icon theme now: doing it on the first open made the panel appear ~1s late
-    glib::timeout_add_local(Duration::from_millis(80), move || {
+    glib::timeout_add_local(Duration::from_millis(200), move || {
         while let Ok(ev) = rx.try_recv() { match ev {
             Ev::Notify(n) => on_notify(&ui, n),
             Ev::Close(id) => { remove_toast(&ui, id); ui.hist.borrow_mut().retain(|n| n.id != id); if ui.open.get() { render_list(&ui); } emit(&ui.conn, "NotificationClosed", &(id, 3)); }
