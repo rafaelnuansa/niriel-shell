@@ -56,15 +56,16 @@ pub fn icons_page() -> gtk::Widget {
         combo_row("Cursor theme", Some("Takes effect in apps you open afterwards"), &l, curs.iter().position(|x| *x == cc).unwrap_or(0) as u32, move |i| { let n = &c2[i as usize]; gset("org.gnome.desktop.interface", "cursor-theme", &format!("'{n}'")); line_set(&["cursor"], "xcursor-theme", Some(&format!("\"{n}\"")), true); changed(); }) };
     let sz = spin_row("Cursor size", None, 16.0, 64.0, 2.0, 0, gget("cursor-size").parse().unwrap_or(24.0), |v| { gset("org.gnome.desktop.interface", "cursor-size", &(v as i64).to_string()); line_set(&["cursor"], "xcursor-size", Some(&(v as i64).to_string()), true); changed(); });
     let tip = ar("More icons", Some("Install a theme (for example papirus-icon-theme or a Material 3 pack) and it shows up here"));
-    let styles = ["nerd", "material", "theme"]; let cur_style = json_file(&app_file())["bar_icons"].as_str().unwrap_or("nerd").to_string();
+    let styles = ["nerd", "material", "material-outlined", "material-sharp", "material-filled", "material-bold", "theme"]; let cur_style = json_file(&app_file())["bar_icons"].as_str().unwrap_or("nerd").to_string();
     let style = {
         let glyph = |i: usize| -> gtk::Widget { let b = gtk::Box::builder().spacing(14).halign(gtk::Align::Center).valign(gtk::Align::Center).height_request(76).build();
             for k in 0..3 { match i {
                 0 => { let l = gtk::Label::new(Some(["\u{F05A9}", "\u{F057E}", "\u{F0079}"][k])); l.set_markup(&format!("<span font_family='Symbols Nerd Font, JetBrainsMono Nerd Font' size='20000'>{}</span>", ["\u{F05A9}", "\u{F057E}", "\u{F0079}"][k])); b.append(&l); }
-                1 => { let l = gtk::Label::new(Some(["wifi", "volume_up", "battery_full"][k])); l.set_markup(&format!("<span font_family='Material Symbols Rounded' size='20000'>{}</span>", ["wifi", "volume_up", "battery_full"][k])); b.append(&l); }
+                1..=5 => { let l = gtk::Label::new(None); let face = ["Material Symbols Rounded", "Material Symbols Outlined", "Material Symbols Sharp", "Material Symbols Rounded @FILL=1", "Material Symbols Rounded @wght=700"][i - 1];
+                    l.set_markup(&format!("<span font_desc='{}' size='20000'>{}</span>", face, ["wifi", "volume_up", "battery_full"][k])); b.append(&l); }
                 _ => { let im = gtk::Image::from_icon_name(["network-wireless-symbolic", "audio-volume-high-symbolic", "battery-symbolic"][k]); im.set_pixel_size(20); b.append(&im); } } }
             b.upcast() };
-        crate::previews::style_picker_with("Bar and control center icons", &["Nerd Font glyphs", "Material Symbols", "Current icon theme"], styles.iter().position(|x| *x == cur_style).unwrap_or(0), glyph, move |i| {
+        crate::previews::style_picker_with("Bar and control center icons", &["Nerd Font glyphs", "Material rounded", "Material outlined", "Material sharp", "Material filled", "Material bold", "Current icon theme"], styles.iter().position(|x| *x == cur_style).unwrap_or(0), glyph, move |i| {
             json_set(&app_file(), "bar_icons", serde_json::json!(styles[i])); crate::pages3::restart_bar(); run(&["pkill", "-x", "rsnotify"]); spawn(&["rsnotify"]); changed(); }) };
     page(&[group("Style", Some("Material Symbols = Material 3 font. Current icon theme = the symbolic icons of the theme chosen below"), &[&style]), group("Icons", None, &[&w(&ic), &w(&tip)]), group("Cursor", None, &[&w(&cu), &w(&sz)])])
 }

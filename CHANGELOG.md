@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.10.0
+- Icon styles: Material rounded, outlined, sharp, filled and bold join Nerd Font and the icon theme, with previews.
+- Themes: 24 Material palettes (12 new: Teal, Mint, Lime, Amber, Coral, Ruby, Magenta, Lavender, Indigo, Sky, Slate, Mocha).
+
 ## 2.9.1
 - Settings is responsive: below ~780 px wide the page list folds into a button in the header and closes after you pick a page; the window can shrink to phone width.
 - macOS square on-screen display: the icon is now centred.

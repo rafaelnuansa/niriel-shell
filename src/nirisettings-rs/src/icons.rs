@@ -9,7 +9,13 @@ fn mode() -> &'static str {
         serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(p).unwrap_or_default()).ok().and_then(|v| v["bar_icons"].as_str().map(String::from)).unwrap_or_default()
     })
 }
-pub fn material() -> bool { mode() == "material" }
+pub fn material() -> bool { mode().starts_with("material") }
+/// Pango attributes of the chosen Material Symbols look: material (rounded), -outlined, -sharp, -filled, -bold
+fn face() -> &'static str {
+    match mode() { "material-outlined" => "font_family=\"Material Symbols Outlined\"", "material-sharp" => "font_family=\"Material Symbols Sharp\"",
+        "material-filled" => "font_desc=\"Material Symbols Rounded @FILL=1\"", "material-bold" => "font_desc=\"Material Symbols Rounded @wght=700\"",
+        _ => "font_family=\"Material Symbols Rounded\"" }
+}
 pub fn themed() -> bool { mode() == "theme" }
 /// freedesktop symbolic icon for a glyph, drawn from the icon theme in use
 fn theme_name(c: char) -> Option<&'static str> {
@@ -46,7 +52,7 @@ pub fn markup(s: &str) -> String {
     let m = material(); let mut out = String::new();
     for c in s.chars() {
         match (m, if m { name(c) } else { None }) {
-            (true, Some(n)) => out.push_str(&format!("<span font_family=\"Material Symbols Rounded\" size=\"large\">{n}</span>")),
+            (true, Some(n)) => out.push_str(&format!("<span {} size=\"large\">{n}</span>", face())),
             _ => match c { '&' => out.push_str("&amp;"), '<' => out.push_str("&lt;"), '>' => out.push_str("&gt;"), _ => out.push(c) },
         }
     }
@@ -68,5 +74,5 @@ pub fn with_override(name: &str, s: &str) -> String {
     let rest = if first { it.next(); it.as_str().to_string() } else { s.to_string() };
     if let Some(cp) = name.strip_prefix("nf:").and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32) { let esc = rest.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;"); return format!("{cp}{esc}"); }
     let esc = rest.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    format!("<span font_family=\"Material Symbols Rounded\" size=\"large\">{}</span>{}", name.replace(|c: char| !(c.is_ascii_alphanumeric() || c == '_'), ""), esc)
+    format!("<span {} size=\"large\">{}</span>{}", face(), name.replace(|c: char| !(c.is_ascii_alphanumeric() || c == '_'), ""), esc)
 }

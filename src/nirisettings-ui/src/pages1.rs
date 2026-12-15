@@ -56,8 +56,9 @@ fn terminal_theme(light: bool, acc: &str, accl: &str) {
         if !t.contains("niri-rust.toml") { if let Some(i) = t.find("import = [") { let j = t[i..].find(']').map(|x| i + x).unwrap_or(t.len()); write_file(&ac, &format!("{}  \"~/.config/alacritty/themes/niri-rust.toml\",\n{}", &t[..j], &t[j..])); } }
     }
 }
-const THEMES: [(&str, &str); 12] = [("Baseline", "#6750a4"), ("Ocean", "#1a73e8"), ("Lagoon", "#00796b"), ("Forest", "#2e7d32"), ("Meadow", "#5b7f00"), ("Sand", "#8d6e00"), ("Sunset", "#d9622b"), ("Cherry", "#b3261e"),
-    ("Rose", "#c2185b"), ("Orchid", "#9c27b0"), ("Midnight", "#3949ab"), ("Graphite", "#5f6368")];
+const THEMES: [(&str, &str); 24] = [("Baseline", "#6750a4"), ("Ocean", "#1a73e8"), ("Lagoon", "#00796b"), ("Forest", "#2e7d32"), ("Meadow", "#5b7f00"), ("Sand", "#8d6e00"), ("Sunset", "#d9622b"), ("Cherry", "#b3261e"),
+    ("Rose", "#c2185b"), ("Orchid", "#9c27b0"), ("Midnight", "#3949ab"), ("Graphite", "#5f6368"),
+    ("Teal", "#006874"), ("Mint", "#1b8a5a"), ("Lime", "#7c8b00"), ("Amber", "#c77700"), ("Coral", "#e0533d"), ("Ruby", "#9b1b30"), ("Magenta", "#a0128a"), ("Lavender", "#7e57c2"), ("Indigo", "#303f9f"), ("Sky", "#0288d1"), ("Slate", "#546e7a"), ("Mocha", "#795548")];
 const VARIANTS: [(&str, &str); 5] = [("scheme-tonal-spot", "Tonal spot"), ("scheme-vibrant", "Vibrant"), ("scheme-expressive", "Expressive"), ("scheme-fidelity", "Fidelity"), ("scheme-monochrome", "Monochrome")];
 /// Material-style themes: ready palettes, or colours taken from the wallpaper (follows it each time the wallpaper changes)
 fn theme_groups() -> Vec<adw::PreferencesGroup> {
