@@ -13,6 +13,17 @@ window { background: transparent; }
 .title { font-size: 15px; font-weight: bold; }
 .sub { color: @@FG2@@; font-size: 12px; }
 .ic { font-size: 14px; }
+.badge { background: @@TINT@@; border-radius: 17px; }
+.badge.on { background: @@ONBG@@; }
+.bglyph { font-size: 16px; }
+.badge.on .bglyph { color: #ffffff; }
+.rtitle { font-weight: 600; }
+button.item { padding: 6px 8px; }
+button.tile.danger label { color: #ff6b5e; }
+levelbar trough { background: @@TROUGH@@; border-radius: 6px; min-height: 8px; }
+levelbar block.filled { background: @@ACC@@; border-radius: 6px; border: none; }
+levelbar block.empty { background: transparent; border: none; }
+.bigpct { font-size: 30px; font-weight: 800; }
 .big { font-size: 34px; font-weight: bold; }
 button { background: @@TINT@@; border: none; border-radius: @@RB@@px; padding: 8px 14px; min-height: 0; min-width: 0; }
 button:hover { background: @@TINTH@@; }
@@ -67,7 +78,7 @@ def make_css(which_panel=""):
     # the Win+P card copies the launcher's corner radius so the two feel like one family
     fz = open(f"{HOME}/.config/fuzzel/fuzzel.ini").read() if os.path.exists(f"{HOME}/.config/fuzzel/fuzzel.ini") else ""
     lr = int((re.search(r"^radius=(\d+)", fz, re.M) or [None, 18])[1])
-    t = {"FONT": font, "R": lr if which_panel == "display" else 24, "RB": round(radius * 1.5), "RF": round(radius * 1.2), "RT": round(lr * 1.1 if which_panel == "display" else radius * 1.8), "ACC": acc, **pal}
+    t = {"FONT": font, "R": lr if which_panel in ("display", "power") else 24, "RB": round(radius * 1.5), "RF": round(radius * 1.2), "RT": round(lr * 1.1 if which_panel in ("display", "power") else radius * 1.8), "ACC": acc, **pal}
     css = CSS_T
     for k, v in t.items(): css = css.replace(f"@@{k}@@", str(v))
     return css.encode(), gaps
@@ -91,6 +102,29 @@ def row(text, cb, on=False, trail=""):
     h = Gtk.Box(spacing=10); h.pack_start(label(text), True, True, 0)
     if trail: h.pack_end(label(trail, "sub"), False, False, 0)
     b.add(h); b.connect("clicked", lambda _b: cb()); return b
+def item(glyph, title, sub="", on=False, cb=None, trail=()):
+    """macOS control-centre style row: round icon badge (accent when active), title, optional second line, trailing widgets."""
+    b = Gtk.Button(); b.get_style_context().add_class("flat"); b.get_style_context().add_class("item")
+    h = Gtk.Box(spacing=12)
+    bd = Gtk.Box(); bd.set_size_request(34, 34); bd.set_halign(Gtk.Align.CENTER); bd.set_valign(Gtk.Align.CENTER); bd.get_style_context().add_class("badge")
+    if on: bd.get_style_context().add_class("on")
+    g = label(glyph, "bglyph", 0.5); bd.pack_start(g, True, True, 0)
+    tx = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); tx.set_valign(Gtk.Align.CENTER)
+    t = label(title, "rtitle"); t.set_ellipsize(3); t.set_max_width_chars(22); tx.pack_start(t, False, False, 0)
+    if sub: s2 = label(sub, "sub"); s2.set_ellipsize(3); s2.set_max_width_chars(26); tx.pack_start(s2, False, False, 0)
+    h.pack_start(bd, False, False, 0); h.pack_start(tx, True, True, 0)
+    for w in trail: h.pack_end(w, False, False, 0)
+    b.add(h)
+    if cb: b.connect("clicked", lambda _b: cb())
+    return b
+def section(t):
+    l = label(t, "sub"); l.set_margin_start(8); return l
+def header(title, switch=None):
+    h = Gtk.Box(spacing=8); h.pack_start(label(title, "title"), True, True, 0)
+    if switch is not None: h.pack_end(switch, False, False, 0)
+    h.set_margin_start(8); h.set_margin_end(4); return h
+def switch(on, cb):
+    sw = Gtk.Switch(); sw.set_active(on); sw.set_valign(Gtk.Align.CENTER); sw.connect("notify::active", lambda s, _p: cb(s.get_active())); return sw
 def box(*kids, spacing=10):
     v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
     for k in kids: v.pack_start(k, False, False, 0)
@@ -142,16 +176,14 @@ def wifi_password(outer, ssid, back, close):
 def network(close):
     on = sh("nmcli", "radio", "wifi") == "enabled"
     saved = set(sh("nmcli", "-t", "-f", "NAME", "connection", "show").splitlines())
-    outer = box(spacing=8)
+    outer = box(spacing=4)
     def rebuild():
         for c in outer.get_children(): outer.remove(c)
         fresh = network(close)
         for k in fresh.get_children(): fresh.remove(k); outer.pack_start(k, False, False, 0)
         outer.show_all()
-    sw = Gtk.Switch(); sw.set_active(on); sw.set_valign(Gtk.Align.CENTER)
-    sw.connect("notify::active", lambda s, _p: (spawn("nmcli", "radio", "wifi", "on" if s.get_active() else "off"), GLib.timeout_add(900, lambda: (rebuild(), False)[1])))
-    head = Gtk.Box(spacing=8); head.pack_start(label("Wi-Fi", "title"), True, True, 0); head.pack_end(sw, False, False, 0)
-    kids = [head]
+    sw = switch(on, lambda a: (spawn("nmcli", "radio", "wifi", "on" if a else "off"), GLib.timeout_add(1200, lambda: (rebuild(), False)[1])))
+    kids = [header("Wi-Fi", sw)]
     if on:
         best = {}
         for line in sh("nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "no").splitlines():
@@ -159,30 +191,21 @@ def network(close):
             if len(p) < 4 or not p[1]: continue
             ssid = p[1].replace("\0", ":")
             if ssid not in best or (p[0] == "*") or (best[ssid][0] != "*" and int(p[2]) > int(best[ssid][1])): best[ssid] = (p[0], p[2], p[3])
-        def item(ssid, use, sig, sec):
+        def entry(ssid, use, sig, sec):
             icon = "󰤨󰤥󰤢󰤟"[min(3, (100 - int(sig)) // 25)]
             cmd = 'nmcli device wifi connect "$1" || notify-send "Wi-Fi" "Could not connect to $1"'
             def pick():
                 if use == "*": return
                 if sec and ssid not in saved: wifi_password(outer, ssid, rebuild, close)
                 else: spawn("sh", "-c", cmd, "_", ssid); close()
-            r = Gtk.Button(); r.get_style_context().add_class("flat")
-            if use == "*": r.get_style_context().add_class("on")
-            h = Gtk.Box(spacing=8)
-            ck = label("✓" if use == "*" else "", "ic"); ck.set_width_chars(2); h.pack_start(ck, False, False, 0)
-            nm = label(ssid); nm.set_ellipsize(3); nm.set_max_width_chars(26); h.pack_start(nm, True, True, 0)
-            for t in (icon, "󰌾" if sec else ""):
-                l = label(t, "ic"); l.set_width_chars(2); h.pack_end(l, False, False, 0)
-            r.add(h); r.connect("clicked", lambda _b: pick())
-            return r
+            trail = [label("󰌾" if sec else "", "sub")]; trail[0].set_width_chars(2)
+            return item(icon, ssid, "Connected" if use == "*" else ("Saved" if ssid in saved else ("Secured" if sec else "Open")), use == "*", pick, trail)
         order = sorted(best.items(), key=lambda x: (x[1][0] != "*", -int(x[1][1])))
         known = [i for i in order if i[1][0] == "*" or i[0] in saved]; other = [i for i in order if i not in known]
-        for title, grp in (("Known networks", known), ("Other networks", other[:8])):
-            if not grp: continue
-            inner = box(*[item(s, u, g, c) for s, (u, g, c) in grp], spacing=2)
-            sl = label(title, "sub"); sl.set_margin_start(10); kids += [sl, inner]
-        if not order: kids.append(label("No networks found", "sub"))
-    kids += [Gtk.Separator(), row("Network settings…", lambda: (spawn("nirisettings", "network"), close()))]
+        for title, grp in (("Known networks", known), ("Other networks", other[:6])):
+            if grp: kids += [section(title)] + [entry(x, u, g, c) for x, (u, g, c) in grp]
+        if not order: kids.append(section("No networks found"))
+    kids += [Gtk.Separator(), item("󰒓", "Network settings…", cb=lambda: (spawn("nirisettings", "network"), close()))]
     for k in kids: outer.pack_start(k, False, False, 0)
     return outer
 
@@ -204,21 +227,57 @@ def displayctl(close):
     kids += [Gtk.Separator(), row("Display settings…", lambda: (spawn("nirisettings", "display"), close()))]
     return box(*kids)
 
+def bluetooth(close):
+    on = "Powered: yes" in sh("bluetoothctl", "show")
+    outer = box(spacing=4)
+    def rebuild():
+        for c in outer.get_children(): outer.remove(c)
+        fresh = bluetooth(close)
+        for k in fresh.get_children(): fresh.remove(k); outer.pack_start(k, False, False, 0)
+        outer.show_all()
+    def toggle(a):
+        spawn("bluetoothctl", "power", "on" if a else "off"); GLib.timeout_add(1200, lambda: (rebuild(), False)[1])
+    kids = [header("Bluetooth", switch(on, toggle))]
+    if on:
+        devs = [l.split(" ", 2) for l in sh("bluetoothctl", "devices").splitlines() if l.startswith("Device ")]
+        info = {d[1]: sh("bluetoothctl", "info", d[1]) for d in devs}
+        paired = [(d[1], d[2], "Connected: yes" in info[d[1]]) for d in devs if "Paired: yes" in info[d[1]]]
+        def act(mac, conn): spawn("bluetoothctl", "disconnect" if conn else "connect", mac); GLib.timeout_add(2500, lambda: (rebuild(), False)[1])
+        if paired:
+            kids.append(section("My devices"))
+            for mac, name, conn in sorted(paired, key=lambda x: not x[2]):
+                kids.append(item("󰂱" if conn else "󰂯", name, "Connected" if conn else "Not connected", conn, lambda m=mac, c=conn: act(m, c)))
+        else: kids.append(section("No paired devices"))
+    else: kids.append(section("Bluetooth is off"))
+    kids += [Gtk.Separator(), item("󰒓", "Bluetooth settings…", cb=lambda: (spawn("nirisettings", "bluetooth"), close()))]
+    for k in kids: outer.pack_start(k, False, False, 0)
+    return outer
+
 def battery(close):
     rd = lambda f, d="": open(f"{BAT}/{f}").read().strip() if os.path.exists(f"{BAT}/{f}") else d
     cap, st, lim = rd("capacity", "?"), rd("status"), rd("charge_control_end_threshold", "100")
     cur = sh("powerprofilesctl", "get")
     def setlim(v): open(f"{BAT}/charge_control_end_threshold", "w").write(str(v)); close()
-    profs = [("power-saver", "󰌪  Saver"), ("balanced", "󰗑  Balanced"), ("performance", "󱐋  Performance")]
-    return box(label(f"{cap}%", "big"), label(st, "sub"), Gtk.Separator(), label("Charge limit", "sub"),
-               hbox(*[chip(f"{v}%", lambda v=v: setlim(v), on=lim == str(v)) for v in (60, 80, 100)], homog=True),
-               label("Power mode", "sub"),
-               *[row(t, lambda p=p: (spawn("powerprofilesctl", "set", p), close()), on=cur == p) for p, t in profs])
+    lvl = Gtk.LevelBar(); lvl.set_min_value(0); lvl.set_max_value(100); lvl.set_value(int(cap) if cap.isdigit() else 0); lvl.set_margin_start(8); lvl.set_margin_end(8)
+    head = Gtk.Box(spacing=8); head.set_margin_start(8); head.pack_start(label(f"{cap}%", "bigpct"), False, False, 0); head.pack_end(label(st, "sub"), False, False, 8)
+    profs = [("power-saver", "󰌪", "Power Saver", "Longer battery life"), ("balanced", "󰗑", "Balanced", "Everyday use"), ("performance", "󱐋", "Performance", "Fastest, uses more power")]
+    kids = [header("Battery"), head, lvl, section("Power mode")]
+    kids += [item(g, t, d, cur == p, lambda p=p: (spawn("powerprofilesctl", "set", p), close())) for p, g, t, d in profs]
+    kids += [section("Charge limit"), hbox(*[chip(f"{v}%", lambda v=v: setlim(v), on=lim == str(v)) for v in (60, 80, 100)], homog=True)]
+    kids += [Gtk.Separator(), item("󰒓", "Battery settings…", cb=lambda: (spawn("nirisettings", "power"), close()))]
+    return box(*kids, spacing=4)
 
 def power(close):
-    acts = [("󰌾  Lock", ["swaylock"]), ("󰤄  Suspend", ["systemctl", "suspend"]), ("󰍃  Log out", ["niri", "msg", "action", "quit", "--skip-confirmation"]),
-            ("󰜉  Reboot", ["systemctl", "reboot"]), ("󰐥  Shut down", ["systemctl", "poweroff"])]
-    return box(label("Power", "title"), *[row(t, lambda c=c: (spawn(*c), close())) for t, c in acts])
+    """Centred, macOS-style: big tiles instead of a dropdown."""
+    acts = [("lock", "\U000F033E", "Lock", "swaylock", ["swaylock", "-f"], False), ("sleep", "\U000F04B2", "Sleep", "Suspend to RAM", ["systemctl", "suspend"], False),
+            ("out", "\U000F0343", "Log out", "End this session", ["niri", "msg", "action", "quit", "--skip-confirmation"], False),
+            ("restart", "\U000F0709", "Restart", "Reboot the computer", ["systemctl", "reboot"], False), ("off", "\U000F0425", "Shut down", "Power off", ["systemctl", "poweroff"], True)]
+    def tile(g, t, sub, cmd, danger):
+        b = Gtk.Button(); c = b.get_style_context(); c.add_class("tile")
+        if danger: c.add_class("danger")
+        b.add(box(label(g, "glyph", 0.5), label(t, "dtitle", 0.5), label(sub, "sub", 0.5), spacing=6))
+        b.connect("clicked", lambda _b: (spawn(*cmd), close())); return b
+    return box(label("Power", "dtitle", 0.5), hbox(*[tile(g, t, sub, cmd, d) for _k, g, t, sub, cmd, d in acts], spacing=10, homog=True), label("Esc to close", "sub", 0.5), spacing=16)
 
 def display(close):
     try: cur = open(os.path.expanduser("~/.local/state/displaymode")).read().strip()
@@ -233,7 +292,7 @@ def display(close):
 
 def main():
     which = sys.argv[1] if len(sys.argv) > 1 else "power"
-    if which not in ("clock", "volume", "network", "battery", "power", "display", "displayctl"): sys.exit(__doc__)
+    if which not in ("clock", "volume", "network", "bluetooth", "battery", "power", "display", "displayctl"): sys.exit(__doc__)
     # calling again while a panel is open closes it (toggle)
     pidf = f"/run/user/{os.getuid()}/wbpanel.pid"
     try:
@@ -250,15 +309,15 @@ def main():
     LS.set_exclusive_zone(catcher, -1)
     catcher.add_events(Gdk.EventMask.BUTTON_PRESS_MASK); catcher.connect("button-press-event", lambda *_: Gtk.main_quit())
     catcher.connect("realize", lambda w: None); catcher.show_all()
-    win = Gtk.Window(); LS.init_for_window(win); LS.set_namespace(win, "wbpanel-display" if which == "display" else "wbpanel"); LS.set_layer(win, LS.Layer.OVERLAY); LS.set_keyboard_mode(win, LS.KeyboardMode.ON_DEMAND)
-    if which != "display": LS.set_anchor(win, LS.Edge.TOP, True); LS.set_margin(win, LS.Edge.TOP, max(2, gaps // 2))
-    if which not in ("clock", "display"): LS.set_anchor(win, LS.Edge.RIGHT, True); LS.set_margin(win, LS.Edge.RIGHT, gaps)
+    win = Gtk.Window(); LS.init_for_window(win); LS.set_namespace(win, "wbpanel-display" if which in ("display", "power") else "wbpanel"); LS.set_layer(win, LS.Layer.OVERLAY); LS.set_keyboard_mode(win, LS.KeyboardMode.ON_DEMAND)
+    if which not in ("display", "power"): LS.set_anchor(win, LS.Edge.TOP, True); LS.set_margin(win, LS.Edge.TOP, max(2, gaps // 2))
+    if which not in ("clock", "display", "power"): LS.set_anchor(win, LS.Edge.RIGHT, True); LS.set_margin(win, LS.Edge.RIGHT, gaps)
     for w in (catcher, win):
         w.set_visual(w.get_screen().get_rgba_visual()); w.set_app_paintable(True)
     win.connect("key-press-event", lambda w, e: Gtk.main_quit() if e.keyval == Gdk.KEY_Escape else None)
     inner = {"clock": lambda: clock(), "volume": lambda: volume(Gtk.main_quit), "network": lambda: network(Gtk.main_quit),
-             "battery": lambda: battery(Gtk.main_quit), "displayctl": lambda: displayctl(Gtk.main_quit), "display": lambda: display(Gtk.main_quit), "power": lambda: power(Gtk.main_quit)}[which]()
-    card = Gtk.Box(); card.set_name("card"); card.set_size_request(580 if which == "display" else 340 if which == "network" else 300, -1); card.add(inner)
+             "battery": lambda: battery(Gtk.main_quit), "bluetooth": lambda: bluetooth(Gtk.main_quit), "displayctl": lambda: displayctl(Gtk.main_quit), "display": lambda: display(Gtk.main_quit), "power": lambda: power(Gtk.main_quit)}[which]()
+    card = Gtk.Box(); card.set_name("card"); card.set_size_request(780 if which == "power" else 580 if which == "display" else 340 if which in ("network", "bluetooth") else 300, -1); card.add(inner)
     win.add(card); win.show_all()
     try: Gtk.main()
     finally: open(pidf, "w").close()

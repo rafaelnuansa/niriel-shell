@@ -1,6 +1,6 @@
 #!/bin/sh
 # Click popups for waybar: Material panels (wbpanel). Old fuzzel menus kept below as fallback if wbpanel is missing.
-case "$1" in clock|volume|network|battery|power|displayctl) command -v wbpanel >/dev/null && exec wbpanel "$1" ;; esac
+case "$1" in clock|volume|network|bluetooth|battery|power|displayctl) command -v wbpanel >/dev/null && exec wbpanel "$1" ;; esac
 # Click popups for waybar. usage: wbmenu clock|volume|network|battery
 menu() { launcher dmenu; }
 case "$1" in

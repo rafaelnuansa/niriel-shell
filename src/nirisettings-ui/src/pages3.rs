@@ -190,7 +190,7 @@ fn option_groups() -> Vec<adw::PreferencesGroup> {
     let mem = combo_row("Memory shows", None, &mems.map(|c| c.0), mems.iter().position(|c| c.1 == mc).unwrap_or(0) as u32, move |i| cfg_set("memory", "format", mems[i as usize].1));
     // click actions: what a click on a widget opens
     let acts: [(&str, &str); 6] = [("Default dropdown", ""), ("Control center", "rsnotify toggle"), ("Niri Rust settings", "nirisettings"), ("App launcher", "launcher"), ("Power menu", "powermenu"), ("Nothing", "true")];
-    let defaults = [("clock", "Clock", "wbmenu clock"), ("pulseaudio", "Volume", "wbmenu volume"), ("network", "Wi-Fi", "wbmenu network"), ("custom/battery", "Battery", "wbmenu battery"), ("bluetooth", "Bluetooth", "blueman-manager"), ("custom/power", "Power button", "wbmenu power"), ("custom/distro", "Logo button", "launcher")];
+    let defaults = [("clock", "Clock", "wbmenu clock"), ("pulseaudio", "Volume", "wbmenu volume"), ("network", "Wi-Fi", "wbmenu network"), ("custom/battery", "Battery", "wbmenu battery"), ("bluetooth", "Bluetooth", "wbmenu bluetooth"), ("custom/power", "Power button", "wbmenu power"), ("custom/distro", "Logo button", "launcher")];
     let mut rows: Vec<gtk::Widget> = vec![];
     for (m, title, def) in defaults { let cur = cfg_get(m, "on-click").unwrap_or_default(); let idx = if cur == def || cur.is_empty() { 0 } else { acts.iter().position(|a| a.1 == cur).unwrap_or(0) };
         rows.push(w(&combo_row(title, Some(&format!("Click opens: {def}")), &acts.map(|a| a.0), idx as u32, move |i| cfg_set(m, "on-click", if i == 0 { def } else { acts[i as usize].1 })))); }

@@ -26,7 +26,7 @@
     "tooltip-format": "{desc} · {volume}%"
   },
   "backlight": { "format": "󰃠 {percent}%", "on-scroll-up": "brightnessctl -c backlight set +5%", "on-scroll-down": "brightnessctl -c backlight set 5%-", "tooltip": false },
-  "bluetooth": { "format": "󰂯", "format-off": "󰂲", "format-connected": "󰂱 {num_connections}", "tooltip-format-connected": "{device_enumerate}", "on-click": "blueman-manager" },
+  "bluetooth": { "format": "󰂯", "format-off": "󰂲", "format-connected": "󰂱 {num_connections}", "tooltip-format-connected": "{device_enumerate}", "on-click": "wbmenu bluetooth" },
   "network": {
     "format-wifi": "󰖩", "tooltip-format-wifi": "{essid} · {signalStrength}%",
     "format-ethernet": "󰈀", "tooltip-format-ethernet": "{ipaddr}",
