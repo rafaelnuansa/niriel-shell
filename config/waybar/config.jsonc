@@ -9,7 +9,7 @@
   "modules-right": ["tray", "bluetooth", "network", "cpu", "memory", "pulseaudio", "custom/battery", "custom/display", "custom/notify", "custom/power"],
   "idle_inhibitor": { "format": "{icon}", "format-icons": { "activated": "󰅶", "deactivated": "󰿆" }, "tooltip-format-activated": "Screen stays on", "tooltip-format-deactivated": "Screen can sleep" },
   "temperature": { "format": "󰔏 {temperatureC}°C", "critical-threshold": 85, "tooltip": false },
-  "custom/distro": { "format": "", "tooltip-format": "Applications", "on-click": "launcher", "on-click-right": "wbmenu power" },
+  "custom/distro": { "format": "", "tooltip-format": "Applications", "on-click": "launcher", "on-click-right": "wbpanel iconpick custom/distro" },
   "niri/workspaces": { "format": "{icon}", "format-icons": { "default": "○", "active": "●", "focused": "●" } },
   "niri/window": { "max-length": 60 },
   "clock": {

@@ -23,6 +23,8 @@ button.tile.danger label { color: #ff6b5e; }
 levelbar trough { background: @@TROUGH@@; border-radius: 6px; min-height: 8px; }
 levelbar block.filled { background: @@ACC@@; border-radius: 6px; border: none; }
 levelbar block.empty { background: transparent; border: none; }
+.mi { font-family: "Material Symbols Rounded"; font-size: 22px; }
+button.iconbtn { padding: 8px 0; }
 .bigpct { font-size: 30px; font-weight: 800; }
 .big { font-size: 34px; font-weight: bold; }
 button { background: @@TINT@@; border: none; border-radius: @@RB@@px; padding: 8px 14px; min-height: 0; min-width: 0; }
@@ -279,6 +281,28 @@ def power(close):
         b.connect("clicked", lambda _b: (spawn(*cmd), close())); return b
     return box(label("Power", "dtitle", 0.5), hbox(*[tile(g, t, sub, cmd, d) for _k, g, t, sub, cmd, d in acts], spacing=10, homog=True), label("Esc to close", "sub", 0.5), spacing=16)
 
+ICONS = "apps grid_view rocket_launch home menu dashboard bolt star favorite terminal code public explore widgets hub deployed_code pets spa eco local_fire_department diamond auto_awesome psychology bug_report sports_esports music_note folder search settings memory flutter_dash android token change_history circle square cloud lightbulb shield".split()
+def iconpick(close, module):
+    """Pick the Material icon of a bar widget (stored as bar_icon in settings.json, read by rsbar)."""
+    path = f"{HOME}/.config/nirisettings/settings.json"
+    def save(name):
+        try: d = json.load(open(path))
+        except (OSError, ValueError): d = {}
+        m = d.get("bar_icon") if isinstance(d.get("bar_icon"), dict) else {}
+        if name: m[module] = name
+        else: m.pop(module, None)
+        d["bar_icon"] = m; json.dump(d, open(path, "w")); close(); spawn("bar-run")
+    cur = ""
+    try: cur = json.load(open(path)).get("bar_icon", {}).get(module, "")
+    except (OSError, ValueError, AttributeError): pass
+    grid = Gtk.Grid(row_spacing=4, column_spacing=4, column_homogeneous=True)
+    for i, n in enumerate(ICONS):
+        b = Gtk.Button(); b.get_style_context().add_class("flat"); b.get_style_context().add_class("iconbtn")
+        if n == cur: b.get_style_context().add_class("on")
+        b.add(label(n, "mi", 0.5)); b.set_tooltip_text(n.replace("_", " ")); b.connect("clicked", lambda _b, n=n: save(n)); grid.attach(b, i % 6, i // 6, 1, 1)
+    ent = Gtk.Entry(); ent.set_placeholder_text("Other Material icon name"); ent.connect("activate", lambda e: save("".join(c for c in e.get_text() if c.isalnum() or c == "_")))
+    return box(header("Change icon"), grid, ent, hbox(chip("Use default icon", lambda: save("")), chip("Browse names", lambda: (spawn("xdg-open", "https://fonts.google.com/icons?icon.set=Material+Symbols"), close())), homog=True), spacing=10)
+
 def display(close):
     try: cur = open(os.path.expanduser("~/.local/state/displaymode")).read().strip()
     except OSError: cur = "extend"
@@ -292,7 +316,7 @@ def display(close):
 
 def main():
     which = sys.argv[1] if len(sys.argv) > 1 else "power"
-    if which not in ("clock", "volume", "network", "bluetooth", "battery", "power", "display", "displayctl"): sys.exit(__doc__)
+    if which not in ("clock", "volume", "network", "bluetooth", "battery", "power", "display", "displayctl", "iconpick"): sys.exit(__doc__)
     # calling again while a panel is open closes it (toggle)
     pidf = f"/run/user/{os.getuid()}/wbpanel.pid"
     try:
@@ -311,13 +335,14 @@ def main():
     catcher.connect("realize", lambda w: None); catcher.show_all()
     win = Gtk.Window(); LS.init_for_window(win); LS.set_namespace(win, "wbpanel-display" if which in ("display", "power") else "wbpanel"); LS.set_layer(win, LS.Layer.OVERLAY); LS.set_keyboard_mode(win, LS.KeyboardMode.ON_DEMAND)
     if which not in ("display", "power"): LS.set_anchor(win, LS.Edge.TOP, True); LS.set_margin(win, LS.Edge.TOP, max(2, gaps // 2))
-    if which not in ("clock", "display", "power"): LS.set_anchor(win, LS.Edge.RIGHT, True); LS.set_margin(win, LS.Edge.RIGHT, gaps)
+    if which == "iconpick": LS.set_anchor(win, LS.Edge.LEFT, True); LS.set_margin(win, LS.Edge.LEFT, gaps)
+    elif which not in ("clock", "display", "power"): LS.set_anchor(win, LS.Edge.RIGHT, True); LS.set_margin(win, LS.Edge.RIGHT, gaps)
     for w in (catcher, win):
         w.set_visual(w.get_screen().get_rgba_visual()); w.set_app_paintable(True)
     win.connect("key-press-event", lambda w, e: Gtk.main_quit() if e.keyval == Gdk.KEY_Escape else None)
     inner = {"clock": lambda: clock(), "volume": lambda: volume(Gtk.main_quit), "network": lambda: network(Gtk.main_quit),
-             "battery": lambda: battery(Gtk.main_quit), "bluetooth": lambda: bluetooth(Gtk.main_quit), "displayctl": lambda: displayctl(Gtk.main_quit), "display": lambda: display(Gtk.main_quit), "power": lambda: power(Gtk.main_quit)}[which]()
-    card = Gtk.Box(); card.set_name("card"); card.set_size_request(780 if which == "power" else 580 if which == "display" else 340 if which in ("network", "bluetooth") else 300, -1); card.add(inner)
+             "battery": lambda: battery(Gtk.main_quit), "iconpick": lambda: iconpick(Gtk.main_quit, sys.argv[2] if len(sys.argv) > 2 else "custom/distro"), "bluetooth": lambda: bluetooth(Gtk.main_quit), "displayctl": lambda: displayctl(Gtk.main_quit), "display": lambda: display(Gtk.main_quit), "power": lambda: power(Gtk.main_quit)}[which]()
+    card = Gtk.Box(); card.set_name("card"); card.set_size_request(780 if which == "power" else 580 if which == "display" else 340 if which in ("network", "bluetooth", "iconpick") else 300, -1); card.pack_start(inner, True, True, 0)
     win.add(card); win.show_all()
     try: Gtk.main()
     finally: open(pidf, "w").close()
