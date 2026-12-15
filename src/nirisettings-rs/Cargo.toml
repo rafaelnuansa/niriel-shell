@@ -15,6 +15,10 @@ path = "src/bin/rslauncher.rs"
 name = "rsnotify"
 path = "src/bin/rsnotify.rs"
 
+[[bin]]
+name = "rsdock"
+path = "src/bin/rsdock.rs"
+
 [dependencies]
 gtk = "0.18"
 gdk = "0.18"

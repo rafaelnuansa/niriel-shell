@@ -1,0 +1,124 @@
+//! Native Rust dock (GTK3 + layer-shell). Pinned apps + running windows from niri; settings live in
+//! ~/.config/nirisettings/settings.json under "dock" and are picked up within a second (edit them in Niri Rust > Dock).
+use gio::prelude::*;
+use gtk::prelude::*;
+use gtk_layer_shell::{Edge, Layer, LayerShell};
+use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::process::{Command, Stdio};
+use std::rc::Rc;
+
+fn home() -> String { std::env::var("HOME").unwrap_or_default() }
+fn settings_path() -> String { format!("{}/.config/nirisettings/settings.json", home()) }
+fn settings() -> Value { serde_json::from_str(&std::fs::read_to_string(settings_path()).unwrap_or_default()).unwrap_or(Value::Null) }
+fn spawn(args: &[&str]) { let _ = Command::new(args[0]).args(&args[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|mut c| std::thread::spawn(move || { let _ = c.wait(); })); }
+fn mtime() -> u64 { std::fs::metadata(settings_path()).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0) }
+fn mix(hex: &str, with: &str, t: f64) -> String {
+    let p = |h: &str| { let h = h.trim_start_matches('#'); [0, 2, 4].map(|i| u8::from_str_radix(h.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0) as f64) };
+    let (a, b) = (p(hex), p(with)); format!("#{:02x}{:02x}{:02x}", (a[0] + (b[0] - a[0]) * t) as u8, (a[1] + (b[1] - a[1]) * t) as u8, (a[2] + (b[2] - a[2]) * t) as u8)
+}
+
+struct Cfg { enabled: bool, pos: String, size: i32, magnify: bool, reserve: bool, running: bool, radius: i32, opacity: f64, pinned: Vec<String>, light: bool, accent: String }
+fn load() -> Cfg {
+    let st = settings(); let d = &st["dock"];
+    let pinned = d["pinned"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_else(default_pins);
+    Cfg { enabled: d["enabled"].as_bool().unwrap_or(true), pos: d["position"].as_str().unwrap_or("bottom").to_string(), size: d["size"].as_i64().unwrap_or(44) as i32, magnify: d["magnify"].as_bool().unwrap_or(true),
+        reserve: d["reserve"].as_bool().unwrap_or(false), running: d["show_running"].as_bool().unwrap_or(true), radius: d["radius"].as_i64().unwrap_or(22) as i32, opacity: d["opacity"].as_f64().unwrap_or(0.85), pinned,
+        light: st["scheme"].as_str() == Some("light"), accent: st["accent"].as_str().unwrap_or("#6750a4").to_string() }
+}
+fn default_pins() -> Vec<String> {
+    ["brave-browser.desktop", "Alacritty.desktop", "kitty.desktop", "thunar.desktop", "org.gnome.Nautilus.desktop", "nirirust.desktop"].iter().filter(|id| gio::DesktopAppInfo::new(id).is_some()).map(|s| s.to_string()).collect()
+}
+/// A launcher entry for Niri Rust itself, so it can be pinned like any app.
+fn ensure_desktop_file() {
+    let dir = format!("{}/.local/share/applications", home()); let f = format!("{dir}/nirirust.desktop");
+    if !std::path::Path::new(&f).exists() { let _ = std::fs::create_dir_all(&dir); let _ = std::fs::write(f, "[Desktop Entry]\nType=Application\nName=Niri Rust\nComment=Settings for niri, the bar and the desktop\nExec=nirisettings\nIcon=preferences-system\nCategories=Settings;\nStartupWMClass=local.nirisettings\n"); }
+}
+
+struct Item { key: String, app: Option<gio::AppInfo>, wins: Vec<(u64, bool, String)>, pinned: bool }
+fn norm(s: &str) -> String { s.to_lowercase().trim_end_matches(".desktop").to_string() }
+fn app_matches(app: &gio::AppInfo, app_id: &str) -> bool {
+    let a = norm(app_id); let id = app.id().map(|i| norm(i.as_str())).unwrap_or_default();
+    id == a || id.rsplit('.').next() == Some(a.as_str()) || app.downcast_ref::<gio::DesktopAppInfo>().and_then(|d| d.startup_wm_class()).map(|c| c.to_lowercase() == a).unwrap_or(false)
+}
+fn windows() -> Vec<(u64, String, bool, String)> {
+    let out = Command::new("niri").args(["msg", "--json", "windows"]).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    serde_json::from_str::<Value>(&out).ok().and_then(|v| v.as_array().map(|a| a.iter().map(|w| (w["id"].as_u64().unwrap_or(0), w["app_id"].as_str().unwrap_or("").to_string(), w["is_focused"].as_bool().unwrap_or(false), w["title"].as_str().unwrap_or("").to_string())).collect())).unwrap_or_default()
+}
+fn items(c: &Cfg, wins: &[(u64, String, bool, String)]) -> Vec<Item> {
+    let all = gio::AppInfo::all(); let mut out: Vec<Item> = vec![];
+    for id in &c.pinned { let app = gio::DesktopAppInfo::new(id).map(|d| d.upcast::<gio::AppInfo>()); out.push(Item { key: id.clone(), app, wins: vec![], pinned: true }); }
+    for (wid, app_id, focused, title) in wins {
+        if app_id.is_empty() { continue; }
+        let hit = out.iter_mut().find(|i| i.app.as_ref().map(|a| app_matches(a, app_id)).unwrap_or(false) || (i.app.is_none() && norm(&i.key) == norm(app_id)));
+        match hit { Some(i) => i.wins.push((*wid, *focused, title.clone())),
+            None if c.running => { let app = all.iter().find(|a| app_matches(a, app_id)).cloned(); out.push(Item { key: app.as_ref().and_then(|a| a.id()).map(|i| i.to_string()).unwrap_or(app_id.clone()), app, wins: vec![(*wid, *focused, title.clone())], pinned: false }); }
+            None => {} }
+    }
+    out
+}
+fn set_pinned(pins: Vec<String>) {
+    let mut st = settings(); if !st.is_object() { st = json!({}); } st["dock"]["pinned"] = json!(pins); let _ = std::fs::write(settings_path(), st.to_string());
+}
+
+fn css(c: &Cfg) -> String {
+    let (bg, fg, line, hover) = if c.light { ("254,247,255", "#1d1b20", "rgba(0,0,0,.10)", "rgba(0,0,0,.08)") } else { ("20,18,24", "#e6e0e9", "rgba(255,255,255,.10)", "rgba(255,255,255,.12)") };
+    let accl = if c.light { c.accent.clone() } else { mix(&c.accent, "#ffffff", 0.6) };
+    format!("* {{ color: {fg}; text-shadow: none; box-shadow: none; }} window {{ background: transparent; }} #dock {{ background: rgba({bg},{:.2}); border-radius: {}px; border: 1px solid {line}; padding: 8px 10px; }} \
+        .item {{ border-radius: {}px; padding: 4px; }} .item:hover {{ background: {hover}; }} .dot {{ color: {accl}; font-size: 7px; }} .dot.off {{ color: transparent; }} .dot.focus {{ font-size: 9px; }}", c.opacity, c.radius, (c.radius - 8).max(6))
+}
+fn menu_for(it: &Rc<Item>, c: &Rc<Cfg>) -> gtk::Menu {
+    let m = gtk::Menu::new();
+    let mut add = |label: &str, f: Box<dyn Fn()>| { let mi = gtk::MenuItem::with_label(label); mi.connect_activate(move |_| f()); m.append(&mi); };
+    if let Some(a) = it.app.clone() { add(if it.wins.is_empty() { "Open" } else { "New window" }, Box::new(move || { let _ = a.launch(&[], None::<&gio::AppLaunchContext>); })); }
+    for (id, _, title) in it.wins.iter().take(6) { let id = *id; let t: String = title.chars().take(36).collect(); add(&format!("Show: {t}"), Box::new(move || spawn(&["niri", "msg", "action", "focus-window", "--id", &id.to_string()]))); }
+    if let Some((id, _, _)) = it.wins.first() { let id = *id; add("Close window", Box::new(move || spawn(&["niri", "msg", "action", "close-window", "--id", &id.to_string()]))); }
+    let (key, pinned, pins) = (it.key.clone(), it.pinned, c.pinned.clone());
+    if it.app.is_some() { add(if pinned { "Remove from dock" } else { "Keep in dock" }, Box::new(move || { let mut p = pins.clone(); if pinned { p.retain(|x| *x != key); } else { p.push(key.clone()); } set_pinned(p); })); }
+    m.show_all(); m
+}
+fn build(win: &gtk::Window, c: &Rc<Cfg>, wins: &[(u64, String, bool, String)]) {
+    if let Some(ch) = win.child() { win.remove(&ch); }
+    let vertical = c.pos != "bottom"; let dock = gtk::Box::new(if vertical { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal }, 6); dock.set_widget_name("dock");
+    let outer = gtk::Box::new(gtk::Orientation::Horizontal, 0); let pad = (c.size as f64 * 0.35) as i32; // headroom so magnified icons do not clip
+    for it in items(c, wins) {
+        let it = Rc::new(it); let eb = gtk::EventBox::new(); eb.style_context().add_class("item"); eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::ENTER_NOTIFY_MASK | gdk::EventMask::LEAVE_NOTIFY_MASK);
+        let col = gtk::Box::new(if vertical { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical }, 2);
+        let img = gtk::Image::new();
+        match it.app.as_ref().and_then(|a| a.icon()) { Some(ic) => img.set_from_gicon(&ic, gtk::IconSize::Dialog), None => img.set_from_icon_name(Some("application-x-executable"), gtk::IconSize::Dialog) }
+        img.set_pixel_size(c.size); col.pack_start(&img, false, false, 0);
+        let dot = gtk::Label::new(Some("●")); let dc = dot.style_context(); dc.add_class("dot"); if it.wins.is_empty() { dc.add_class("off"); } if it.wins.iter().any(|w| w.1) { dc.add_class("focus"); }
+        col.pack_start(&dot, false, false, 0); eb.add(&col);
+        if let Some(a) = &it.app { eb.set_tooltip_text(Some(a.name().as_str())); } else { eb.set_tooltip_text(Some(&it.key)); }
+        if c.magnify { let (i1, i2, s) = (img.clone(), img.clone(), c.size); eb.connect_enter_notify_event(move |_, _| { i1.set_pixel_size((s as f64 * 1.3) as i32); glib::Propagation::Proceed }); eb.connect_leave_notify_event(move |_, _| { i2.set_pixel_size(s); glib::Propagation::Proceed }); }
+        let (it2, c2) = (it.clone(), c.clone());
+        eb.connect_button_press_event(move |w, e| {
+            if e.button() == 1 {
+                if it2.wins.is_empty() { if let Some(a) = &it2.app { let _ = a.launch(&[], None::<&gio::AppLaunchContext>); } }
+                else { let i = it2.wins.iter().position(|x| x.1).map(|p| (p + 1) % it2.wins.len()).unwrap_or(0); spawn(&["niri", "msg", "action", "focus-window", "--id", &it2.wins[i].0.to_string()]); }
+            } else if e.button() == 3 { menu_for(&it2, &c2).popup_at_widget(w, gdk::Gravity::North, gdk::Gravity::South, None); }
+            glib::Propagation::Stop });
+        dock.pack_start(&eb, false, false, 0);
+    }
+    if vertical { outer.set_border_width(0); outer.set_margin_start(pad); outer.set_margin_end(pad); } else { outer.set_margin_top(pad); }
+    outer.pack_start(&dock, true, true, 0); win.add(&outer); win.show_all();
+}
+
+fn main() {
+    gtk::init().expect("gtk"); ensure_desktop_file(); if !load().enabled { return; }
+    let win = gtk::Window::new(gtk::WindowType::Toplevel); win.init_layer_shell(); win.set_namespace("dock"); win.set_layer(Layer::Top); win.set_decorated(false);
+    if let Some(v) = gtk::prelude::WidgetExt::screen(&win).and_then(|s| s.rgba_visual()) { win.set_visual(Some(&v)); } win.set_app_paintable(true);
+    let prov = gtk::CssProvider::new(); gtk::StyleContext::add_provider_for_screen(&gdk::Screen::default().unwrap(), &prov, gtk::STYLE_PROVIDER_PRIORITY_USER);
+    // (settings mtime, window snapshot) decides when to rebuild
+    let last: Rc<RefCell<(u64, String)>> = Rc::new(RefCell::new((0, String::new())));
+    let tick = { let (win, last) = (win.clone(), last.clone()); move || {
+        let mt = mtime(); let w = windows(); let snap = format!("{:?}", w);
+        if last.borrow().0 == mt && last.borrow().1 == snap { return glib::ControlFlow::Continue; } let cfg_changed = last.borrow().0 != mt; *last.borrow_mut() = (mt, snap);
+        let c = Rc::new(load()); if !c.enabled { gtk::main_quit(); return glib::ControlFlow::Break; }
+        if cfg_changed { let _ = prov.load_from_data(css(&c).as_bytes());
+            for e in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] { win.set_anchor(e, false); }
+            let edge = match c.pos.as_str() { "left" => Edge::Left, "right" => Edge::Right, _ => Edge::Bottom }; win.set_anchor(edge, true); win.set_layer_shell_margin(edge, 8);
+            if c.reserve { win.auto_exclusive_zone_enable(); } else { win.set_exclusive_zone(0); } }
+        build(&win, &c, &w); glib::ControlFlow::Continue } };
+    tick(); glib::timeout_add_local(std::time::Duration::from_millis(1000), tick); gtk::main();
+}

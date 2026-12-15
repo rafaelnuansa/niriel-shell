@@ -8,10 +8,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 /// A preferences group whose rows can be swapped out (for lists that refresh).
-struct Live { grp: adw::PreferencesGroup, rows: RefCell<Vec<gtk::Widget>> }
+pub struct Live { pub grp: adw::PreferencesGroup, rows: RefCell<Vec<gtk::Widget>> }
 impl Live {
-    fn new(title: &str, desc: Option<&str>) -> Rc<Self> { let g = adw::PreferencesGroup::builder().title(title).build(); if let Some(d) = desc { g.set_description(Some(d)); } Rc::new(Live { grp: g, rows: RefCell::new(vec![]) }) }
-    fn set(&self, rows: Vec<gtk::Widget>) { for r in self.rows.borrow_mut().drain(..) { self.grp.remove(&r); } for r in &rows { self.grp.add(r); } *self.rows.borrow_mut() = rows; }
+    pub fn new(title: &str, desc: Option<&str>) -> Rc<Self> { let g = adw::PreferencesGroup::builder().title(title).build(); if let Some(d) = desc { g.set_description(Some(d)); } Rc::new(Live { grp: g, rows: RefCell::new(vec![]) }) }
+    pub fn set(&self, rows: Vec<gtk::Widget>) { for r in self.rows.borrow_mut().drain(..) { self.grp.remove(&r); } for r in &rows { self.grp.add(r); } *self.rows.borrow_mut() = rows; }
 }
 fn bg<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static, then: impl FnOnce(T) + 'static) { gtk::glib::spawn_future_local(async move { if let Ok(v) = gtk::gio::spawn_blocking(job).await { then(v); } }); }
 fn busy(msg: &str) -> gtk::Widget { w(&ar(msg, None)) }

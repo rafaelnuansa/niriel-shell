@@ -272,6 +272,7 @@ layout {
 spawn-at-startup "bar-run"
 spawn-at-startup "displaymode" "auto"
 spawn-at-startup "rsnotify"
+spawn-at-startup "rsdock"
 spawn-at-startup "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1"
 spawn-at-startup "swaybg" "-i" "/home/rafael/Pictures/Wallpapers/133762379_p0.jpg" "-m" "fill"
 spawn-sh-at-startup "wl-paste --watch cliphist store"

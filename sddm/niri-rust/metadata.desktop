@@ -1,0 +1,14 @@
+[SddmGreeterTheme]
+Name=Niri Rust
+Description=Login screen that follows the Niri Rust theme (scheme, accent, wallpaper)
+Author=Niri Rust
+Type=sddm-theme
+Version=1.0
+Website=
+Screenshot=
+MainScript=Main.qml
+ConfigFile=theme.conf
+TranslationsDirectory=translations
+Theme-Id=niri-rust
+Theme-API=2.0
+QTVersion=6

@@ -64,11 +64,26 @@ pub fn lock_write() {
 fn idle_get(k: &str, d: f64) -> f64 { json_file(&app_file())["idle"][k].as_f64().unwrap_or(d) }
 fn idle_set(k: &'static str, v: f64) { let mut j = json_file(&app_file()); j["idle"][k] = serde_json::json!(v as i64); json_set(&app_file(), "idle", j["idle"].clone()); }
 fn restart_idle() { run(&["pkill", "-x", "swayidle"]); spawn(&["niri-idle"]); }
+// ---------- Login screen (SDDM) ----------
+fn sddm_install() {
+    let (st, dir) = (json_file(&app_file()), format!("{}/.cache/niri-rust/sddm/niri-rust", home())); let _ = std::fs::create_dir_all(&dir);
+    let light = st["scheme"].as_str() == Some("light"); let acc = st["accent"].as_str().unwrap_or("#6750a4").to_string(); let wp = wallpaper(); let has_bg = !wp.is_empty() && std::fs::copy(&wp, format!("{dir}/bg.jpg")).is_ok();
+    let radius = ini_get(&format!("{}/.config/fuzzel/fuzzel.ini", home()), "border", "radius", "18");
+    let (bg, fg) = if light { ("#fef7ff", "#1d1b20") } else { ("#141218", "#e6e0e9") };
+    let _ = std::fs::write(format!("{dir}/Main.qml"), include_str!("../../../sddm/niri-rust/Main.qml")); let _ = std::fs::write(format!("{dir}/metadata.desktop"), include_str!("../../../sddm/niri-rust/metadata.desktop"));
+    let _ = std::fs::write(format!("{dir}/theme.conf"), format!("[General]\nbg={bg}\nfg={fg}\naccent={acc}\nradius={radius}\nscrim={}\ncardAlpha=0.78\nbackground={}\n", if light { "0.25" } else { "0.35" }, if has_bg { "bg.jpg" } else { "" }));
+    // runs as root through polkit: asks for the administrator password in the system dialog
+    let cmd = format!("rm -rf /usr/share/sddm/themes/niri-rust && mkdir -p /usr/share/sddm/themes /etc/sddm.conf.d && cp -r '{dir}' /usr/share/sddm/themes/niri-rust && printf '[Theme]\\nCurrent=niri-rust\\n' > /etc/sddm.conf.d/zz-niri-rust.conf");
+    spawn(&["pkexec", "sh", "-c", &cmd]); toast("Waiting for administrator approval…");
+}
 pub fn lock_page() -> gtk::Widget {
     let mins = |title: &'static str, sub: &'static str, key: &'static str, d: f64| w(&spin_row(title, Some(sub), 0.0, 120.0, 1.0, 0, idle_get(key, d), move |v| { idle_set(key, v); restart_idle(); changed(); }));
     let wall = switch_row("Show the wallpaper", Some("Off = plain theme colour"), json_file(&app_file())["lock_wallpaper"].as_bool().unwrap_or(true), |on| { json_set(&app_file(), "lock_wallpaper", serde_json::json!(on)); lock_write(); changed(); });
     lock_write();
     page(&[group("When idle", Some("Minutes of no activity, 0 = never"), &[&mins("Lock the screen", "Ask for your password", "lock", 5.0), &mins("Turn the screen off", "Saves battery, wakes on any key", "screen_off", 10.0), &mins("Suspend", "Sleep the whole computer", "suspend", 0.0)]),
         group("Lock screen", Some("Colours follow the theme and accent"), &[&w(&wall), &w(&action_row("Lock now", Some("See how it looks"), "Lock", || spawn(&["swaylock", "-f"])))]),
+        group("Login screen", Some("SDDM, the screen you see after boot. Uses your scheme, accent and wallpaper."), &[
+            &w(&action_row("Install or update the login theme", Some("Asks for your administrator password"), "Install", sddm_install)),
+            &w(&action_row("Go back to the previous login theme", None, "Restore", || { spawn(&["pkexec", "rm", "-f", "/etc/sddm.conf.d/zz-niri-rust.conf"]); toast("Waiting for administrator approval…"); }))]),
         group("Idle service", None, &[&w(&action_row("Restart idle service", Some("If locking or sleeping does not trigger"), "Restart", || { restart_idle(); toast("Idle service restarted"); }))])])
 }
