@@ -58,6 +58,8 @@ fn main() {
     let mixc = |a: &str, b: &str, t: f64| { let p = |h: &str| [1, 3, 5].map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0) as f64); let (x, y) = (p(a), p(b)); format!("#{:02x}{:02x}{:02x}", (x[0] + (y[0] - x[0]) * t) as u8, (x[1] + (y[1] - x[1]) * t) as u8, (x[2] + (y[2] - x[2]) * t) as u8) };
     let css = if light { css.replace("row:selected { background: #27272a; }", &format!("row:selected {{ background: {}; }}", mixc(&acc, "#ffffff", 0.82))).replace("#fafafa", "#1d1b20").replace("rgba(9,9,11,", "rgba(254,247,255,").replace("#27272a", "rgba(0,0,0,.10)").replace("#71717a", "#625b71").replace("#a1a1aa", "#49454f") }
         else { css.replace("row:selected { background: #27272a; }", &format!("row:selected {{ background: {}; }}", mixc(&acc, "#141218", 0.65))) };
+    let grid = !dmenu && st["launcher_layout"].as_str() == Some("grid"); const COLS: i32 = 6;
+    let css = format!("{css} flowboxchild {{ border-radius: {}px; padding: 10px 4px; }} flowboxchild:selected {{ background: {}; }} .cell {{ font-size: {}px; }}", (radius - 6).max(6), if light { mixc(&acc, "#ffffff", 0.82) } else { mixc(&acc, "#141218", 0.65) }, (size - 1).max(9));
     let prov = gtk::CssProvider::new(); let _ = prov.load_from_data(css.as_bytes());
     gtk::StyleContext::add_provider_for_screen(&gdk::Screen::default().unwrap(), &prov, gtk::STYLE_PROVIDER_PRIORITY_USER);
 
@@ -82,7 +84,9 @@ fn main() {
     let win = mk("launcher"); win.set_keyboard_interactivity(true);
     if anchor != "center" { let e = if anchor == "bottom" { gtk_layer_shell::Edge::Bottom } else { gtk_layer_shell::Edge::Top }; win.set_anchor(e, true); win.set_layer_shell_margin(e, ymargin); }
     let entry = gtk::Entry::new(); entry.set_placeholder_text(Some(if dmenu { "Type to filter…" } else { "Search apps…" }));
-    let list = gtk::ListBox::new(); let sw = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).min_content_height(lh * lines).max_content_height(lh * lines).build(); sw.add(&list);
+    let list = gtk::ListBox::new(); let flow = gtk::FlowBox::new(); flow.set_homogeneous(true); flow.set_min_children_per_line(COLS as u32); flow.set_max_children_per_line(COLS as u32); flow.set_selection_mode(gtk::SelectionMode::Single); flow.set_activate_on_single_click(true);
+    let vh = if grid { 4 * 108 } else { lh * lines };
+    let sw = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).min_content_height(vh).max_content_height(vh).build(); if grid { sw.add(&flow) } else { sw.add(&list) }
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 8); head.set_widget_name("head"); head.pack_start(&gtk::Image::from_icon_name(Some("system-search-symbolic"), gtk::IconSize::Button), false, false, 0); head.pack_start(&entry, true, true, 0);
     let group = gtk::Label::new(Some(if dmenu { "Results" } else { "Applications" })); group.set_xalign(0.0); group.style_context().add_class("group");
     let lbox = gtk::Box::new(gtk::Orientation::Vertical, 0); lbox.set_widget_name("list"); lbox.pack_start(&group, false, false, 0); lbox.pack_start(&sw, true, true, 0);
@@ -92,19 +96,23 @@ fn main() {
     let rows: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(vec![]));
     let code = Rc::new(RefCell::new(1));
 
-    let fill = { let (list, entries, rows) = (list.clone(), entries.clone(), rows.clone()); move |q: &str| {
-        for c in list.children() { list.remove(&c); } rows.borrow_mut().clear();
+    let fill = { let (list, flow, entries, rows) = (list.clone(), flow.clone(), entries.clone(), rows.clone()); move |q: &str| {
+        for c in list.children() { list.remove(&c); } for c in flow.children() { flow.remove(&c); } rows.borrow_mut().clear();
         let q = q.to_lowercase(); let q = q.trim();
         let mut ranked: Vec<(u8, usize)> = entries.iter().enumerate().filter_map(|(i, e)| if q.is_empty() { Some((0, i)) } else { score(q, &e.key).map(|s| (s, i)) }).collect();
         if !q.is_empty() { ranked.sort_by_key(|r| r.0); }
         for (_, i) in ranked.into_iter().take(200) {
-            let e = &entries[i]; let row = gtk::ListBoxRow::new(); let h = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            let e = &entries[i];
+            if grid { let v = gtk::Box::new(gtk::Orientation::Vertical, 6); if let Some(ic) = &e.icon { let img = gtk::Image::from_gicon(ic, gtk::IconSize::Dialog); img.set_pixel_size(48); v.pack_start(&img, false, false, 0); }
+                let l = gtk::Label::new(Some(&e.name)); l.style_context().add_class("cell"); l.set_ellipsize(gtk::pango::EllipsizeMode::End); l.set_max_width_chars(12); l.set_justify(gtk::Justification::Center); v.pack_start(&l, false, false, 0);
+                v.set_tooltip_text(Some(&e.name)); flow.add(&v); rows.borrow_mut().push(i); continue; }
+            let row = gtk::ListBoxRow::new(); let h = gtk::Box::new(gtk::Orientation::Horizontal, 12);
             if icons { if let Some(ic) = &e.icon { let img = gtk::Image::from_gicon(ic, gtk::IconSize::LargeToolbar); img.set_pixel_size((lh - 10).max(16)); h.pack_start(&img, false, false, 0); } }
             let l = gtk::Label::new(Some(&e.name)); l.set_xalign(0.0); h.pack_start(&l, false, false, 0);
             if !e.sub.is_empty() { let s = gtk::Label::new(Some(&e.sub)); s.set_xalign(0.0); s.style_context().add_class("sub"); s.set_ellipsize(gtk::pango::EllipsizeMode::End); h.pack_start(&s, true, true, 0); }
             row.add(&h); list.add(&row); rows.borrow_mut().push(i);
         }
-        list.show_all(); if let Some(r) = list.row_at_index(0) { list.select_row(Some(&r)); }
+        list.show_all(); flow.show_all(); if let Some(r) = list.row_at_index(0) { list.select_row(Some(&r)); } if let Some(c) = flow.child_at_index(0) { flow.select_child(&c); }
     } };
     fill("");
     let launch = { let (entries, rows, code) = (entries.clone(), rows.clone(), code.clone()); move |idx: i32| {
@@ -115,9 +123,13 @@ fn main() {
     } };
     { let fill = fill.clone(); entry.connect_changed(move |e| fill(e.text().as_str())); }
     { let launch = launch.clone(); list.connect_row_activated(move |_, r| launch(r.index())); }
-    { let (list, launch, entry2) = (list.clone(), launch.clone(), entry.clone()); win.connect_key_press_event(move |_, ev| {
-        use gdk::keys::constants as k; let key = ev.keyval(); let cur = list.selected_row().map(|r| r.index()).unwrap_or(-1);
+    { let launch = launch.clone(); flow.connect_child_activated(move |_, c| launch(c.index())); }
+    { let (list, flow, launch, entry2) = (list.clone(), flow.clone(), launch.clone(), entry.clone()); win.connect_key_press_event(move |_, ev| {
+        use gdk::keys::constants as k; let key = ev.keyval(); let cur = if grid { flow.selected_children().first().map(|c| c.index()).unwrap_or(-1) } else { list.selected_row().map(|r| r.index()).unwrap_or(-1) };
         if key == k::Escape { gtk::main_quit(); return glib::Propagation::Stop; }
+        if grid && [k::Down, k::Up, k::Left, k::Right].contains(&key) {
+            let d = if key == k::Down { COLS } else if key == k::Up { -COLS } else if key == k::Right { 1 } else { -1 };
+            if let Some(n) = flow.child_at_index(cur + d) { flow.select_child(&n); n.grab_focus(); entry2.grab_focus_without_selecting(); } return glib::Propagation::Stop; }
         if key == k::Down || key == k::Up { if let Some(n) = list.row_at_index(cur + if key == k::Down { 1 } else { -1 }) { list.select_row(Some(&n)); } entry2.grab_focus_without_selecting(); return glib::Propagation::Stop; }
         if (key == k::Return || key == k::KP_Enter) && cur >= 0 { launch(cur); return glib::Propagation::Stop; }
         glib::Propagation::Proceed

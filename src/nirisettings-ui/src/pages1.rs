@@ -315,7 +315,9 @@ fn apply_fonts(ui: &str, ui_sz: i64, mono: &str, mono_sz: i64) {
 // ---------- App launcher (built-in Rust launcher) ----------
 pub fn launcher_page() -> gtk::Widget {
     let h = home(); let fz = format!("{h}/.config/fuzzel/fuzzel.ini"); // settings file shared with the launcher
-    let g1 = group("App launcher", Some("Opens with Super+Space or Super+D"), &[&w(&action_row("Try it", Some("Open the launcher now"), "Open", || spawn(&["rslauncher"])))]);
+    let lay = { let cur = json_file(&app_file())["launcher_layout"].as_str() == Some("grid");
+        combo_row("Layout", Some("Rows with descriptions, or a grid of big icons"), &["List", "Grid"], cur as u32, |i| { let mut o = json_file(&app_file()); o["launcher_layout"] = serde_json::json!(if i == 1 { "grid" } else { "list" }); let _ = std::fs::write(app_file(), serde_json::to_string_pretty(&o).unwrap_or_default()); toast("Changed · press Apply to keep"); }) };
+    let g1 = group("App launcher", Some("Opens with Super+Space or Super+D"), &[&w(&action_row("Try it", Some("Open the launcher now"), "Open", || spawn(&["rslauncher"]))), &w(&lay)]);
     let fzg = { let fz = fz.clone(); move |k: &str, d: &str| ini_get(&fz, "main", k, d) };
     // (key, title, sub, lo, hi, default, section)
     let spec: [(&str, &str, Option<&str>, f64, f64, &str, &str); 8] = [("width", "Width", Some("In characters"), 20.0, 90.0, "46", "main"), ("lines", "Visible results", Some("How many rows are shown"), 3.0, 15.0, "7", "main"), ("line-height", "Row height", Some("In pixels"), 16.0, 60.0, "34", "main"),
