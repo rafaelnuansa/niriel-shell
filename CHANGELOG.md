@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.4.2
+- Fix: the 2.4.1 tag had a broken `nirisettings-ui` Cargo.toml version line; use 2.4.2.
+
 ## 2.4.1
 - AI usage: amber at 75% and red at 90% of a limit (bar widget and popup meters), percentages in the popup, bar label can be tokens, percent, both or icon only; Settings split into three plain groups (widget, custom commands, limits).
 
