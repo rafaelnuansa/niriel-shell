@@ -1,0 +1,37 @@
+//! Icon style shared by rsbar and rsnotify: Nerd Font glyphs (default) or Material Symbols ligatures.
+//! The choice is `bar_icons` ("nerd" | "material") in ~/.config/nirisettings/settings.json.
+use std::sync::OnceLock;
+
+pub fn material() -> bool {
+    static M: OnceLock<bool> = OnceLock::new();
+    *M.get_or_init(|| {
+        let p = format!("{}/.config/nirisettings/settings.json", std::env::var("HOME").unwrap_or_default());
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(p).unwrap_or_default()).ok().and_then(|v| v["bar_icons"].as_str().map(|s| s == "material")).unwrap_or(false)
+    })
+}
+const DIS: [u32; 11] = [0xF008E, 0xF007A, 0xF007B, 0xF007C, 0xF007D, 0xF007E, 0xF007F, 0xF0080, 0xF0081, 0xF0082, 0xF0079];
+const CHG: [u32; 11] = [0xF089F, 0xF089C, 0xF0086, 0xF0087, 0xF0088, 0xF089D, 0xF0089, 0xF089E, 0xF008A, 0xF008B, 0xF0085];
+const DIS_N: [&str; 11] = ["battery_0_bar", "battery_1_bar", "battery_1_bar", "battery_2_bar", "battery_3_bar", "battery_3_bar", "battery_4_bar", "battery_5_bar", "battery_5_bar", "battery_6_bar", "battery_full"];
+const CHG_N: [&str; 11] = ["battery_charging_20", "battery_charging_20", "battery_charging_30", "battery_charging_30", "battery_charging_50", "battery_charging_50", "battery_charging_60", "battery_charging_60", "battery_charging_80", "battery_charging_90", "battery_charging_full"];
+
+fn name(c: char) -> Option<&'static str> {
+    let u = c as u32;
+    if let Some(i) = DIS.iter().position(|x| *x == u) { return Some(DIS_N[i]); }
+    if let Some(i) = CHG.iter().position(|x| *x == u) { return Some(CHG_N[i]); }
+    Some(match u {
+        0xF05A9 => "wifi", 0xF05AA => "wifi_off", 0xF0200 => "lan", 0xF00AF => "bluetooth", 0xF00B1 => "bluetooth_connected", 0xF00B2 => "bluetooth_disabled",
+        0xF057E => "volume_up", 0xF0580 => "volume_down", 0xF057F => "volume_mute", 0xF075F => "volume_off", 0xF00E0 => "brightness_medium",
+        0xF009A => "notifications", 0xF009B => "notifications_off", 0xF0425 => "power_settings_new", 0xF0EE0 => "speed", 0xF035B => "memory", 0xF050F => "thermostat",
+        0xF0176 => "local_cafe", 0xF0FC6 => "bedtime", 0xF0493 => "settings", 0xF0156 => "close", 0xF303 => "apps", _ => return None })
+}
+/// Pango markup for `s`: plain (escaped) text, with icon glyphs swapped for Material Symbols when that style is chosen.
+pub fn markup(s: &str) -> String {
+    let m = material(); let mut out = String::new();
+    for c in s.chars() {
+        match (m, if m { name(c) } else { None }) {
+            (true, Some(n)) => out.push_str(&format!("<span font_family=\"Material Symbols Rounded\" size=\"large\">{n}</span>")),
+            _ => match c { '&' => out.push_str("&amp;"), '<' => out.push_str("&lt;"), '>' => out.push_str("&gt;"), _ => out.push(c) },
+        }
+    }
+    out
+}

@@ -8,6 +8,8 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::{atomic::{AtomicU32, Ordering}, mpsc, Arc};
 use std::time::{Duration, Instant};
+#[path = "../icons.rs"]
+mod icons;
 use zbus::{blocking::{connection::Builder, Connection}, interface, zvariant::OwnedValue};
 
 const W: i32 = 380; // panel width
@@ -108,7 +110,7 @@ fn card(ui: &Rc<Ui>, n: &N, in_panel: bool) -> gtk::Widget {
     if !n.body.is_empty() { let b = gtk::Label::new(Some(&plain(&n.body))); b.set_xalign(0.0); b.set_line_wrap(true); b.set_lines(4); b.set_ellipsize(gtk::pango::EllipsizeMode::End); b.set_max_width_chars(40); b.style_context().add_class("nbody"); col.pack_start(&b, false, false, 0); }
     row.pack_start(&col, true, true, 0);
     if in_panel {
-        let x = gtk::Button::with_label("󰅖"); x.style_context().add_class("flat"); x.set_valign(gtk::Align::Start); let (ui2, id) = (ui.clone(), n.id);
+        let x = gtk::Button::new(); { let l = gtk::Label::new(None); l.set_markup(&icons::markup("\u{F0156}")); x.add(&l); } x.style_context().add_class("flat"); x.set_valign(gtk::Align::Start); let (ui2, id) = (ui.clone(), n.id);
         x.connect_clicked(move |_| { ui2.hist.borrow_mut().retain(|h| h.id != id); emit(&ui2.conn, "NotificationClosed", &(id, 2)); render_list(&ui2); }); row.pack_end(&x, false, false, 0);
     }
     eb.add(&row); eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
@@ -154,7 +156,7 @@ fn tick(ui: &Rc<Ui>) {
     let now = gtk::glib::DateTime::now_local().ok();
     if let Some(d) = now { ui.clock.set_text(&d.format("%H:%M").map(|s| s.to_string()).unwrap_or_default()); ui.date.set_text(&d.format("%A, %d %B").map(|s| s.to_string()).unwrap_or_default()); }
     let bat = std::fs::read_to_string("/sys/class/power_supply/BAT0/capacity").ok().map(|s| format!("󰁹 {}%    ", s.trim())).unwrap_or_default();
-    ui.stats.set_text(&format!("{bat} CPU {:.0}%    󰍛 RAM {:.0}%", cpu_pct(&mut ui.cpu.borrow_mut()), mem_pct()));
+    ui.stats.set_markup(&icons::markup(&format!("{bat} CPU {:.0}%    \u{F035B} RAM {:.0}%", cpu_pct(&mut ui.cpu.borrow_mut()), mem_pct())));
 }
 fn slide(ui: &Rc<Ui>, open: bool) {
     let (from, to) = if open { (HIDDEN, GAP) } else { (GAP, HIDDEN) }; let t0 = Instant::now(); let ui = ui.clone();
@@ -176,11 +178,11 @@ fn toggle(ui: &Rc<Ui>) {
 
 fn tile(glyph: &str, label: &str) -> gtk::Button {
     let b = gtk::Button::new(); b.style_context().add_class("tile"); let bx = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    let g = gtk::Label::new(Some(glyph)); g.style_context().add_class("glyph"); let l = gtk::Label::new(Some(label)); bx.pack_start(&g, false, false, 0); bx.pack_start(&l, false, false, 0); b.add(&bx); b
+    let g = gtk::Label::new(None); g.set_markup(&icons::markup(glyph)); g.style_context().add_class("glyph"); let l = gtk::Label::new(Some(label)); bx.pack_start(&g, false, false, 0); bx.pack_start(&l, false, false, 0); b.add(&bx); b
 }
 fn slider(glyph: &str) -> (gtk::Box, gtk::Scale) {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12); row.style_context().add_class("slider-row");
-    let g = gtk::Label::new(Some(glyph)); g.style_context().add_class("glyph"); let s = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 100.0, 1.0); s.set_draw_value(false);
+    let g = gtk::Label::new(None); g.set_markup(&icons::markup(glyph)); g.style_context().add_class("glyph"); let s = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 100.0, 1.0); s.set_draw_value(false);
     row.pack_start(&g, false, false, 0); row.pack_start(&s, true, true, 0); (row, s)
 }
 fn debounced(s: &gtk::Scale, syncing_get: impl Fn() -> bool + 'static, f: impl Fn(i32) + 'static) {
@@ -227,7 +229,7 @@ fn run_daemon() {
 
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 8); let hv = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let clock = gtk::Label::new(None); clock.set_xalign(0.0); clock.style_context().add_class("clock"); let date = gtk::Label::new(None); date.set_xalign(0.0); date.style_context().add_class("date"); hv.pack_start(&clock, false, false, 0); hv.pack_start(&date, false, false, 0);
-    let (set_b, pow_b) = (gtk::Button::with_label("󰒓"), gtk::Button::with_label("󰐥")); for b in [&set_b, &pow_b] { b.set_can_focus(false); b.style_context().add_class("glyph"); b.set_valign(gtk::Align::Start); }
+    let gb = |g: &str| { let b = gtk::Button::new(); let l = gtk::Label::new(None); l.set_markup(&icons::markup(g)); b.add(&l); b }; let (set_b, pow_b) = (gb("\u{F0493}"), gb("\u{F0425}")); for b in [&set_b, &pow_b] { b.set_can_focus(false); b.style_context().add_class("glyph"); b.set_valign(gtk::Align::Start); }
     head.pack_start(&hv, true, true, 0); head.pack_end(&pow_b, false, false, 0); head.pack_end(&set_b, false, false, 0); root.pack_start(&head, false, false, 0);
     let stats = gtk::Label::new(None); stats.set_xalign(0.0); stats.style_context().add_class("stats"); root.pack_start(&stats, false, false, 0);
 
@@ -237,7 +239,7 @@ fn run_daemon() {
 
     let nh = gtk::Box::new(gtk::Orientation::Horizontal, 8); let ttl = gtk::Label::new(Some("Notifications")); ttl.style_context().add_class("section"); let count = gtk::Label::new(None); count.style_context().add_class("nmeta");
     let clear = gtk::Button::with_label("Clear all"); nh.pack_start(&ttl, false, false, 0); nh.pack_start(&count, false, false, 0); nh.pack_end(&clear, false, false, 0); root.pack_start(&nh, false, false, 0);
-    let list = gtk::Box::new(gtk::Orientation::Vertical, 8); let empty = gtk::Label::new(Some("No notifications")); empty.style_context().add_class("empty");
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 8); let empty = gtk::Label::new(Some("No notifications")); empty.style_context().add_class("empty"); empty.set_no_show_all(true);
     let inner = gtk::Box::new(gtk::Orientation::Vertical, 0); inner.pack_start(&list, false, false, 0); inner.pack_start(&empty, false, false, 0);
     let sw = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build(); sw.add(&inner); root.pack_start(&sw, true, true, 0);
 

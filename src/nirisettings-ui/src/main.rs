@@ -1,6 +1,6 @@
 //! Niri Rust: a GTK4/libadwaita app that edits ~/.config/niri/config.kdl (niri live-reloads it).
 //! Every change is validated with `niri validate` and rolled back if invalid. usage: nirisettings [page]
-mod util; mod pages1; mod pages2; mod pages3; mod pages4; mod pages5; mod pages6;
+mod util; mod pages1; mod pages2; mod pages3; mod pages4; mod pages5; mod pages6; mod pages7;
 use gtk4 as gtk; use gtk::prelude::*; use libadwaita as adw; use adw::prelude::*;
 use util::*;
 
@@ -66,7 +66,7 @@ type Build = fn() -> gtk::Widget;
 const PAGES: &[(&str, &str, &str, Build)] = &[
     ("appearance", "Appearance", "preferences-desktop-appearance-symbolic", pages1::appearance), ("layout", "Layout", "view-grid-symbolic", pages1::layout_page),
     ("glass", "Glass & blur", "weather-fog-symbolic", pages1::glass_page), ("wallpaper", "Wallpaper", "preferences-desktop-wallpaper-symbolic", pages2::wallpaper_page),
-    ("input", "Mouse & keyboard", "input-mouse-symbolic", pages1::input_page), ("display", "Displays", "video-display-symbolic", pages2::display_page), ("network", "Network", "network-wireless-symbolic", pages4::network_page), ("bluetooth", "Bluetooth", "bluetooth-symbolic", pages4::bluetooth_page), ("notify", "Notifications", "preferences-system-notifications-symbolic", pages4::notify_page),
+    ("input", "Mouse & keyboard", "input-mouse-symbolic", pages1::input_page), ("display", "Displays", "video-display-symbolic", pages2::display_page), ("sound", "Sound", "audio-volume-high-symbolic", pages7::sound_page), ("power", "Power", "battery-symbolic", pages7::power_page), ("network", "Network", "network-wireless-symbolic", pages4::network_page), ("bluetooth", "Bluetooth", "bluetooth-symbolic", pages4::bluetooth_page), ("notify", "Notifications", "preferences-system-notifications-symbolic", pages4::notify_page),
     ("dock", "Dock", "view-app-grid-symbolic", pages6::dock_page), ("bar", "Top bar", "view-list-symbolic", pages3::bar_page), ("launcher", "App launcher", "system-search-symbolic", pages1::launcher_page),
     ("fonts", "Fonts", "font-x-generic-symbolic", pages1::fonts_page), ("behavior", "Behavior", "preferences-system-symbolic", pages1::behavior_page),
     ("startup", "Startup apps", "system-run-symbolic", pages1::startup_page), ("shortcuts", "Shortcuts", "input-keyboard-symbolic", pages1::shortcuts_page),

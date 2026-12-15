@@ -48,7 +48,10 @@ pub fn icons_page() -> gtk::Widget {
         combo_row("Cursor theme", Some("Takes effect in apps you open afterwards"), &l, curs.iter().position(|x| *x == cc).unwrap_or(0) as u32, move |i| { let n = &c2[i as usize]; gset("org.gnome.desktop.interface", "cursor-theme", &format!("'{n}'")); line_set(&["cursor"], "xcursor-theme", Some(&format!("\"{n}\"")), true); changed(); }) };
     let sz = spin_row("Cursor size", None, 16.0, 64.0, 2.0, 0, gget("cursor-size").parse().unwrap_or(24.0), |v| { gset("org.gnome.desktop.interface", "cursor-size", &(v as i64).to_string()); line_set(&["cursor"], "xcursor-size", Some(&(v as i64).to_string()), true); changed(); });
     let tip = ar("More icons", Some("Install a theme (for example papirus-icon-theme or a Material 3 pack) and it shows up here"));
-    page(&[group("Icons", None, &[&w(&ic), &w(&tip)]), group("Cursor", None, &[&w(&cu), &w(&sz)])])
+    let styles = ["nerd", "material"]; let cur_style = json_file(&app_file())["bar_icons"].as_str().unwrap_or("nerd").to_string();
+    let style = combo_row("Bar and control center icons", Some("Material Symbols are the Material 3 icon set (font already installed)"), &["Nerd Font glyphs", "Material Symbols"], styles.iter().position(|x| *x == cur_style).unwrap_or(0) as u32, move |i| {
+        json_set(&app_file(), "bar_icons", serde_json::json!(styles[i as usize])); crate::pages3::restart_bar(); run(&["pkill", "-x", "rsnotify"]); spawn(&["rsnotify"]); changed(); });
+    page(&[group("Style", None, &[&w(&style)]), group("Icons", None, &[&w(&ic), &w(&tip)]), group("Cursor", None, &[&w(&cu), &w(&sz)])])
 }
 
 // ---------- Lock screen & idle ----------

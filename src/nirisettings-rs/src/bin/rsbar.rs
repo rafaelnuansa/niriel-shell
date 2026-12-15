@@ -6,6 +6,10 @@ use serde_json::Value;
 use std::process::{Command, Stdio};
 #[path = "../tray.rs"]
 mod tray;
+#[path = "../icons.rs"]
+mod icons;
+/// set a module label, swapping icon glyphs for Material Symbols when chosen
+fn put(l: &gtk::Label, s: &str) { l.set_markup(&icons::markup(s)); }
 
 fn home() -> String { std::env::var("HOME").unwrap_or_default() }
 
@@ -102,27 +106,27 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
     let fmt = |k: &str, d: &str| conf.get(k).and_then(|v| v.as_str()).unwrap_or(d).to_string();
     match base {
         "tray" => Some(tray_widget(cfg)),
-        "custom/distro" => { let (eb, l) = module_box(id, &conf); l.set_text(&fmt("format", "")); Some(eb.upcast()) }
-        "custom/power" | "custom/notify" => { let (eb, l) = module_box(id, &conf); l.set_text(&fmt("format", "")); Some(eb.upcast()) }
+        "custom/distro" => { let (eb, l) = module_box(id, &conf); put(&l, &fmt("format", "")); Some(eb.upcast()) }
+        "custom/power" | "custom/notify" => { let (eb, l) = module_box(id, &conf); put(&l, &fmt("format", "")); Some(eb.upcast()) }
         "clock" => {
             let (eb, l) = module_box(id, &conf); let f = fmt("format", "{:%H:%M}"); let f = f.trim_start_matches("{:").trim_end_matches('}').to_string();
             let tf = fmt("tooltip-format", ""); let tf = tf.trim_start_matches("{:").trim_end_matches('}').to_string(); let eb2 = eb.clone();
-            every(1, move || { if let Ok(n) = glib::DateTime::now_local() { if let Ok(s) = n.format(&f) { l.set_text(&s); } if !tf.is_empty() { if let Ok(t) = n.format(&tf) { eb2.set_tooltip_text(Some(&t)); } } } });
+            every(1, move || { if let Ok(n) = glib::DateTime::now_local() { if let Ok(s) = n.format(&f) { put(&l, &s); } if !tf.is_empty() { if let Ok(t) = n.format(&tf) { eb2.set_tooltip_text(Some(&t)); } } } });
             Some(eb.upcast())
         }
         "cpu" => {
             let (eb, l) = module_box(id, &conf); let f = fmt("format", "{usage}%"); let mut prev = (0u64, 0u64);
-            every(conf.get("interval").and_then(|v| v.as_u64()).unwrap_or(5) as u32, move || { l.set_text(&f.replace("{usage}", &format!("{:.0}", cpu_pct(&mut prev)))); });
+            every(conf.get("interval").and_then(|v| v.as_u64()).unwrap_or(5) as u32, move || { put(&l, &f.replace("{usage}", &format!("{:.0}", cpu_pct(&mut prev)))); });
             Some(eb.upcast())
         }
         "memory" => {
             let (eb, l) = module_box(id, &conf); let f = fmt("format", "{percentage}%"); let eb2 = eb.clone();
-            every(10, move || { let (p, u, t) = mem_pct(); l.set_text(&f.replace("{percentage}", &format!("{:.0}", p))); eb2.set_tooltip_text(Some(&format!("{:.1} / {:.1} GiB", u, t))); });
+            every(10, move || { let (p, u, t) = mem_pct(); put(&l, &f.replace("{percentage}", &format!("{:.0}", p))); eb2.set_tooltip_text(Some(&format!("{:.1} / {:.1} GiB", u, t))); });
             Some(eb.upcast())
         }
         "temperature" => {
             let (eb, l) = module_box(id, &conf); let f = fmt("format", "{temperatureC}°C");
-            every(5, move || { let t = std::fs::read_to_string("/sys/class/thermal/thermal_zone0/temp").ok().and_then(|s| s.trim().parse::<f64>().ok()).map(|v| v / 1000.0); if let Some(t) = t { l.set_text(&f.replace("{temperatureC}", &format!("{:.0}", t))); } });
+            every(5, move || { let t = std::fs::read_to_string("/sys/class/thermal/thermal_zone0/temp").ok().and_then(|s| s.trim().parse::<f64>().ok()).map(|v| v / 1000.0); if let Some(t) = t { put(&l, &f.replace("{temperatureC}", &format!("{:.0}", t))); } });
             Some(eb.upcast())
         }
         "pulseaudio" => {
@@ -132,7 +136,7 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
             every(2, move || {
                 let v: usize = sh("pamixer --get-volume").parse().unwrap_or(0); let mute = sh("pamixer --get-mute") == "true";
                 let txt = if mute { muted_fmt.clone() } else if icons.is_empty() { format!("{v}%") } else { icons[(v * icons.len() / 101).min(icons.len() - 1)].clone() };
-                l.set_text(&txt); set_classes(&eb2, &if mute { vec!["muted".to_string()] } else { vec![] }, &mut prev); eb2.set_tooltip_text(Some(&format!("{v}%")));
+                put(&l, &txt); set_classes(&eb2, &if mute { vec!["muted".to_string()] } else { vec![] }, &mut prev); eb2.set_tooltip_text(Some(&format!("{v}%")));
             });
             Some(eb.upcast())
         }
@@ -140,8 +144,8 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
             let (eb, l) = module_box(id, &conf); let eb2 = eb.clone(); let (wf, ef, df) = (fmt("format-wifi", "").split(' ').next().unwrap_or("").to_string(), fmt("format-ethernet", "").split(' ').next().unwrap_or("").to_string(), fmt("format-disconnected", ""));
             every(5, move || {
                 let dev = sh("nmcli -t -f TYPE,STATE device");
-                if dev.contains("wifi:connected") { l.set_text(&wf); eb2.set_tooltip_text(Some(&sh("nmcli -t -f ACTIVE,SSID dev wifi | grep '^yes' | head -1 | cut -d: -f2"))); }
-                else if dev.contains("ethernet:connected") { l.set_text(&ef); } else { l.set_text(&df); }
+                if dev.contains("wifi:connected") { put(&l, &wf); eb2.set_tooltip_text(Some(&sh("nmcli -t -f ACTIVE,SSID dev wifi | grep '^yes' | head -1 | cut -d: -f2"))); }
+                else if dev.contains("ethernet:connected") { put(&l, &ef); } else { put(&l, &df); }
             });
             Some(eb.upcast())
         }
@@ -149,13 +153,13 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
             let (eb, l) = module_box(id, &conf); let (on_f, off_f, con_f) = (fmt("format", ""), fmt("format-off", ""), fmt("format-connected", ""));
             every(5, move || {
                 let on = sh("bluetoothctl show").contains("Powered: yes"); let n = sh("bluetoothctl devices Connected").lines().filter(|l| !l.trim().is_empty()).count();
-                l.set_text(&if on && n > 0 { con_f.replace("{num_connections}", &n.to_string()) } else if on { on_f.clone() } else { off_f.clone() });
+                put(&l, &if on && n > 0 { con_f.replace("{num_connections}", &n.to_string()) } else if on { on_f.clone() } else { off_f.clone() });
             });
             Some(eb.upcast())
         }
         "backlight" => {
             let (eb, l) = module_box(id, &conf); let f = fmt("format", "{percent}%");
-            every(2, move || { let (a, m): (f64, f64) = (sh("brightnessctl -c backlight get").parse().unwrap_or(0.0), sh("brightnessctl -c backlight max").parse().unwrap_or(1.0)); l.set_text(&f.replace("{percent}", &format!("{:.0}", a * 100.0 / m))); });
+            every(2, move || { let (a, m): (f64, f64) = (sh("brightnessctl -c backlight get").parse().unwrap_or(0.0), sh("brightnessctl -c backlight max").parse().unwrap_or(1.0)); put(&l, &f.replace("{percent}", &format!("{:.0}", a * 100.0 / m))); });
             Some(eb.upcast())
         }
         "niri/workspaces" => {
@@ -181,7 +185,7 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
         }
         "niri/window" => {
             let (eb, l) = module_box(id, &conf); let mx = conf.get("max-length").and_then(|v| v.as_u64()).unwrap_or(60) as usize;
-            every(1, move || { let t = niri_json("focused-window")["title"].as_str().unwrap_or("").to_string(); l.set_text(&if t.chars().count() > mx { format!("{}…", t.chars().take(mx).collect::<String>()) } else { t }); });
+            every(1, move || { let t = niri_json("focused-window")["title"].as_str().unwrap_or("").to_string(); put(&l, &if t.chars().count() > mx { format!("{}…", t.chars().take(mx).collect::<String>()) } else { t }); });
             Some(eb.upcast())
         }
         b if b.starts_with("custom/") => {  // waybar "custom" modules: exec + interval, optional JSON {text,class,tooltip}
@@ -190,10 +194,10 @@ fn build(id: &str, cfg: &Value) -> Option<gtk::Widget> {
             let mut upd = move || {
                 let out = sh(&exec);
                 if json { if let Ok(j) = serde_json::from_str::<Value>(&out) {
-                    l.set_text(j["text"].as_str().unwrap_or(""));
+                    put(&l, j["text"].as_str().unwrap_or(""));
                     let cls: Vec<String> = match &j["class"] { Value::String(s) => vec![s.clone()], Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(), _ => vec![] };
                     set_classes(&eb2, &cls, &mut prev); if let Some(t) = j["tooltip"].as_str() { eb2.set_tooltip_text(Some(&t.replace("\\n", "\n"))); }
-                } } else { l.set_text(&out); }
+                } } else { put(&l, &out); }
             };
             if iv > 0 { every(iv, upd); } else { upd(); }
             Some(eb.upcast())
