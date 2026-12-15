@@ -69,7 +69,7 @@ fn css(c: &Cfg) -> String {
     let look = match c.style.as_str() {
         "panel" => format!("#dock {{ background: rgba({bg},{:.2}); border-radius: 0; border: 1px solid {line}; {panel} padding: 6px 10px; }}", c.opacity),
         "minimal" => "#dock { background: transparent; border: none; padding: 4px 6px; }".to_string(),
-        "tiles" => format!("#dock {{ background: rgba({bg},{:.2}); border-radius: {}px; border: 1px solid {line}; padding: 8px 10px; }} .item.run {{ background: {hover}; }} .item.focus {{ background: {}; }} .dot {{ color: transparent; }}", c.opacity, c.radius, rgba_of(&accl, 0.35)),
+        "tiles" => format!("#dock {{ background: rgba({bg},{:.2}); border-radius: {}px; border: 1px solid {line}; padding: 8px 10px; }} .item.run {{ background: {hover}; }} .item.focus {{ background: {}; }} .item {{ padding: 6px; border-radius: 14px; }} .dot {{ color: transparent; font-size: 1px; margin: 0; padding: 0; min-height: 0; }}", c.opacity, c.radius, rgba_of(&accl, 0.35)),
         _ => format!("#dock {{ background: rgba({bg},{:.2}); border-radius: {}px; border: 1px solid {line}; padding: 8px 10px; }}", c.opacity, c.radius),
     };
     format!("* {{ color: {fg}; text-shadow: none; box-shadow: none; }} window {{ background: transparent; }} {look} \
@@ -92,7 +92,10 @@ fn set_region(win: &gtk::Window, parts: &[&gtk::Widget]) {
     let (x0, y0) = (rs.iter().map(|r| r.0).min().unwrap(), rs.iter().map(|r| r.1).min().unwrap()); let (x1, y1) = (rs.iter().map(|r| r.0 + r.2).max().unwrap(), rs.iter().map(|r| r.1 + r.3).max().unwrap());
     gw.input_shape_combine_region(&gdk::cairo::Region::create_rectangle(&gdk::cairo::RectangleInt::new(x0, y0, (x1 - x0).max(1), (y1 - y0).max(1))), 0, 0);
 }
-const MAXS: f64 = 1.9; // icon scale right under the pointer
+const MAXS: f64 = 1.9;
+thread_local! { static ZONE: std::cell::Cell<i32> = std::cell::Cell::new(-1); } // exclusive zone of the dock when it reserves space (-1 = the whole window)
+thread_local! { static HIDDEN: std::cell::Cell<bool> = std::cell::Cell::new(false); }
+fn reserve_zone(win: &gtk::Window) { match ZONE.with(|z| z.get()) { -1 => win.auto_exclusive_zone_enable(), n => win.set_exclusive_zone(n) } } // icon scale right under the pointer
 /// Magnify state: icons are scaled from one cached large pixbuf, easing towards a target that falls off like a bell curve around the pointer.
 struct Mag { items: Vec<(gtk::Image, gdk_pixbuf::Pixbuf, gtk::EventBox)>, cur: Vec<f64>, tgt: Vec<f64>, last: Vec<i32>, centers: Vec<f64>, running: bool, fit: Option<Rc<dyn Fn()>> }
 fn icon_pixbuf(app: &Option<gio::AppInfo>, px: i32) -> Option<gdk_pixbuf::Pixbuf> {
@@ -157,7 +160,10 @@ fn build(win: &gtk::Window, c: &Rc<Cfg>, wins: &[(u64, String, bool, String)]) {
         // like macOS: the background keeps its height and widens, the icons grow upwards out of it
         let (ha, va) = if vertical { (if c.pos == "right" { gtk::Align::End } else { gtk::Align::Start }, gtk::Align::Center) } else { (gtk::Align::Center, gtk::Align::End) };
         for x in [bar.upcast_ref::<gtk::Widget>(), dock.upcast_ref()] { x.set_halign(ha); x.set_valign(va); } dock.set_margin_start(11); dock.set_margin_end(11); dock.set_margin_top(9); dock.set_margin_bottom(9);
+        dock.show_all(); // hidden widgets measure 0
         let (_, nat) = dock.preferred_size(); let (rw, rh) = (nat.width, nat.height); bar.set_size_request(rw, rh);
+        // windows should stop right above the dock itself, not above the headroom magnified icons need
+        ZONE.with(|z| z.set(if vertical { rw } else { rh } + if c.style == "panel" { 0 } else { 6 } + 4));
         let fit: Rc<dyn Fn()> = { let (bg, dk, w2) = (bar.clone(), dock.clone(), win.clone()); Rc::new(move || { let (_, n) = dk.preferred_size(); if vertical { bg.set_size_request(rw, n.height); } else { bg.set_size_request(n.width, rh); } set_region(&w2, &[bg.upcast_ref(), dk.upcast_ref()]); }) };
         st.borrow_mut().fit = Some(fit.clone()); glib::idle_add_local_once(move || fit());
         let (st1, ev1, size) = (st.clone(), ev.clone(), c.size as f64); let (slot, vert) = (slot as f64, vertical);
@@ -173,6 +179,7 @@ fn build(win: &gtk::Window, c: &Rc<Cfg>, wins: &[(u64, String, bool, String)]) {
     if mag { let ov = gtk::Overlay::new(); ov.add(&bar); ov.add_overlay(&dock); outer.pack_start(&ov, true, true, 0); }
     else { outer.pack_start(&bar, true, true, 0); let w2 = win.clone(); glib::idle_add_local_once(move || if let Some(gw) = w2.window() { gw.input_shape_combine_region(&gdk::cairo::Region::create_rectangle(&gdk::cairo::RectangleInt::new(0, 0, w2.allocated_width().max(1), w2.allocated_height().max(1))), 0, 0); }); }
     ev.add(&outer); win.add(&ev); win.show_all();
+    if !mag { ZONE.with(|z| z.set(-1)); } if c.reserve && !HIDDEN.with(|h| h.get()) { reserve_zone(win); }
 }
 
 fn main() {
@@ -204,11 +211,11 @@ fn main() {
             let g = NIRI_GEN.load(std::sync::atomic::Ordering::Relaxed); if c.hide == "smart" && gen.get() != g { gen.set(g); cov.set(covered(&c)); }
             let hide_now = match c.hide.as_str() { "always" => !hover.get(), "smart" => cov.get() && !hover.get(), _ => false };
             if !hide_now { since.set(std::time::Instant::now()); } let hidden_goal = hide_now && since.get().elapsed().as_millis() > 600; want.set(hidden_goal);
-            let (s0, goal) = (slide.get(), if hidden_goal { 1.0 } else { 0.0 }); let s1 = if (goal - s0).abs() < 0.02 { goal } else { s0 + (goal - s0) * 0.22 }; if s1 == s0 && !(c.hide == "never" && s0 != 0.0) { return glib::ControlFlow::Continue; } slide.set(s1);
+            let (s0, goal) = (slide.get(), if hidden_goal { 1.0 } else { 0.0 }); let s1 = if (goal - s0).abs() < 0.02 { goal } else { s0 + (goal - s0) * 0.22 }; if s1 == s0 && !(c.hide == "never" && s0 != 0.0) { return glib::ControlFlow::Continue; } slide.set(s1); HIDDEN.with(|h| h.set(s1 > 0.0));
             let edge = match c.pos.as_str() { "left" => Edge::Left, "right" => Edge::Right, _ => Edge::Bottom }; let base = if c.style == "panel" { 0 } else { 8 };
             let ext = if edge == Edge::Bottom { win.allocated_height() } else { win.allocated_width() } + 12;
             win.set_layer_shell_margin(edge, base - (s1 * (ext + base) as f64) as i32);
-            if c.reserve { if s1 > 0.0 { win.set_exclusive_zone(0); } else { win.auto_exclusive_zone_enable(); } }
+            if c.reserve { if s1 > 0.0 { win.set_exclusive_zone(0); } else { reserve_zone(&win); } }
             if s1 >= 1.0 { trig.set_anchor(edge, true); if edge == Edge::Bottom { trig.set_anchor(Edge::Left, true); trig.set_anchor(Edge::Right, true); } else { trig.set_anchor(Edge::Top, true); trig.set_anchor(Edge::Bottom, true); } trig.show_all(); } else { trig.hide(); }
             glib::ControlFlow::Continue }); }
     let tick = { let (win, last, seen, cur) = (win.clone(), last.clone(), seen.clone(), cur.clone()); move || {
@@ -222,7 +229,7 @@ fn main() {
             let edge = match c.pos.as_str() { "left" => Edge::Left, "right" => Edge::Right, _ => Edge::Bottom }; win.set_anchor(edge, true);
             for e in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] { win.set_layer_shell_margin(e, 0); }
             if c.style == "panel" { for e in if c.pos == "bottom" { [Edge::Left, Edge::Right] } else { [Edge::Top, Edge::Bottom] } { win.set_anchor(e, true); } } else { win.set_layer_shell_margin(edge, 8); }
-            if c.reserve { win.auto_exclusive_zone_enable(); } else { win.set_exclusive_zone(0); } }
+            win.set_exclusive_zone(0); }
         build(&win, &c, &w); glib::ControlFlow::Continue } };
     tick(); glib::timeout_add_local(std::time::Duration::from_millis(300), tick); gtk::main();
 }
